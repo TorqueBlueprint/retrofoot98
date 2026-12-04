@@ -19,7 +19,8 @@ const TICK_HZ = 1 / engine.DT; // 10 engine ticks per simulated second
 const QUICK_SPEED = 26;
 // V14: each world chooses how fast the matches are shown (cinema is best to enjoy the 3D view).
 const SPEEDS = { cinema: 1.5, rapido: 5 };
-const speedFor = w => w?.quick ? QUICK_SPEED : (SPEEDS[w?.options?.speed] && !process.env.MATCH_SPEED_FORCE ? SPEEDS[w.options.speed] : speed());
+// MATCH_SPEED (environment) overrides the world option: used by the automatic tests and by advanced setups.
+const speedFor = w => w?.quick ? QUICK_SPEED : (process.env.MATCH_SPEED ? speed() : SPEEDS[w?.options?.speed] || speed());
 const FRAME_KEEP = 900;
 
 // In-memory frame buffers (never written to disk).

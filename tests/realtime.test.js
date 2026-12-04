@@ -27,8 +27,8 @@ test('SSE anuncia imediatamente mundo, alterações de READY e revisão; snapsho
  const current=await b.request('/worlds/'+created.id);
  assert.equal(current.members.filter(m=>m.ready).length,1);
  assert.equal((await b.request('/worlds/'+created.id+'/revision')).revision,current.revision);
- // Check production assets are now referencing the shared Night Stadium visual.
- const css=await(await fetch(base+'/styles.css')).text();assert.ok(css.includes('V12.1'));
- const icon=await fetch(base+'/night-stadium.svg');assert.equal(icon.status,200);
- }finally{stream?.close();lobby?.close();server.kill('SIGINT');fs.rmSync(dir,{recursive:true,force:true});}
+ // V14: the new interface and the 3D stadium modules are served.
+ const css=await(await fetch(base+'/css/app.css')).text();assert.ok(css.includes('RetroFoot'));
+ assert.equal((await fetch(base+'/js/stadium3d.js')).status,200);
+ }finally{stream?.close();lobby?.close();server.kill('SIGINT');await new Promise(r=>{if(server.exitCode!==null)return r();server.once('exit',r);setTimeout(r,3000)});fs.rmSync(dir,{recursive:true,force:true});}
 });

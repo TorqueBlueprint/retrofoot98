@@ -122,6 +122,13 @@ function scoutPlayer(w, t, pid) {
 }
 const stars = (pot) => clamp(Math.round((pot - 20) / 6), 1, 5);
 const hash = s => { let h = 2166136261; for (const c of s) h = Math.imul(h ^ c.charCodeAt(0), 16777619); return h >>> 0; };
+/** The strength a viewer believes a player has (deterministic per viewer and player). */
+function estimate(viewerClub, p, k) {
+  if (k >= 3) return { range: 0, est: p.skill };
+  const range = k === 2 ? 1 : k === 1 ? 3 : 6;
+  const off = (hash((viewerClub?.id || '') + p.id) % (2 * range + 1)) - range;
+  return { range, est: clamp(p.skill + off, 1, 50) };
+}
 /** Masks other clubs' squads for a viewer: what you see depends on your scouting. */
 function maskClubs(w, viewerClub) {
   return w.clubs.map(c => {
@@ -132,9 +139,7 @@ function maskClubs(w, viewerClub) {
       ensurePotential(p);
       const k = knowledge(w, viewerClub, c, p.id);
       if (k >= 3) return { ...p, known: 3, potStars: stars(p.pot), pot: mine ? p.pot : undefined };
-      const range = k === 2 ? 1 : k === 1 ? 3 : 6;
-      const off = (hash((viewerClub?.id || '') + p.id) % (2 * range + 1)) - range;
-      const est = clamp(p.skill + off, 1, 50);
+      const { range, est } = estimate(viewerClub, p, k);
       return { ...p, skill: est, skillRange: [clamp(est - range, 1, 50), clamp(est + range, 1, 50)], stats: k >= 2 ? p.stats : null, pot: undefined, known: k, potStars: undefined, wage: k >= 1 ? p.wage : undefined };
     });
     return out;
@@ -146,4 +151,4 @@ function view(w, t) {
   return { academy: t.academy, academyCost: ACADEMY_COST[t.academy] ?? null, youth: (t.youth || []).map(y => ({ ...y, potStars: stars(y.pot), pot: undefined })), quota: scoutQuota(t), used: t.scoutUsed?.round === w.roundsPlayed ? t.scoutUsed.n : 0, cost: scoutCost(t) };
 }
 
-module.exports = { ensureWorld, ensureClub, upgradeAcademy, promote, release, develop, newSeason, scoutPlayer, maskClubs, knowledge, view, stars };
+module.exports = { estimate, ensureWorld, ensureClub, upgradeAcademy, promote, release, develop, newSeason, scoutPlayer, maskClubs, knowledge, view, stars };

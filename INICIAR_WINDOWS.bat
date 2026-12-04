@@ -7,13 +7,13 @@ if errorlevel 1 (
   exit /b 1
 )
 echo.
-echo RetroFoot '98 V13 Multiplayer - Servidor local
+echo RetroFoot '98 V14 - Um jogador e online
 echo Abre no navegador: http://localhost:3210
 echo Para terminar, carrega Ctrl+C nesta janela.
 echo.
 set HOST=127.0.0.1
 set PORT=3210
-rem Velocidade do jogo 2D: 3 = cerca de 2,5 minutos por jogo. 2 = mais lento, 4 = mais rapido.
-if "%MATCH_SPEED%"=="" set MATCH_SPEED=3
+rem A velocidade dos jogos escolhe-se em cada mundo (Opcoes). Para a forcar, define MATCH_SPEED antes de iniciar.
+start "" http://localhost:3210
 node server\index.js
 pause

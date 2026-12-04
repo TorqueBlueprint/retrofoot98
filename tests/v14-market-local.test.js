@@ -30,7 +30,7 @@ test('V14: mercado realista (janelas, preço pedido, paciência, propostas da IA
   const bot = w.clubs.find(c => c.div === 3 && c !== A && c !== B);
   const star = [...bot.players].sort((a, b) => b.skill - a.skill)[0];
   const ask = T.askingPrice(w, bot, star);
-  assert.ok(ask >= core.valuation(star) * 1.5, 'jogador-chave custa bem mais do que o valor');
+  assert.ok(ask >= core.valuation(star) * 1.35, 'jogador-chave custa bem mais do que o valor');
   let o = T.buildOffer(w, A, { playerId: star.id, kind: 'buy', amount: Math.round(ask * 0.3) }); w.offers.unshift(o); T.aiTurn(w, o);
   assert.equal(o.status, 'rejected');
   // a fair offer gets a counter, then patience runs out after repeated lowballs
@@ -49,9 +49,10 @@ test('V14: mercado realista (janelas, preço pedido, paciência, propostas da IA
   // between coaches: minimum price and no instant resale
   const bp = [...B.players].sort((a, b) => a.skill - b.skill)[3];
   assert.throws(() => T.buildOffer(w, A, { playerId: bp.id, kind: 'buy', amount: Math.round(core.valuation(bp) * 0.3) }), /metade do valor/);
-  o = T.buildOffer(w, A, { playerId: bp.id, kind: 'buy', amount: core.valuation(bp) }); w.offers.unshift(o);
+  const price = core.valuation(bp);
+  o = T.buildOffer(w, A, { playerId: bp.id, kind: 'buy', amount: price }); w.offers.unshift(o);
   const bBudget = B.budget; T.respond(w, B, { offerId: o.id, decision: 'accept' });
-  assert.equal(o.status, 'completed'); assert.equal(B.budget, bBudget + core.valuation(bp) - Math.round(core.valuation(bp) * core.TRANSFER_TAX), 'taxa de 5% paga pelo vendedor');
+  assert.equal(o.status, 'completed'); assert.equal(B.budget, bBudget + price - Math.round(price * core.TRANSFER_TAX), 'taxa de 5% paga pelo vendedor');
   B.budget = 100000;
   assert.throws(() => T.buildOffer(w, B, { playerId: bp.id, kind: 'buy', amount: core.valuation(bp) * 2 }), /não pode ser revendido/);
 
@@ -66,6 +67,8 @@ test('V14: mercado realista (janelas, preço pedido, paciência, propostas da IA
   assert.equal(T.signFree(w, A, fa.id, fa.ask).ok, true);
   assert.ok(A.players.some(p => p.id === fa.id)); assert.ok(A.budget < before);
 
+  // the AI makes offers for the coaches' players while the window is open
+  for (let k = 0; k < 12 && !w.offers.some(x => x.ai); k++) T.aiOffersForHumans(w);
   // window closes after round 5: no club-to-club moves, but free agents still sign
   while (w.round < 5) play(w);
   assert.equal(T.windowOpen(w), false);

@@ -131,7 +131,7 @@ function aiAsBuyer(w, o) {
 function aiOffersForHumans(w) {
   if (!windowOpen(w)) return;
   for (const t of w.clubs.filter(c => isHuman(w, c.id))) {
-    if (Math.random() > 0.35) continue;
+    if (Math.random() > 0.4) continue;
     if (w.offers.some(o => o.ai && o.sellerId === t.id && o.status === 'pending')) continue;
     if (t.players.length <= 16) continue;
     const pool = [...t.players].filter(p => !p.loan && (p.noResaleUntil || 0) <= w.roundsPlayed).sort((a, b) => core.valuation(b) - core.valuation(a)).slice(0, 10);
@@ -150,6 +150,13 @@ function expireOffers(w) {
 }
 
 // ---------------------------------------------------------------- offers made by coaches
+/** Half of the market value the buyer can see (estimated with the buyer's scouting knowledge). */
+function minHumanPrice(w, buyer, seller, p) {
+  const youth = require('./youth');
+  const k = youth.knowledge(w, buyer, seller, p.id);
+  const { est } = youth.estimate(buyer, p, k);
+  return r50(core.valuation({ ...p, skill: est, pot: k >= 3 ? p.pot : undefined }) * 0.5);
+}
 /** Valida uma proposta de um treinador e devolve o objeto da proposta. */
 function buildOffer(w, team, data) {
   const seller = w.clubs.find(c => c.players.some(p => p.id === data.playerId));
@@ -172,7 +179,8 @@ function buildOffer(w, team, data) {
   if (w.offers.some(o => o.playerId === p.id && o.status === 'pending' && o.buyerId === team.id)) throw Error('Já tens uma proposta em curso por este jogador.');
   if ((seller.noTalks?.[team.id + ':' + p.id] || -1) > w.roundsPlayed) throw Error('Este clube não quer voltar a negociar contigo por este jogador tão cedo.');
   if (isHuman(w, seller.id)) {
-    if (kind === 'buy' && amount < core.valuation(p) * 0.5) throw Error(`Entre treinadores o preço mínimo é metade do valor de mercado (${fmt(core.valuation(p) * 0.5)} contos).`);
+    const floor = minHumanPrice(w, team, seller, p);
+    if (kind === 'buy' && amount < floor) throw Error(`Entre treinadores o preço mínimo é metade do valor de mercado (${fmt(floor)} contos).`);
     if ((p.noResaleUntil || 0) > w.roundsPlayed) throw Error(`${p.name} foi contratado há pouco e não pode ser revendido a outro treinador antes da jornada ${p.noResaleUntil - w.roundsPlayed + w.round + 1}.`);
   }
   const why = refusal(p, team, seller); if (why) throw Error(why);
@@ -194,7 +202,7 @@ function respond(w, team, data) {
   if (data.decision === 'counter') {
     const next = core.number(data.amount, 0, 99999999); if (next <= 0) throw Error('Indica um valor válido.');
     const p = core.club(w, o.sellerId)?.players.find(x => x.id === o.playerId);
-    if (p && isHuman(w, o.buyerId) && isHuman(w, o.sellerId) && o.kind === 'buy' && next < core.valuation(p) * 0.5) throw Error('Entre treinadores o preço mínimo é metade do valor de mercado.');
+    if (p && isHuman(w, o.buyerId) && isHuman(w, o.sellerId) && o.kind === 'buy' && next < minHumanPrice(w, core.club(w, o.buyerId), core.club(w, o.sellerId), p)) throw Error('Entre treinadores o preço mínimo é metade do valor de mercado.');
     o.amount = next; o.turn = o.turn === 'buyer' ? 'seller' : 'buyer'; o.note = 'Nova contraproposta.';
     aiTurn(w, o); return;
   }
@@ -291,4 +299,4 @@ function view(w, me) {
   };
 }
 
-module.exports = { WINDOWS, CAP, windowOpen, windowInfo, requireWindow, wageDemand, wageBill, wageCap, refusal, askingPrice, aiAsSeller, aiAsBuyer, aiTurn, buildOffer, respond, settle, signFree, ensureFreeAgents, seasonRelease, aiSeasonClearOut, afterLeagueRound, playerMarket, view, checkWages };
+module.exports = { aiOffersForHumans, WINDOWS, CAP, windowOpen, windowInfo, requireWindow, wageDemand, wageBill, wageCap, refusal, askingPrice, aiAsSeller, aiAsBuyer, aiTurn, buildOffer, respond, settle, signFree, ensureFreeAgents, seasonRelease, aiSeasonClearOut, afterLeagueRound, playerMarket, view, checkWages };
