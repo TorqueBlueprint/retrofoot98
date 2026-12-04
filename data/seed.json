@@ -1,0 +1,81 @@
+{
+  "RETRO_DB": {
+    "PT": {
+      "name": "Portugal",
+      "adject": "português",
+      "money": "contos",
+      "flag": "🇵🇹",
+      "clubs": "FC Porto|Benfica|Sporting CP|Boavista|Vitória SC|SC Braga|Marítimo|Belenenses|União de Leiria|Salgueiros|Vitória de Setúbal|Gil Vicente|Farense|Beira-Mar|Rio Ave|Estrela da Amadora|Varzim|Chaves|Académica|União da Madeira|Campomaiorense|Leça|Paços de Ferreira|Nacional|Felgueiras|Penafiel|Moreirense|Santa Clara|Freamunde|Ovarense|Feirense|Olhanense",
+      "names": {
+        "first": "João|Pedro|Rui|Paulo|Luís|Nuno|Ricardo|Bruno|Hugo|Fernando|Jorge|Carlos|Sérgio|José|Vítor|Filipe|André|Miguel|Tiago|Artur|António|Daniel|José Carlos|Mário|Francisco|Dinis",
+        "last": "Silva|Sousa|Santos|Costa|Ferreira|Pereira|Martins|Oliveira|Rocha|Pinto|Barbosa|Gomes|Almeida|Carvalho|Rodrigues|Fernandes|Nunes|Teixeira|Vieira|Lopes|Leite|Azevedo|Moreira|Coelho|Reis|Tavares"
+      }
+    },
+    "BR": {
+      "name": "Brasil",
+      "adject": "brasileiro",
+      "money": "créditos",
+      "flag": "🇧🇷",
+      "clubs": "Corinthians|Vasco da Gama|Palmeiras|São Paulo|Flamengo|Santos|Grêmio|Botafogo|Cruzeiro|Internacional|Atlético Mineiro|Fluminense|Sport Recife|Bahia|Vitória|Coritiba|Atlético Paranaense|Guarani|Portuguesa|Goiás|Paraná|Ponte Preta|Juventude|Santa Cruz|Criciúma|América Mineiro|Náutico|Remo|Ceará|Bragantino|Londrina|América RN",
+      "names": {
+        "first": "José|Carlos|Ricardo|Ronaldo|Marcos|Renato|Edmundo|Gilberto|Roberto|Paulo|Juninho|André|Rafael|Diego|Marcelo|Eduardo|Bruno|Fabio|Alex|Leandro|Márcio|Luciano|Fernando|Wagner|Rodrigo|Danilo",
+        "last": "Silva|Souza|Santos|Oliveira|Costa|Pereira|Lima|Barbosa|Alves|Ribeiro|Ferreira|Carvalho|Araújo|Mendes|Rocha|Nascimento|Cardoso|Moreira|Fernandes|Monteiro|Batista|Teixeira"
+      }
+    },
+    "EN": {
+      "name": "Inglaterra",
+      "adject": "inglês",
+      "money": "créditos",
+      "flag": "🏴",
+      "clubs": "Arsenal|Manchester United|Liverpool|Chelsea|Newcastle United|Leeds United|Aston Villa|Blackburn Rovers|West Ham United|Tottenham|Derby County|Leicester City|Wimbledon|Sheffield Wednesday|Everton|Coventry City|Southampton|Middlesbrough|Nottingham Forest|Sunderland|Birmingham City|Ipswich Town|Norwich City|Watford|Wolves|Bolton|Crystal Palace|Portsmouth|QPR|Oxford United|Charlton Athletic|Fulham",
+      "names": {
+        "first": "David|Paul|Alan|James|Steve|Michael|Gary|John|Andrew|Martin|Peter|Daniel|Robert|Richard|Simon|Mark|Kevin|Ashley|Christopher|Wayne|Luke|Thomas|Steven|Neil",
+        "last": "Smith|Jones|Taylor|Brown|Johnson|Wilson|Walker|White|Robinson|Thompson|Wright|Wood|Green|Hall|Clark|Hughes|Baker|Cooper|King|Carter|Evans|Collins|Foster"
+      }
+    },
+    "ES": {
+      "name": "Espanha",
+      "adject": "espanhol",
+      "money": "créditos",
+      "flag": "🇪🇸",
+      "clubs": "Real Madrid|FC Barcelona|Atlético Madrid|Valencia|Deportivo La Coruña|Athletic Bilbao|Real Sociedad|Real Betis|Celta Vigo|Mallorca|Valladolid|Espanyol|Zaragoza|Oviedo|Racing Santander|Salamanca|Tenerife|Compostela|Extremadura|Villarreal|Sevilla|Málaga|Rayo Vallecano|Osasuna|Alavés|Sporting Gijón|Las Palmas|Elche|Getafe|Hércules|Leganés|Albacete",
+      "names": {
+        "first": "José|Juan|Carlos|David|Sergio|Raúl|Fernando|Javier|Antonio|Luis|Alberto|Miguel|Pedro|Francisco|Pablo|Joaquín|Ángel|Iván|Víctor|Rubén|Manuel|Óscar|Diego|Andrés",
+        "last": "García|Fernández|González|Rodríguez|López|Martínez|Sánchez|Pérez|Gómez|Martín|Jiménez|Ruiz|Hernández|Díaz|Moreno|Álvarez|Romero|Alonso|Navarro|Torres|Castro"
+      }
+    },
+    "IT": {
+      "name": "Itália",
+      "adject": "italiano",
+      "money": "créditos",
+      "flag": "🇮🇹",
+      "clubs": "Juventus|Inter de Milão|AC Milan|Lazio|Roma|Fiorentina|Parma|Sampdoria|Udinese|Bologna|Napoli|Torino|Atalanta|Bari|Piacenza|Empoli|Venezia|Vicenza|Perugia|Salernitana|Lecce|Cagliari|Genoa|Verona|Brescia|Reggina|Palermo|Pescara|Foggia|Padova|Ancona|Cesena",
+      "names": {
+        "first": "Marco|Andrea|Alessandro|Luca|Francesco|Giuseppe|Paolo|Antonio|Fabio|Gianluca|Roberto|Simone|Stefano|Carlo|Daniele|Massimo|Filippo|Nicola|Cristiano|Mauro|Enrico|Davide",
+        "last": "Rossi|Russo|Ferrari|Esposito|Bianchi|Romano|Colombo|Ricci|Marino|Greco|Bruno|Gallo|Conti|De Luca|Mancini|Costa|Giordano|Rizzo|Lombardi|Moretti|Barbieri"
+      }
+    },
+    "DE": {
+      "name": "Alemanha",
+      "adject": "alemão",
+      "money": "créditos",
+      "flag": "🇩🇪",
+      "clubs": "Bayern Munique|Borussia Dortmund|Bayer Leverkusen|Kaiserslautern|Schalke 04|VfB Stuttgart|Werder Bremen|Hamburgo|Hertha Berlim|Wolfsburgo|1860 Munique|Borussia Mönchengladbach|Eintracht Frankfurt|Colónia|Nuremberga|Bochum|Arminia Bielefeld|Hansa Rostock|Freiburg|Karlsruher SC|Mainz 05|Hannover 96|Duisburg|Fortuna Düsseldorf|St. Pauli|Energie Cottbus|Unterhaching|Ulm|Darmstadt|Aachen|Osnabrück|Greuther Fürth",
+      "names": {
+        "first": "Michael|Thomas|Stefan|Andreas|Markus|Oliver|Jürgen|Martin|Christian|Sebastian|Florian|Alexander|Torsten|Daniel|Matthias|Lukas|Frank|Marco|Tobias|Kevin|Ralf|Sven",
+        "last": "Müller|Schmidt|Schneider|Fischer|Weber|Meyer|Wagner|Becker|Schulz|Hoffmann|Koch|Richter|Bauer|Klein|Wolf|Schröder|Neumann|Zimmermann|Krüger|Hartmann|Werner"
+      }
+    },
+    "FR": {
+      "name": "França",
+      "adject": "francês",
+      "money": "créditos",
+      "flag": "🇫🇷",
+      "clubs": "Paris Saint-Germain|Marselha|Mónaco|Lens|Bordéus|Nantes|Lyon|Auxerre|Rennes|Montpellier|Strasbourg|Bastia|Metz|Lille|Toulouse|Le Havre|Sochaux|Nice|Saint-Étienne|Nancy|Guingamp|Caen|Lorient|Troyes|Nîmes|Valenciennes|Grenoble|Sedan|Le Mans|Angers|Créteil|Châteauroux",
+      "names": {
+        "first": "Jean|Pierre|François|Laurent|Michel|Thierry|David|Nicolas|Olivier|Christophe|Antoine|Stéphane|Julien|Karim|Romain|Mathieu|Benoît|Eric|Jérôme|Sébastien|Philippe|Gaël",
+        "last": "Martin|Bernard|Dubois|Thomas|Robert|Richard|Petit|Durand|Leroy|Moreau|Simon|Laurent|Michel|Lefebvre|Garcia|Roux|Vincent|Fournier|Girard|Lambert|Fontaine"
+      }
+    }
+  }
+}

@@ -1,0 +1,231 @@
+/* RetroFoot '98 · Ecrã de jogo 2D estilo CM 03/04 (V13)
+ * Desenha exatamente as posições calculadas pelo motor do servidor.
+ * Recebe "frames" compactos e reproduz com um pequeno atraso (buffer)
+ * para que a imagem seja fluida mesmo com uma ligação instável.
+ *
+ * Frame: [tick, relógio(s), bolaX, bolaY, bolaZ, dono, golosCasa, golosFora, x0, y0, x1, y1, ...] (decímetros)
+ */
+'use strict';
+(function (global) {
+  const W = 105, H = 68, M = 4;              // pitch metres + margin
+  const IDX0 = 8;
+  const clamp = (x, a, b) => Math.max(a, Math.min(b, x));
+
+  function create(canvas, opts = {}) {
+    const ctx = canvas.getContext('2d');
+    const st = {
+      frames: [], roster: [], hz: 15, playhead: null, last: performance.now(), raf: 0, alive: true,
+      colors: opts.colors || { home: ['#e8e8e8', '#1b1b1b'], away: ['#d23a3a', '#ffffff'] },
+      names: opts.names || ['Casa', 'Fora'], highlightSide: opts.side ?? null,
+      shown: null, moments: [], cam: null, caption: null, phase: 'first', onFrame: opts.onFrame || null, flash: null, lastScore: null, trail: []
+    };
+    const DELAY = 1.1; // seconds of buffer
+
+    function resize() {
+      const dpr = Math.min(2, global.devicePixelRatio || 1);
+      const cssW = canvas.clientWidth || canvas.width;
+      const cssH = cssW * (H + 2 * M) / (W + 2 * M);
+      if (canvas.width !== Math.round(cssW * dpr)) { canvas.width = Math.round(cssW * dpr); canvas.height = Math.round(cssH * dpr); }
+      canvas.style.height = cssH + 'px';
+    }
+
+    function push(data) {
+      if (!data) return;
+      if (data.roster?.length) st.roster = data.roster;
+      if (data.hz) st.hz = data.hz;
+      if (data.phase) st.phase = data.phase;
+      for (const mo of data.moments || []) if (!st.moments.some(x => x.tick === mo.tick && x.text === mo.text)) st.moments.push(mo);
+      if (st.moments.length > 60) st.moments.splice(0, st.moments.length - 60);
+      const lastTick = st.frames.length ? st.frames[st.frames.length - 1][0] : -1;
+      for (const f of data.frames || []) if (f[0] > lastTick) st.frames.push(f);
+      const keep = opts.keep || 1200; if (st.frames.length > keep) st.frames.splice(0, st.frames.length - keep);
+    }
+    function latestTick() { return st.frames.length ? st.frames[st.frames.length - 1][0] : 0; }
+
+    // ---------------------------------------------------------------- drawing helpers
+    let S = 10, OX = 0, OY = 0;
+    const px = x => OX + (x + M) * S, py = y => OY + (y + M) * S;
+
+    function drawPitch() {
+      const w = canvas.width, h = canvas.height;
+      S = w / (W + 2 * M); OX = 0; OY = 0;
+      ctx.fillStyle = '#2f6b2f'; ctx.fillRect(0, 0, w, h);
+      // mowing stripes, CM 03/04 style
+      const stripes = 14;
+      for (let i = 0; i < stripes; i++) { ctx.fillStyle = i % 2 ? '#3a7d37' : '#367534'; ctx.fillRect(px(i * W / stripes), py(0), W / stripes * S + 1, H * S); }
+      ctx.strokeStyle = 'rgba(255,255,255,.9)'; ctx.lineWidth = Math.max(1.2, S * 0.14);
+      ctx.strokeRect(px(0), py(0), W * S, H * S);
+      ctx.beginPath(); ctx.moveTo(px(W / 2), py(0)); ctx.lineTo(px(W / 2), py(H)); ctx.stroke();
+      ctx.beginPath(); ctx.arc(px(W / 2), py(H / 2), 9.15 * S, 0, Math.PI * 2); ctx.stroke();
+      dot(W / 2, H / 2);
+      for (const right of [false, true]) {
+        const x0 = right ? W - 16.5 : 0, x1 = right ? W - 5.5 : 0;
+        ctx.strokeRect(px(x0), py(H / 2 - 20.16), 16.5 * S, 40.32 * S);
+        ctx.strokeRect(px(x1), py(H / 2 - 9.16), 5.5 * S, 18.32 * S);
+        dot(right ? W - 11 : 11, H / 2);
+        ctx.beginPath(); ctx.arc(px(right ? W - 11 : 11), py(H / 2), 9.15 * S, right ? Math.PI * 0.705 : -Math.PI * 0.295, right ? Math.PI * 1.295 : Math.PI * 0.295); ctx.stroke();
+        // goal + net
+        const gx = right ? W : -2;
+        ctx.fillStyle = 'rgba(255,255,255,.18)'; ctx.fillRect(px(gx), py(H / 2 - 3.66), 2 * S, 7.32 * S);
+        ctx.strokeStyle = 'rgba(255,255,255,.95)'; ctx.strokeRect(px(gx), py(H / 2 - 3.66), 2 * S, 7.32 * S);
+        ctx.save(); ctx.strokeStyle = 'rgba(255,255,255,.25)'; ctx.lineWidth = 1;
+        for (let k = 1; k < 7; k++) { ctx.beginPath(); ctx.moveTo(px(gx), py(H / 2 - 3.66 + k * 1.046)); ctx.lineTo(px(gx + 2), py(H / 2 - 3.66 + k * 1.046)); ctx.stroke(); }
+        ctx.restore();
+        ctx.strokeStyle = 'rgba(255,255,255,.9)'; ctx.lineWidth = Math.max(1.2, S * 0.14);
+      }
+      for (const [cx, cy, a0] of [[0, 0, 0], [W, 0, Math.PI / 2], [W, H, Math.PI], [0, H, -Math.PI / 2]]) { ctx.beginPath(); ctx.arc(px(cx), py(cy), S, a0, a0 + Math.PI / 2); ctx.stroke(); }
+    }
+    function dot(x, y) { ctx.fillStyle = '#fff'; ctx.beginPath(); ctx.arc(px(x), py(y), Math.max(1.5, S * 0.22), 0, Math.PI * 2); ctx.fill(); }
+
+    function drawPlayer(x, y, side, info, owner) {
+      const [main, trim] = st.colors[side === 0 ? 'home' : 'away'];
+      const dpr = Math.min(2, global.devicePixelRatio || 1), r = Math.max(S * 1.15, 7.5 * dpr), X = px(x), Y = py(y);
+      ctx.fillStyle = 'rgba(0,0,0,.28)'; ctx.beginPath(); ctx.ellipse(X + r * 0.25, Y + r * 0.35, r, r * 0.8, 0, 0, Math.PI * 2); ctx.fill();
+      ctx.fillStyle = info?.pos === 'G' ? (side === 0 ? '#e9d23a' : '#36c26b') : main;
+      ctx.beginPath(); ctx.arc(X, Y, r, 0, Math.PI * 2); ctx.fill();
+      ctx.lineWidth = Math.max(1.3, S * 0.2); ctx.strokeStyle = owner ? '#fff35c' : trim; ctx.stroke();
+      if (info) {
+        ctx.fillStyle = info.pos === 'G' ? '#111' : trim; ctx.font = `800 ${Math.round(r * 1.05)}px Arial, sans-serif`; ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+        ctx.fillText(String(info.n), X, Y + r * 0.05);
+        if (info.yc) { ctx.fillStyle = '#ffd400'; ctx.fillRect(X + r * 0.55, Y - r * 1.15, r * 0.45, r * 0.6); }
+        if (info.inj) { ctx.fillStyle = '#fff'; ctx.fillRect(X - r * 1.05, Y - r * 1.25, r * 0.55, r * 0.55); ctx.fillStyle = '#d22'; ctx.fillRect(X - r * 0.9, Y - r * 1.15, r * 0.25, r * 0.35); }
+      }
+      if (owner) {
+        ctx.beginPath(); ctx.strokeStyle = 'rgba(255,243,92,.85)'; ctx.lineWidth = Math.max(1, S * 0.12); ctx.arc(X, Y, r * 1.6, 0, Math.PI * 2); ctx.stroke();
+        if (info) {
+          const label = `${info.n}. ${info.nm}`;
+          const fs = Math.max(S * 1.25, 11 * dpr), pad = fs * 0.5;
+          ctx.font = `700 ${Math.round(fs)}px Arial, sans-serif`;
+          const tw = ctx.measureText(label).width + pad * 2, bh = fs * 1.55, bx = clamp(X - tw / 2, 2, canvas.width - tw - 2), by = Math.max(2, Y - r * 2.2 - bh);
+          ctx.fillStyle = 'rgba(8,20,12,.85)'; ctx.fillRect(bx, by, tw, bh);
+          ctx.fillStyle = '#fff'; ctx.textAlign = 'left'; ctx.textBaseline = 'middle'; ctx.fillText(label, bx + pad, by + bh / 2);
+        }
+      }
+    }
+
+    function drawBall(x, y, z) {
+      const dpr = Math.min(2, global.devicePixelRatio || 1), X = px(x), Y = py(y), lift = z * S * 0.8, r = Math.max(S * 0.5, 3.6 * dpr) * (1 + Math.min(1.2, z * 0.16));
+      ctx.fillStyle = `rgba(0,0,0,${Math.max(0.12, 0.38 - z * 0.05)})`; ctx.beginPath(); ctx.ellipse(X, Y + S * 0.15, S * 0.55, S * 0.32, 0, 0, Math.PI * 2); ctx.fill();
+      if (z > 0.6) { ctx.strokeStyle = 'rgba(255,255,255,.35)'; ctx.setLineDash([2, 3]); ctx.beginPath(); ctx.moveTo(X, Y); ctx.lineTo(X, Y - lift + r); ctx.stroke(); ctx.setLineDash([]); }
+      for (let i = 0; i < st.trail.length; i++) { const t = st.trail[i]; ctx.fillStyle = `rgba(255,255,255,${0.05 + i / st.trail.length * 0.18})`; ctx.beginPath(); ctx.arc(px(t[0]), py(t[1]) - t[2] * S * 0.8, r * 0.7, 0, Math.PI * 2); ctx.fill(); }
+      ctx.fillStyle = '#fff'; ctx.strokeStyle = '#111'; ctx.lineWidth = Math.max(1, S * 0.1);
+      ctx.beginPath(); ctx.arc(X, Y - lift, r, 0, Math.PI * 2); ctx.fill(); ctx.stroke();
+    }
+
+    // Front view of the goal during shots: shows clearly if the ball goes over the bar, wide or in.
+    function drawGoalCam(cam, now) {
+      const w = canvas.width, bw = Math.round(w * 0.24), bh = Math.round(bw * 0.5);
+      const bx = cam.right ? w - bw - S * 2 : S * 2, by = S * 1.2;
+      ctx.save();
+      ctx.fillStyle = 'rgba(8,22,14,.88)'; ctx.fillRect(bx, by, bw, bh);
+      ctx.strokeStyle = 'rgba(255,255,255,.5)'; ctx.lineWidth = 1; ctx.strokeRect(bx, by, bw, bh);
+      ctx.beginPath(); ctx.rect(bx, by, bw, bh); ctx.clip();
+      const span = 16, sc = bw / span, gy = by + bh * 0.84;            // 14 m across, ground line
+      const X = yy => bx + bw / 2 + (cam.right ? (yy - H / 2) : (H / 2 - yy)) * sc; // viewed from the pitch
+      const Z = zz => gy - zz * sc;
+      ctx.fillStyle = '#2f6b2f'; ctx.fillRect(bx, gy, bw, by + bh - gy);
+      ctx.fillStyle = 'rgba(255,255,255,.08)'; ctx.fillRect(bx + bw / 2 - 3.66 * sc, Z(2.44), 7.32 * sc, 2.44 * sc);
+      ctx.strokeStyle = '#fff'; ctx.lineWidth = Math.max(2, sc * 0.18);
+      ctx.beginPath(); ctx.moveTo(bx + bw / 2 - 3.66 * sc, gy); ctx.lineTo(bx + bw / 2 - 3.66 * sc, Z(2.44)); ctx.lineTo(bx + bw / 2 + 3.66 * sc, Z(2.44)); ctx.lineTo(bx + bw / 2 + 3.66 * sc, gy); ctx.stroke();
+      for (let i = 0; i < cam.pts.length; i++) { const p = cam.pts[i]; ctx.fillStyle = `rgba(255,255,255,${0.1 + 0.5 * i / cam.pts.length})`; ctx.beginPath(); ctx.arc(X(p[0]), Z(p[1]), Math.max(2, sc * 0.18), 0, Math.PI * 2); ctx.fill(); }
+      const last = cam.pts[cam.pts.length - 1];
+      if (last) { ctx.fillStyle = '#fff'; ctx.strokeStyle = '#111'; ctx.lineWidth = 1; ctx.beginPath(); ctx.arc(X(last[0]), Z(last[1]), Math.max(3, sc * 0.3), 0, Math.PI * 2); ctx.fill(); ctx.stroke(); }
+      if (cam.label) { ctx.fillStyle = cam.label === 'GOLO!' ? '#d8ff6a' : '#ffd36b'; ctx.font = `900 ${Math.round(bh * 0.2)}px Arial, sans-serif`; ctx.textAlign = 'center'; ctx.textBaseline = 'top'; ctx.fillText(cam.label, bx + bw / 2, by + 4); }
+      ctx.restore();
+    }
+    const RES_LABEL = { over: 'POR CIMA!', wide: 'AO LADO!', save: 'DEFESA!', block: 'BLOQUEADO!', goal: 'GOLO!' };
+
+    function overlay(text, sub) {
+      ctx.fillStyle = 'rgba(5,18,10,.55)'; ctx.fillRect(0, 0, canvas.width, canvas.height);
+      ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+      ctx.fillStyle = '#d8ff6a'; ctx.font = `900 ${Math.round(S * 5)}px Arial, sans-serif`; ctx.fillText(text, canvas.width / 2, canvas.height / 2 - S * 2);
+      if (sub) { ctx.fillStyle = '#fff'; ctx.font = `800 ${Math.round(S * 3)}px Arial, sans-serif`; ctx.fillText(sub, canvas.width / 2, canvas.height / 2 + S * 3); }
+    }
+
+    // ---------------------------------------------------------------- playback
+    function sample(tick) {
+      const fs = st.frames; if (!fs.length) return null;
+      if (tick <= fs[0][0]) return { a: fs[0], b: fs[0], t: 0 };
+      let lo = 0, hi = fs.length - 1;
+      if (tick >= fs[hi][0]) return { a: fs[hi], b: fs[hi], t: 0 };
+      while (hi - lo > 1) { const mid = (lo + hi) >> 1; if (fs[mid][0] <= tick) lo = mid; else hi = mid; }
+      const a = fs[lo], b = fs[hi];
+      return { a, b, t: clamp((tick - a[0]) / Math.max(1, b[0] - a[0]), 0, 1) };
+    }
+
+    function loop(now) {
+      if (!st.alive) return;
+      st.raf = requestAnimationFrame(loop);
+      const dt = Math.min(0.1, (now - st.last) / 1000); st.last = now;
+      if (!canvas.isConnected) return;
+      resize();
+      const latest = latestTick();
+      const target = latest - DELAY * st.hz;
+      if (st.paused) { /* debug / replay seek */ }
+      else if (st.free) st.playhead += dt * st.hz;
+      else if (st.playhead === null || target - st.playhead > st.hz * 6 || st.playhead > latest + 2) st.playhead = Math.max(st.frames[0]?.[0] || 0, target);
+      else {
+        const lag = target - st.playhead;
+        const rate = clamp(1 + lag / (st.hz * 1.5), 0.6, 1.8);
+        st.playhead = Math.min(latest, st.playhead + dt * st.hz * rate);
+      }
+      drawPitch();
+      const s = sample(st.playhead);
+      if (!s) { overlay('A AGUARDAR', 'Ligação ao jogo…'); return; }
+      const { a, b, t } = s, L = (i) => (a[i] + (b[i] - a[i]) * t) / 10;
+      const n = (a.length - IDX0) / 2;
+      const own = t < 0.5 ? a[5] : b[5];
+      // players
+      for (let i = 0; i < n; i++) {
+        const xa = a[IDX0 + 2 * i], xb = b[IDX0 + 2 * i];
+        if (xa <= -90 || xb <= -90) continue;
+        const info = st.roster[i];
+        drawPlayer(L(IDX0 + 2 * i), L(IDX0 + 2 * i + 1), info ? info.s : (i < 11 ? 0 : 1), info, i === own);
+      }
+      const bx = L(2), by = L(3), bz = L(4);
+      st.trail.push([bx, by, bz]); if (st.trail.length > 6) st.trail.shift();
+      if (own >= 0) st.trail.length = 0;
+      drawBall(bx, by, bz);
+      // goal cam: ball travelling fast toward a goal and close to it
+      {
+        // speed of approach to each goal (m/s of engine time)
+        const dt0 = Math.max(1, b[0] - a[0]) / 10, dg = (gx, f) => Math.hypot(gx - f[2] / 10, H / 2 - f[3] / 10);
+        const apR = (dg(W, a) - dg(W, b)) / dt0, apL = (dg(0, a) - dg(0, b)) / dt0;
+        const nearR = bx > W - 26 && apR > 9, nearL = bx < 26 && apL > 9;
+        if (own < 0 && (nearR || nearL)) {
+          if (!st.cam || now - st.cam.at > 2500) st.cam = { right: nearR, pts: [], at: now, label: '' };
+          st.cam.at = now; st.cam.pts.push([by, bz]); if (st.cam.pts.length > 14) st.cam.pts.shift();
+        }
+        const mo = st.moments.find(x => x.res && x.tick <= st.playhead && x.tick > st.playhead - 25 && !x.shown);
+        if (mo) { mo.shown = true; if (st.cam && now - st.cam.at < 1500) { st.cam.label = RES_LABEL[mo.res] || ''; st.cam.at = now; } st.caption = { text: RES_LABEL[mo.res], at: now }; }
+        if (st.cam && now - st.cam.at < 1600) drawGoalCam(st.cam, now); else if (st.cam && now - st.cam.at >= 1600) st.cam = null;
+        if (st.caption && st.caption.text && st.caption.text !== 'GOLO!' && now - st.caption.at < 1400) {
+          ctx.save(); ctx.globalAlpha = 1 - (now - st.caption.at) / 1400; ctx.fillStyle = '#ffd36b'; ctx.strokeStyle = 'rgba(0,0,0,.7)'; ctx.lineWidth = S * 0.4;
+          ctx.font = `900 ${Math.round(S * 2.6)}px Arial, sans-serif`; ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+          ctx.strokeText(st.caption.text, px(clamp(bx, 15, W - 15)), py(clamp(by - 6, 4, H - 4))); ctx.fillText(st.caption.text, px(clamp(bx, 15, W - 15)), py(clamp(by - 6, 4, H - 4))); ctx.restore();
+        }
+      }
+      const clock = a[1], hg = a[6], ag = a[7];
+      if (st.lastScore && (hg > st.lastScore[0] || ag > st.lastScore[1])) st.flash = { at: now, side: hg > st.lastScore[0] ? 0 : 1 };
+      st.lastScore = [hg, ag];
+      if (st.flash && now - st.flash.at < 2600) {
+        const k = 1 - (now - st.flash.at) / 2600;
+        ctx.save(); ctx.globalAlpha = Math.min(1, k * 1.6); overlay('GOLO!', st.names[st.flash.side]); ctx.restore();
+      }
+      if (st.phase === 'halftime' && st.playhead >= latest - 1) overlay('INTERVALO', `${hg} – ${ag}`);
+      if (st.phase === 'finished' && st.playhead >= latest - 1) overlay('FIM DO JOGO', `${hg} – ${ag}`);
+      st.onFrame?.({ clock, hg, ag, owner: own >= 0 ? st.roster[own] : null, playhead: st.playhead });
+    }
+    st.raf = requestAnimationFrame(loop);
+
+    return {
+      push, latestTick,
+      seek(t) { st.playhead = t; st.paused = true; }, play(t) { st.playhead = t; st.paused = false; st.free = true; }, resume() { st.paused = false; },
+      setColors(c) { st.colors = c; }, setNames(n) { st.names = n; },
+      destroy() { st.alive = false; cancelAnimationFrame(st.raf); },
+      get canvas() { return canvas; }
+    };
+  }
+
+  global.RF2D = { create, minuteFromClock: c => Math.min(c >= 2700 ? 90 : 45, Math.floor(c / 60) + 1) };
+})(typeof window !== 'undefined' ? window : globalThis);

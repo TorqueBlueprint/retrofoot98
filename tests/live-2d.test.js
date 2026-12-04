@@ -1,0 +1,30 @@
+'use strict';
+const test=require('node:test'),assert=require('node:assert/strict');
+const core=require('../server/core'),live=require('../server/live');
+
+test('16 jogos 2D independentes: intervalos, subs, READY e regresso ao menu só com todos terminados',()=>{
+ const w=core.createWorld({name:'Mundo 2D Teste',country:'PT',type:'private',startingDivision:'4'},'coach1');
+ const first=w.fixtures[3][0][0];w.members[0].clubId=first.home;w.members.push({userId:'coach2',clubId:first.away,ready:true});
+ live.openRound(w);assert.equal(w.stage,'live');assert.equal(w.live.matches.length,16);
+ const my=live.ownMatch(w,first.home),side=live.ownSide(my,first.home);
+ assert.equal(side,'home');assert.deepEqual(my.lineups.home,core.club(w,first.home).lineup);
+ assert.throws(()=>live.halfContinue(w,my,'home'),/intervalo/);
+ live.tacticalChange(w,my,'home',{mentality:'Atacar',intensity:'Alta'});
+ const t=core.club(w,my.home),out=t.players.find(p=>my.lineups.home.includes(p.id)&&p.pos==='D');
+ const incoming=t.players.find(p=>p.pos==='D'&&!my.lineups.home.includes(p.id));
+ live.applySub(w,my,'home',out.id,incoming.id);
+ assert.ok(my.lineups.home.includes(incoming.id));assert.equal(my.substitutions.home,1);
+ // deterministic halftime, independent of random injuries
+ my.minute=44;my.phase='first';live.stepMatch(w,my,Date.now());
+ assert.equal(my.phase,'halftime');assert.equal(my.minute,45);
+ live.halfContinue(w,my,'home');assert.equal(my.phase,'halftime');
+ live.halfContinue(w,my,'away');assert.equal(my.phase,'second');
+ // Other 15 matches have independent clocks; finishing ours is not enough to conclude round.
+ my.minute=89;live.stepMatch(w,my,Date.now());assert.equal(my.phase,'finished');
+ assert.equal(live.tick(w).completed,false);
+ for(const m of w.live.matches){if(m===my)continue;m.minute=89;m.phase='second';live.stepMatch(w,m,Date.now());}
+ const {completed}=live.tick(w);assert.equal(completed,true);
+ const outcomes=live.results(w);assert.equal(outcomes.length,16);
+ core.advance(w,outcomes);assert.equal(w.stage,'prepare');assert.equal(w.round,1);assert.equal(w.live,null);
+ assert.equal(w.lastResults.length,16);assert.equal(w.members.filter(m=>m.ready).length,0);
+});

@@ -1,0 +1,18 @@
+{
+  "nome": "O meu patch",
+  "autor": "",
+  "_ajuda": "Copia este ficheiro para data/patch.json e edita. Cada jogador: POSIÇÃO|Nome|Força(1-50)|Idade. POSIÇÃO = G, D, M ou A. A chave de cada clube é o nome original da base. Os mundos NOVOS usam o patch; para um mundo existente usa: node tools/patch.js aplicar \"Nome do mundo\"",
+  "paises": {
+    "PT": {
+      "Felgueiras": {
+        "nome": "Felgueiras",
+        "jogadores": [
+          "G|Nome do Guarda-Redes|20|27",
+          "D|Nome do Defesa|19",
+          "M|Nome do Médio",
+          "A|Nome do Avançado|22|24"
+        ]
+      }
+    }
+  }
+}

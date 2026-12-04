@@ -1,0 +1,102 @@
+'use strict';
+// RetroFoot '98 V13.2 · Jogo social: dérbis, rivalidades entre treinadores, conversa no mundo e resumo da jornada com os golos.
+const fs = require('node:fs');
+const path = require('node:path');
+const core = require('./core');
+const clamp = core.clamp;
+
+const CITY_GROUPS = {
+  PT: [['FC Porto', 'Boavista', 'Salgueiros', 'Leça'], ['Benfica', 'Sporting CP', 'Belenenses', 'Estrela da Amadora'], ['Vitória SC', 'SC Braga', 'Gil Vicente', 'Moreirense'], ['Paços de Ferreira', 'Freamunde', 'Penafiel', 'Felgueiras'], ['Marítimo', 'Nacional', 'União da Madeira'], ['Rio Ave', 'Varzim'], ['Beira-Mar', 'Ovarense', 'Feirense'], ['Farense', 'Olhanense'], ['Académica', 'União de Leiria']],
+  EN: [['Liverpool', 'Everton'], ['Arsenal', 'Tottenham', 'Chelsea', 'West Ham United', 'Wimbledon', 'Crystal Palace', 'QPR', 'Charlton Athletic', 'Fulham'], ['Aston Villa', 'Birmingham City', 'Wolves'], ['Ipswich Town', 'Norwich City'], ['Newcastle United', 'Sunderland', 'Middlesbrough']],
+  ES: [['Real Madrid', 'Atlético Madrid', 'Rayo Vallecano', 'Getafe', 'Leganés'], ['FC Barcelona', 'Espanyol'], ['Sevilla', 'Real Betis'], ['Deportivo La Coruña', 'Celta Vigo', 'Compostela'], ['Athletic Bilbao', 'Real Sociedad', 'Alavés'], ['Oviedo', 'Sporting Gijón'], ['Tenerife', 'Las Palmas'], ['Valencia', 'Villarreal', 'Elche', 'Hércules']],
+  IT: [['Inter de Milão', 'AC Milan'], ['Roma', 'Lazio'], ['Juventus', 'Torino'], ['Genoa', 'Sampdoria'], ['Venezia', 'Vicenza', 'Verona', 'Padova']],
+  DE: [['Bayern Munique', '1860 Munique'], ['Borussia Dortmund', 'Schalke 04', 'Bochum', 'Duisburg'], ['Bayer Leverkusen', 'Colónia', 'Borussia Mönchengladbach', 'Fortuna Düsseldorf', 'Aachen'], ['Hamburgo', 'St. Pauli', 'Werder Bremen']],
+  FR: [['Paris Saint-Germain', 'Marselha'], ['Lyon', 'Saint-Étienne'], ['Lens', 'Lille'], ['Nice', 'Mónaco'], ['Rennes', 'Nantes', 'Guingamp', 'Lorient']],
+  BR: [['Vasco da Gama', 'Flamengo', 'Botafogo', 'Fluminense'], ['Corinthians', 'Palmeiras', 'São Paulo', 'Santos', 'Portuguesa'], ['Grêmio', 'Internacional'], ['Cruzeiro', 'Atlético Mineiro', 'América Mineiro'], ['Sport Recife', 'Santa Cruz', 'Náutico'], ['Coritiba', 'Atlético Paranaense', 'Paraná'], ['Guarani', 'Ponte Preta'], ['Bahia', 'Vitória']]
+};
+const memberOf = (w, clubId) => w.members.find(m => m.clubId === clubId);
+function derbyOf(w, a, b) {
+  const groups = CITY_GROUPS[a.nat] || [];
+  const an = a.baseName || a.name, bn = b.baseName || b.name;
+  if (groups.some(g => g.includes(an) && g.includes(bn))) return 'Dérbi';
+  if (memberOf(w, a.id) && memberOf(w, b.id)) return 'Duelo de treinadores';
+  return null;
+}
+
+// ---------------------------------------------------------------- rivalries & derby morale
+const pairKey = (u1, u2) => [u1, u2].sort().join('|');
+function afterRound(w, results) {
+  w.h2h ||= {};
+  for (const r of results) {
+    const h = core.club(w, r.home), a = core.club(w, r.away); if (!h || !a) continue;
+    const kind = derbyOf(w, h, a);
+    if (kind === 'Dérbi' && r.hg !== r.ag) { // derby: double morale swing
+      const win = r.hg > r.ag ? h : a, lose = win === h ? a : h;
+      win.morale = clamp(win.morale + 3, 30, 100); lose.morale = clamp(lose.morale - 3, 30, 100);
+      core.log(w, `🔥 Dérbi! ${win.name} venceu o ${lose.name} e a cidade é sua.`);
+      w._events?.push({ type: 'derby-win', clubId: win.id });
+    }
+    const mh = memberOf(w, h.id), ma = memberOf(w, a.id);
+    if (mh && ma) {
+      const k = pairKey(mh.userId, ma.userId), rec = (w.h2h[k] ||= { games: 0, draws: 0, wins: {}, goals: {} });
+      rec.games++; rec.goals[mh.userId] = (rec.goals[mh.userId] || 0) + r.hg; rec.goals[ma.userId] = (rec.goals[ma.userId] || 0) + r.ag;
+      if (r.hg === r.ag) rec.draws++;
+      else { const winner = r.hg > r.ag ? mh : ma; rec.wins[winner.userId] = (rec.wins[winner.userId] || 0) + 1; w._events?.push({ type: 'rival-win', userId: winner.userId }); }
+      rec.last = { season: w.season, home: h.id, away: a.id, hg: r.hg, ag: r.ag, pens: r.pens || null };
+    }
+  }
+}
+
+// ---------------------------------------------------------------- chat
+function chat(w, user, text) {
+  const t = String(text || '').replace(/\s+/g, ' ').trim().slice(0, 300);
+  if (!t) throw Error('Escreve uma mensagem.');
+  w.chat ||= [];
+  const last = w.chat.find(x => x.userId === user.id);
+  if (last && Date.now() - last.at < 1500) throw Error('Espera um momento antes de enviar outra mensagem.');
+  w.chat.unshift({ id: core.id(), userId: user.id, name: user.name, text: t, at: Date.now() });
+  w.chat = w.chat.slice(0, 150);
+}
+
+// ---------------------------------------------------------------- highlights (goal replays)
+const DATA_DIR = path.resolve(process.env.DATA_FILE ? path.dirname(process.env.DATA_FILE) : path.join(__dirname, '../data'));
+const HL_DIR = path.join(DATA_DIR, 'highlights');
+const pending = new Map();   // worldId -> captures of the round being played
+function capture(w, m, ev, frames, roster) {
+  // keeps the last 7 s of play before the goal and waits for 2 more seconds afterwards
+  const list = pending.get(w.id) || []; pending.set(w.id, list);
+  list.push({ id: core.id(), matchId: m.id, tick: ev.tick, text: ev.text, minute: ev.minute, side: ev.side, xg: ev.xg ?? null, home: m.home, away: m.away, cup: m.cupName || null, division: m.division, frames: frames.filter(f => f[0] >= ev.tick - 75), roster, done: false });
+}
+function feed(w, m, frame) {
+  const list = pending.get(w.id); if (!list) return;
+  for (const c of list) if (!c.done && c.matchId === m.id) { c.frames.push(frame); if (frame[0] >= c.tick + 22) c.done = true; }
+}
+function finishRound(w, label) {
+  const list = (pending.get(w.id) || []); pending.delete(w.id);
+  if (!list.length) return;
+  const humanClubs = new Set(w.members.map(m => m.clubId).filter(Boolean));
+  const mine = list.filter(c => humanClubs.has(c.home) || humanClubs.has(c.away));
+  const others = list.filter(c => !mine.includes(c)).sort((a, b) => (a.xg ?? 0.5) - (b.xg ?? 0.5)).slice(0, 6); // the hardest chances = best goals
+  const items = [...mine, ...others].slice(0, 16).map(({ done, ...c }) => ({ ...c, homeName: core.club(w, c.home)?.name, awayName: core.club(w, c.away)?.name }));
+  fs.mkdirSync(HL_DIR, { recursive: true });
+  const file = path.join(HL_DIR, `${w.id}.json`);
+  let rounds = []; try { rounds = JSON.parse(fs.readFileSync(file, 'utf8')); } catch { /* none yet */ }
+  rounds.unshift({ label, season: w.season, at: Date.now(), items });
+  fs.writeFileSync(file, JSON.stringify(rounds.slice(0, 3)));
+  w.highlightsLabel = label;
+}
+function highlights(w, id) {
+  let rounds = []; try { rounds = JSON.parse(fs.readFileSync(path.join(HL_DIR, `${w.id}.json`), 'utf8')); } catch { return { rounds: [] }; }
+  if (id) { for (const r of rounds) { const it = r.items.find(x => x.id === id); if (it) return { item: it }; } return { item: null }; }
+  return { rounds: rounds.map(r => ({ label: r.label, season: r.season, items: r.items.map(({ frames, roster, ...meta }) => meta) })) };
+}
+
+function view(w, uid) {
+  const rivals = Object.entries(w.h2h || {}).filter(([k]) => k.split('|').includes(uid)).map(([k, v]) => {
+    const other = k.split('|').find(x => x !== uid);
+    return { userId: other, name: w.members.find(m => m.userId === other) ? null : null, games: v.games, wins: v.wins[uid] || 0, losses: v.wins[other] || 0, draws: v.draws, gf: v.goals[uid] || 0, ga: v.goals[other] || 0, last: v.last };
+  });
+  return { chat: (w.chat || []).slice(0, 60), rivals, highlightsLabel: w.highlightsLabel || null };
+}
+
+module.exports = { derbyOf, afterRound, chat, capture, feed, finishRound, highlights, view, CITY_GROUPS };
