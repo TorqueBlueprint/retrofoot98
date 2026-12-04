@@ -107,7 +107,9 @@ test('V14: um jogador no PC sem conta, amigos no mesmo PC à vez, velocidade do 
     // on the PC itself it works
     const me = client(p);
     assert.equal((await me('/config')).localGuest, true);
-    const g = await me('/guest', 'POST', {}); assert.equal(g.status, 200); assert.ok(g.user.local);
+    assert.equal((await me('/guest', 'POST', {})).status, 403, 'sem o segredo do servidor não entra');
+    const token = fs.readFileSync(path.join(dir, 'local-token.txt'), 'utf8').trim();
+    const g = await me('/guest', 'POST', { token }); assert.equal(g.status, 200); assert.ok(g.user.local);
     assert.equal((await me('/worlds', 'POST', { name: 'Online proibido', type: 'private' })).status, 403);
     const created = await me('/worlds', 'POST', { name: 'Carreira em casa', type: 'local', coachName: 'Pedro', coaches: ['Rui'], speed: 'rapido' });
     assert.equal(created.status, 201);

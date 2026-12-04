@@ -108,7 +108,9 @@ function controlsHTML(m, side) {
 const structOf = (m, side) => [m.id, m.phase, m.substitutions?.[side], (m.lineups?.[side] || []).join(','), m.halfReady?.[side], (m.injured || []).join(','), (m.sentOff || []).join(','), L.subOut].join('|');
 
 // ---------------------------------------------------------------- mount and patch
+let mountSeq = 0;
 async function mount() {
+  const seq = ++mountSeq;
   const m = watched(); if (!m || S.world.quick) { ensureTimer(); return; }
   const stage = document.getElementById('stage'); if (!stage) return;
   const want = prefView();
@@ -123,12 +125,14 @@ async function mount() {
   if (want === '3d') {
     try {
       const mod = await import('./stadium3d.js');
-      if (mod.webglAvailable() && document.getElementById('stage') === stage) {
+      if (seq !== mountSeq || document.getElementById('stage') !== stage) return;
+      if (mod.webglAvailable()) {
         L.view = mod.createStadium3D(stage, { colors: kits, names: [home.name, away.name], short: [shortName(home), shortName(away)], camera: localStorage.getItem('rf14-cam') || 'tv', side: side === 'away' ? 1 : 0, seatA: kits.home[0], seatB: kits.away[0], onFrame, onMoment, onGoal, onError: () => { toast('O 3D não carregou neste computador: a mostrar em 2D.', 'err'); localStorage.setItem('rf14-view', '2d'); emit('rerender'); } });
         L.kind = '3d'; made = true;
       }
     } catch (e) { console.warn(e); }
   }
+  if (seq !== mountSeq || document.getElementById('stage') !== stage) return;
   if (!made) {
     const cv = document.createElement('canvas'); cv.className = 'pitch2d'; cv.width = 1130; cv.height = 760;
     stage.insertBefore(cv, stage.firstChild);

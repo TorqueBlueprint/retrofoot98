@@ -68,8 +68,8 @@ test('V13.2: época completa com tática fina, leilões, cláusulas, formação,
   // highlights saved with frames
   const hl = social.highlights(w); assert.ok(hl.rounds.length >= 1 && hl.rounds[0].items.length >= 1);
   const one = social.highlights(w, hl.rounds[0].items[0].id).item; assert.ok(one.frames.length > 40 && one.roster.length >= 20);
-  // new season: youth intake, contracts ran down, global ranking
-  assert.ok(A.youth.length >= 2);
+  // new season: youth intake (in the coach's current club: a coach can be sacked during the season), global ranking
+  assert.ok(core.club(w, w.members[0].clubId).youth.length >= 2);
   const r = honours.ranking({ worlds: [w], accounts: [{ id: 'u1', name: 'Pedro' }, { id: 'u2', name: 'Amigo' }] });
   assert.equal(r.length, 2); assert.ok(r[0].points >= r[1].points);
   // the world still serialises (no circular refs / huge payloads)

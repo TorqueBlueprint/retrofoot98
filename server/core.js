@@ -277,7 +277,6 @@ function finance(t, w) {
   ledger(w, t, -wage, "Salários do plantel e do staff");
   if (share) ledger(w, t, share, "Salários de jogadores emprestados (parte paga pelo outro clube)");
   if (ownerShare) ledger(w, t, -ownerShare, "Parte dos salários de jogadores cedidos");
-  t.budget = Math.max(-60000, t.budget);
   t.morale = clamp(t.morale + (t.staff?.psych || 0), 30, 100);
   for (const p of t.players) {
     p.fitness = clamp(p.fitness + (t.intensity === "Alta" ? -2 : 3) + (t.staff?.fitness || 0) * 3, 70, 100);
@@ -427,7 +426,7 @@ function transfer(w, seller, buyer, p, amount, sellOn = 0, fullAmount = amount) 
   p.sellOn = sellOn ? { origin: seller.id, percent: sellOn } : null;
   p.morale = 75;
   if (owner(w, seller.id) || owner(w, buyer.id)) {
-    const tax = owner(w, seller.id) ? Math.round(amount * TRANSFER_TAX) : 0;
+    const tax = owner(w, seller.id) ? Math.round(fullAmount * TRANSFER_TAX) : 0;
     if (tax) {
       seller.budget -= tax;
       ledger(w, seller, -tax, `Taxa de transferência (${Math.round(TRANSFER_TAX * 100)}%): ${p.name}`);

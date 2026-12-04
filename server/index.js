@@ -97,6 +97,14 @@ function isLocalRequest(req) {
   return loop && ['localhost', '127.0.0.1', '[::1]'].includes(host) && !forwarded && process.env.NO_LOCAL_GUEST !== '1';
 }
 
+// Besides coming from the PC itself, the guest needs a secret written in the server folder and opened by
+// INICIAR_WINDOWS.bat (the address with #local=...). A TCP tunnel to this PC therefore cannot use it.
+const TOKEN_FILE = path.join(path.dirname(DATA_FILE), 'local-token.txt');
+let LOCAL_TOKEN;
+try { LOCAL_TOKEN = fs.readFileSync(TOKEN_FILE, 'utf8').trim(); } catch { /* first run */ }
+if (!LOCAL_TOKEN || LOCAL_TOKEN.length < 20) { LOCAL_TOKEN = crypto.randomBytes(18).toString('hex'); fs.mkdirSync(path.dirname(TOKEN_FILE), { recursive: true }); fs.writeFileSync(TOKEN_FILE, LOCAL_TOKEN); }
+const tokenOk = t => typeof t === 'string' && t.length === LOCAL_TOKEN.length && crypto.timingSafeEqual(Buffer.from(t), Buffer.from(LOCAL_TOKEN));
+
 // Each logged-in browser has its own limit: a Cloudflare tunnel proxies every friend via the same local IP.
 const rates = new Map();
 function rateLimit(req) {
@@ -162,6 +170,8 @@ async function api(req, res, url) {
   if (p === '/api/me' && req.method === 'GET') { let me = null; try { me = pubAccount(requireUser(req)); } catch { /* not signed in */ } return send(res, 200, { user: me }); }
   if (p === '/api/guest' && req.method === 'POST') {
     if (!isLocalRequest(req)) fail(403, 'O modo sem conta só funciona no PC onde o jogo está instalado. Cria uma conta para jogar online.');
+    const gb = await readJSON(req);
+    if (!tokenOk(gb?.token)) fail(403, 'Para jogar sem conta abre o jogo pelo INICIAR_WINDOWS.bat (ou pelo endereço que aparece na janela do servidor).');
     let u = db.accounts.find(x => x.local);
     if (!u) { u = { id: game.id(), name: 'Jogador local', local: true, salt: '', hash: '' }; db.accounts.push(u); }
     createSession(u, res); commit(); return send(res, 200, { user: pubAccount(u) });
@@ -192,10 +202,12 @@ async function api(req, res, url) {
   if (p === '/api/worlds/stream' && req.method === 'GET') { attachStream(req, res, lobbyStreams); return; }
   if (p === '/api/worlds' && req.method === 'POST') {
     const b = await readJSON(req);
+    if (!b || typeof b !== 'object') fail(400, 'Pedido inválido.');
     if (db.worlds.length >= 150) fail(409, 'Limite de mundos atingido nesta instalação.');
     const type = ['public', 'private', 'local'].includes(b.type) ? b.type : 'private';
     if (account.local && type !== 'local') fail(403, 'Para jogar online cria uma conta (o jogador local só joga no modo um jogador).');
-    const world = game.createWorld({ name: b.name, type, country: b.country || 'PT', startingDivision: type === 'local' ? 'all' : (b.startingDivision || '4'), readyTimeoutMinutes: b.readyTimeoutMinutes || 0 }, account.id);
+    let world;
+    try { world = game.createWorld({ name: b.name, type, country: b.country || 'PT', startingDivision: type === 'local' ? 'all' : (b.startingDivision || '4'), readyTimeoutMinutes: b.readyTimeoutMinutes || 0 }, account.id); } catch (e) { fail(400, e.message); }
     world.options = { speed: ['cinema', 'normal', 'rapido'].includes(b.speed) ? b.speed : 'normal', windows: b.windows !== false && b.windows !== 'false' };
     if (b.quick === true || b.quick === 'on' || b.quick === 'true') world.quick = true;
     if (type === 'local') {
@@ -241,6 +253,7 @@ async function api(req, res, url) {
   if (act === 'stream' && req.method === 'GET') { if (!streams.has(w.id)) streams.set(w.id, new Set()); attachStream(req, res, streams.get(w.id), w.revision || 0); return; }
   if (req.method !== 'POST') fail(405, 'Método inválido.');
   const b = await readJSON(req);
+  if (!b || typeof b !== 'object' || Array.isArray(b)) fail(400, 'Pedido inválido.');
   const isHost = w.hostId === account.id;
   const ok = (extra = {}) => { commit(w); return send(res, 200, { ok: true, ...extra }); };
   const guard = fn => { try { return fn(); } catch (e) { if (e.code) throw e; fail(409, e.message); } };
@@ -396,6 +409,7 @@ async function api(req, res, url) {
     if (!l || !l.option) fail(404, 'Opção de compra inexistente.');
     const seller = game.club(w, l.ownerId), pl = team.players.find(x => x.id === l.playerId);
     if (!pl) fail(404, 'Jogador indisponível.');
+    guard(() => { transfers.requireWindow(w); const why = transfers.refusal(pl, team, seller); if (why) throw Error(why); });
     if (team.budget < l.option + 600) fail(400, 'Saldo insuficiente.');
     team.budget -= l.option; seller.budget += l.option;
     game.ledger(w, team, -l.option, 'Opção de compra: ' + pl.name); game.ledger(w, seller, l.option, 'Opção de compra: ' + pl.name);
@@ -460,9 +474,14 @@ let lastSave = 0;
 const check = setInterval(() => {
   const now = Date.now();
   for (const w of db.worlds) {
+    try { stepWorld(w, now); } catch (e) { console.error(`Erro no mundo ${w.name}:`, e); }
+  }
+}, Number(process.env.MATCH_LOOP_MS || 100));
+function stepWorld(w, now) {
+  {
     if (w.stage === 'live' && w.live) {
       const result = live.tick(w, now);
-      if (result.completed) { completeRound(w); commit(w); continue; }
+      if (result.completed) { completeRound(w); commit(w); return; }
       if (result.changed) { w.revision = (w.revision || 0) + 1; clientEvent(w.id, w.revision); }
       if (now - lastSave > 5000) { save(); lastSave = now; }
     } else if (w.deadline && now >= w.deadline) {
@@ -471,7 +490,14 @@ const check = setInterval(() => {
       else { w.deadline = null; commit(w); }
     }
   }
-}, Number(process.env.MATCH_LOOP_MS || 100));
-server.listen(PORT, HOST, () => console.log(`RetroFoot '98 V14 em http://${HOST === '0.0.0.0' ? 'localhost' : HOST}:${PORT}`));
+}
+server.listen(PORT, HOST, () => {
+  const url = `http://localhost:${PORT}/#local=${LOCAL_TOKEN}`;
+  console.log(`RetroFoot '98 V14 a correr. Abre no navegador deste PC:\n  ${url}\n(Os amigos online usam o endereço do túnel e entram com conta.)`);
+  if (process.env.OPEN_BROWSER === '1') {
+    const cmd = process.platform === 'win32' ? `start "" "${url}"` : process.platform === 'darwin' ? `open "${url}"` : `xdg-open "${url}"`;
+    require('node:child_process').exec(cmd, () => {});
+  }
+});
 process.on('SIGINT', () => { clearInterval(check); save(); server.close(() => process.exit(0)); });
 process.on('SIGTERM', () => { clearInterval(check); save(); server.close(() => process.exit(0)); });

@@ -127,6 +127,7 @@ function newSeason(w) {
   for (const t of w.clubs) {
     ensureClub(w, t);
     for (const p of [...t.players]) {
+      if (p.loan) continue; // loaned players belong to another club
       p.contract = (p.contract ?? 2) - 1;
       if (p.contract > 0) continue;
       if (!isHuman(w, t.id) || t.players.length <= 16) { p.contract = 1 + Math.floor(Math.random() * 3); continue; }

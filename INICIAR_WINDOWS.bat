@@ -8,12 +8,12 @@ if errorlevel 1 (
 )
 echo.
 echo RetroFoot '98 V14 - Um jogador e online
-echo Abre no navegador: http://localhost:3210
+echo O navegador abre sozinho. Se nao abrir, usa o endereco que aparece abaixo.
 echo Para terminar, carrega Ctrl+C nesta janela.
 echo.
 set HOST=127.0.0.1
 set PORT=3210
 rem A velocidade dos jogos escolhe-se em cada mundo (Opcoes). Para a forcar, define MATCH_SPEED antes de iniciar.
-start "" http://localhost:3210
+set OPEN_BROWSER=1
 node server\index.js
 pause

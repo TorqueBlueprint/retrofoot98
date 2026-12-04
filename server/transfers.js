@@ -103,6 +103,13 @@ function aiAsSeller(w, o) {
   if (o.kind === 'loan') {
     if (importance(seller, p).starter) return reject('É titular: o clube não o empresta.');
     const floor = r50(core.valuation(p) * 0.04);
+    const optionMin = askingPrice(w, seller, p);
+    if (o.option > 0 && o.option < optionMin) {
+      if (o.rounds >= 3) return reject('O clube desistiu do empréstimo.');
+      o.option = optionMin; o.amount = Math.max(o.amount, floor); o.wageShare = Math.max(50, o.wageShare); o.turn = 'buyer';
+      o.note = `O clube só aceita uma opção de compra de pelo menos ${fmt(optionMin)} contos (ou empréstimo sem opção).`;
+      return;
+    }
     if (o.amount >= floor && o.wageShare >= 50) { try { settle(w, o); } catch (e) { reject(e.message); } return; }
     if (o.rounds >= 3) return reject('O clube desistiu do empréstimo.');
     o.amount = floor; o.wageShare = Math.max(50, o.wageShare); o.turn = 'buyer'; o.note = `O clube aceita emprestar por ${fmt(floor)} contos, com pelo menos metade do salário pago por ti.`;
@@ -172,6 +179,7 @@ function buildOffer(w, team, data) {
   const sellOn = kind === 'buy' ? core.number(data.sellOn, 0, 25) : 0;
   const option = kind === 'loan' ? core.number(data.option, 0, 99999999) : 0;
   if (amount <= 0) throw Error('Indica um valor.');
+  if (installments > amount * 0.5) throw Error('No máximo metade do valor pode ficar para pagar mais tarde.');
   if (team.budget < amount - installments + 600) throw Error('Orçamento insuficiente para esta proposta e a reserva mínima.');
   if (p.skill > CAP[team.div] + (kind === 'loan' ? 4 : 0)) throw Error('Força acima do teto desta divisão.');
   if (team.players.length >= 25) throw Error('Plantel cheio (máximo 25).');
@@ -268,7 +276,7 @@ function freeAgentsRound(w) {
 function seasonRelease(w, t, p) { addFree(w, p); }
 function aiSeasonClearOut(w) {
   for (const c of w.clubs.filter(x => !isHuman(w, x.id) && x.players.length > 21)) {
-    const old = [...c.players].sort((a, b) => b.age - a.age)[0];
+    const old = [...c.players].filter(x => !x.loan).sort((a, b) => b.age - a.age)[0];
     if (old && old.age >= 31) { c.players = c.players.filter(x => x !== old); core.autoLineup(c); addFree(w, old); }
   }
 }

@@ -14,6 +14,8 @@ let menuBg = null, menuPane = 'home';
 
 // ---------------------------------------------------------------- boot
 async function boot() {
+  const m = location.hash.match(/local=([a-f0-9]{20,})/);
+  if (m) { try { localStorage.setItem('rf14-local-token', m[1]); } catch { /* private mode */ } history.replaceState(null, '', location.pathname); }
   try {
     S.config = await api('/config');
     S.user = (await api('/me')).user;
@@ -91,7 +93,7 @@ function authForm(reason) {
       <div class="row"><button class="btn primary" name="mode" value="login">Entrar</button><button class="btn" name="mode" value="register">Criar conta</button></div>
     </form></div>`;
 }
-const speedSelect = (v = 'normal') => `<label class="field"><span>Velocidade dos jogos</span><select name="speed"><option value="cinema" ${v === 'cinema' ? 'selected' : ''}>Cinema (melhor para ver em 3D, ~4 min)</option><option value="normal" ${v === 'normal' ? 'selected' : ''}>Normal (~1,5 min por jogo)</option><option value="rapido" ${v === 'rapido' ? 'selected' : ''}>Rápida (~1 min)</option></select></label>`;
+const speedSelect = (v = 'normal') => `<label class="field"><span>Velocidade dos jogos</span><select name="speed"><option value="cinema" ${v === 'cinema' ? 'selected' : ''}>Cinema (melhor para ver em 3D, ~3 min por jogo)</option><option value="normal" ${v === 'normal' ? 'selected' : ''}>Normal (~1,5 min por jogo)</option><option value="rapido" ${v === 'rapido' ? 'selected' : ''}>Rápida (~1 min)</option></select></label>`;
 const countrySelect = () => `<label class="field"><span>País</span><select name="country">${Object.entries(COUNTRIES).map(([k, v]) => `<option value="${k}">${FLAGS[k]} ${v}</option>`).join('')}</select></label>`;
 function saveRow(w) {
   return `<div class="save"><span class="tag ${w.stage === 'live' ? 'amber' : ''}">${w.stage === 'live' ? 'A jogar' : season(w)}</span><div><b>${esc(w.name)}</b><small>${FLAGS[w.country] || ''} ${COUNTRIES[w.country] || ''} · jornada ${w.round + 1} de 24 · ${w.players} treinador${w.players === 1 ? '' : 'es'}${w.quick ? ' · modo rápido' : ''}</small></div><div class="row"><button class="btn primary small" data-act="enter" data-id="${w.id}">Jogar</button>${w.host ? `<button class="btn ghost small" data-act="delete-world" data-id="${w.id}" title="Apagar">Apagar</button>` : ''}</div></div>`;
@@ -157,7 +159,7 @@ async function loadRanking() {
 }
 
 actions.menu = el => { const p = el.dataset.pane; menuPane = p; const pane = document.getElementById('menuPane'); if (pane) { pane.innerHTML = paneHTML(); document.querySelectorAll('.menu-list button').forEach(b => b.classList.toggle('on', b.dataset.pane === p)); } };
-actions.guest = async () => { try { S.user = (await api('/guest', 'POST', {})).user; await loadWorlds(); showMenu('solo'); } catch (e) { toast(e.message, 'err'); } };
+actions.guest = async () => { try { let token = null; try { token = localStorage.getItem('rf14-local-token'); } catch { /* ignore */ } S.user = (await api('/guest', 'POST', { token })).user; await loadWorlds(); showMenu('solo'); } catch (e) { toast(e.message, 'err'); } };
 actions.logout = async () => { await api('/logout', 'POST', {}).catch(() => {}); S.user = null; S.worlds = []; stopLobby(); showMenu('home'); };
 actions['add-friend'] = () => {
   const rows = document.getElementById('coachRows'); if (!rows) return;

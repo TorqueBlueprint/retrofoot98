@@ -3,3 +3,4 @@ data/state.json.tmp
 data/state.*.json
 data/highlights/
 node_modules/
+data/local-token.txt

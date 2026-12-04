@@ -40,20 +40,24 @@ register('jornada', {
         <div>${panel(e.cupQueue?.length ? 'Próxima jornada (depois da taça)' : `Jornada ${Math.min(24, w.round + 1)}`, `<div class="scores">${next}</div>`)}</div></div>`;
   }
 });
-let replay = null;
+let replay = null, replaySeq = 0;
 actions['hl-play'] = async el => {
+  const seq = ++replaySeq;
+  replay?.destroy(); replay = null;
   try {
     const r = await api(`/worlds/${S.world.id}/highlights?id=${encodeURIComponent(el.dataset.id)}`);
     const it = r.item; if (!it) return toast('Golo indisponível.');
     const home = club(it.home) || { name: it.homeName }, away = club(it.away) || { name: it.awayName };
-    const box = modal(it.text, `<div class="stage" id="hlStage"></div><div class="row between" style="margin-top:10px"><span class="muted">${esc(it.homeName)} – ${esc(it.awayName)} · ${it.minute}'</span><div class="row"><div class="seg">${[['tv', 'TV'], ['baliza', 'Baliza'], ['perto', 'Perto']].map(([k, l]) => `<button data-act="hl-cam" data-cam="${k}" class="${k === 'perto' ? 'on' : ''}">${l}</button>`).join('')}</div><button class="btn small" data-act="hl-replay">Repetir</button></div></div>`, { wide: true, onClose: () => { replay?.destroy(); replay = null; } });
+    const box = modal(it.text, `<div class="stage" id="hlStage"></div><div class="row between" style="margin-top:10px"><span class="muted">${esc(it.homeName)} – ${esc(it.awayName)} · ${it.minute}'</span><div class="row"><div class="seg">${[['tv', 'TV'], ['baliza', 'Baliza'], ['perto', 'Perto']].map(([k, l]) => `<button data-act="hl-cam" data-cam="${k}" class="${k === 'perto' ? 'on' : ''}">${l}</button>`).join('')}</div><button class="btn small" data-act="hl-replay">Repetir</button></div></div>`, { wide: true, onClose: () => { replaySeq++; replay?.destroy(); replay = null; } });
     const stage = box.querySelector('#hlStage');
     const kits = matchKits(home, away);
     const use3d = localStorage.getItem('rf14-view') !== '2d';
     const m3 = use3d ? await import('../stadium3d.js') : null;
+    if (seq !== replaySeq || !stage.isConnected) return;
     if (m3 && m3.webglAvailable()) {
       replay = m3.createStadium3D(stage, { colors: kits, names: [it.homeName, it.awayName], keep: 99999, camera: 'perto', night: false });
       await replay.ready;
+      if (seq !== replaySeq) return;
     } else {
       const cv = document.createElement('canvas'); cv.className = 'pitch2d'; stage.appendChild(cv);
       replay = window.RF2D.create(cv, { keep: 9999, colors: kits, names: [it.homeName, it.awayName] });
