@@ -316,13 +316,16 @@ tr.sel td { background: rgba(255, 180, 0, 0.16); }
 .attrs { display: grid; grid-template-columns: auto 1fr; gap: 6px 12px; align-items: center; }
 
 @media (max-width: 1100px) {
-  .live { grid-template-columns: 1fr; }
+  .live { grid-template-columns: minmax(0, 1fr); }
   .cols.wide-left { grid-template-columns: 1fr; }
   .filters { grid-template-columns: 1fr 1fr; }
 }
 @media (max-width: 860px) {
   .menu-bg::after { background: linear-gradient(180deg, rgba(8, 15, 28, 0.9) 0%, rgba(8, 15, 28, 0.75) 60%, rgba(8, 15, 28, 0.9) 100%); }
-  .shell { grid-template-columns: 1fr; }
+  .shell { grid-template-columns: minmax(0, 1fr); }
+  .topbar .club-id { flex: 1 1 100%; }
+  .topbar .spacer { display: none; }
+  .topbar .coach-pick { flex: 1; } .topbar .coach-pick select { min-width: 0; }
   .sidenav { display: none; }
   .mobile-nav { display: flex; overflow-x: auto; gap: 4px; padding: 6px 10px; background: var(--slate); border-bottom: 1px solid var(--line); position: sticky; top: 0; z-index: 15; }
   .mobile-nav button { flex: none; background: transparent; border: 1px solid var(--line-soft); color: var(--muted); border-radius: 999px; padding: 5px 12px; font-size: var(--step--1); }
@@ -331,7 +334,11 @@ tr.sel td { background: rgba(255, 180, 0, 0.16); }
   .topbar .balance { display: none; }
   .continue { min-width: 0; flex: 1; }
   .content { padding: 16px 14px 60px; }
-  .board-wrap { grid-template-columns: 1fr; }
+  .board-wrap { grid-template-columns: minmax(0, 1fr); }
+  .board-wrap > * { min-width: 0; }
+  .pitch-board { max-width: 420px; margin: 0 auto; width: 100%; }
+  .cols, .cols.wide-left { grid-template-columns: minmax(0, 1fr); }
+  .live > * { min-width: 0; }
   .menu-screen { grid-template-columns: 1fr; position: static; min-height: 100vh; }
   .menu-bg { position: fixed; }
   .menu-side { padding: 28px 18px 10px; }

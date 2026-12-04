@@ -3,7 +3,7 @@ import { S, esc, num, money, POS, actions, forms, changes, emit, myClub, club, c
 import { register, panel, head, tabs, empty } from './registry.js';
 import { playerCell } from './club.js';
 
-const F = S.drafts.marketFilter = { q: '', pos: '', min: '', max: '', div: '', sort: 'skill', page: 0, onlyListed: false };
+const F = S.drafts.marketFilter = { q: '', pos: '', min: '', max: '', div: '', sort: 'skill', page: 0, onlyListed: false, fit: true };
 const windowNote = () => { const w = ext().market?.window; return w ? `<div class="notice ${w.open ? 'turf' : 'red'}">${esc(w.text)}</div>` : ''; };
 const pendingFor = t => (S.world.offers || []).filter(o => o.status === 'pending' && (o.turn === 'buyer' ? o.buyerId : o.sellerId) === t.id);
 
@@ -15,7 +15,7 @@ register('mercado', {
     const mk = ext().market || {};
     let list = S.world.clubs.filter(c => c.id !== t.id).flatMap(c => c.players.map(p => ({ p, c })));
     const q = F.q.toLowerCase();
-    list = list.filter(({ p, c }) => (!q || p.name.toLowerCase().includes(q) || c.name.toLowerCase().includes(q)) && (!F.pos || p.pos === F.pos) && (!F.min || p.skill >= +F.min) && (!F.max || p.skill <= +F.max) && (!F.div || c.div === +F.div) && (!F.onlyListed || p.listPrice) && !p.loan);
+    list = list.filter(({ p, c }) => (!q || p.name.toLowerCase().includes(q) || c.name.toLowerCase().includes(q)) && (!F.pos || p.pos === F.pos) && (!F.min || p.skill >= +F.min) && (!F.max || p.skill <= +F.max) && (!F.div || c.div === +F.div) && (!F.onlyListed || p.listPrice) && (!F.fit || (!p.refuses && !p.blocked)) && !p.loan);
     const sorters = { skill: (a, b) => b.p.skill - a.p.skill, value: (a, b) => valueOf(a.p) - valueOf(b.p), age: (a, b) => a.p.age - b.p.age, ask: (a, b) => (a.p.ask || a.p.listPrice || valueOf(a.p)) - (b.p.ask || b.p.listPrice || valueOf(b.p)) };
     list.sort(sorters[F.sort] || sorters.skill);
     const per = 25, pages = Math.max(1, Math.ceil(list.length / per)); F.page = Math.min(F.page, pages - 1);
@@ -31,12 +31,12 @@ register('mercado', {
         <label class="field"><span>Força máx.</span><input name="max" type="number" min="1" max="50" value="${esc(F.max)}"></label>
         <label class="field"><span>Ordenar</span><select name="sort">${[['skill', 'Força'], ['value', 'Valor mais baixo'], ['ask', 'Preço mais baixo'], ['age', 'Mais novos']].map(([k, l]) => `<option value="${k}" ${F.sort === k ? 'selected' : ''}>${l}</option>`).join('')}</select></label>
         <button class="btn">Procurar</button>
-        <label class="check" style="grid-column:1/-1"><input type="checkbox" name="onlyListed" ${F.onlyListed ? 'checked' : ''}> Só jogadores postos à venda</label></form>` +
+        <div class="row" style="grid-column:1/-1;gap:18px"><label class="check"><input type="checkbox" name="fit" ${F.fit ? 'checked' : ''}> Só quem aceita vir e está à venda para mim</label><label class="check"><input type="checkbox" name="onlyListed" ${F.onlyListed ? 'checked' : ''}> Só jogadores com anúncio de venda</label></div></form>` +
       panel(`${num(list.length)} jogadores`, list.length ? `<div class="table-wrap"><table><thead><tr><th>Jogador</th><th>Pos.</th><th>Clube</th><th class="num">Força</th><th class="num">Valor</th><th class="num">Pedem</th><th class="num">Salário</th><th></th></tr></thead><tbody>${rows}</tbody></table></div>` : empty('Nenhum jogador com estes filtros.'),
         `<button class="btn small ghost" data-act="mpage" data-d="-1" ${F.page === 0 ? 'disabled' : ''}>Anterior</button><span class="muted">${F.page + 1} / ${pages}</span><button class="btn small ghost" data-act="mpage" data-d="1" ${F.page >= pages - 1 ? 'disabled' : ''}>Seguinte</button>`, true);
   }
 });
-forms.mfilter = (f, d) => { Object.assign(F, { q: d.q || '', pos: d.pos || '', min: d.min || '', max: d.max || '', sort: d.sort || 'skill', onlyListed: !!d.onlyListed, page: 0 }); emit('rerender'); };
+forms.mfilter = (f, d) => { Object.assign(F, { q: d.q || '', pos: d.pos || '', min: d.min || '', max: d.max || '', sort: d.sort || 'skill', onlyListed: !!d.onlyListed, fit: !!d.fit, page: 0 }); emit('rerender'); };
 actions.mpage = el => { F.page = Math.max(0, F.page + Number(el.dataset.d)); emit('rerender'); };
 
 // ---------------------------------------------------------------- offer dialog
