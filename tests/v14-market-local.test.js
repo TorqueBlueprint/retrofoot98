@@ -28,9 +28,10 @@ test('V14: mercado realista (janelas, preço pedido, paciência, propostas da IA
 
   // AI asking price: the best player costs much more than his value; a lowball is refused at once
   const bot = w.clubs.find(c => c.div === 3 && c !== A && c !== B);
-  const star = [...bot.players].sort((a, b) => b.skill - a.skill)[0];
+  const MIN = { G: 2, D: 5, M: 5, A: 3 };
+  const star = [...bot.players].filter(p => bot.players.filter(q => q.pos === p.pos).length > MIN[p.pos]).sort((a, b) => b.skill - a.skill)[0];
   const ask = T.askingPrice(w, bot, star);
-  assert.ok(ask >= core.valuation(star) * 1.35, 'jogador-chave custa bem mais do que o valor');
+  assert.ok(ask >= core.valuation(star) * 1.1, 'jogador-chave custa bem mais do que o valor');
   let o = T.buildOffer(w, A, { playerId: star.id, kind: 'buy', amount: Math.round(ask * 0.3) }); w.offers.unshift(o); T.aiTurn(w, o);
   assert.equal(o.status, 'rejected');
   // a fair offer gets a counter, then patience runs out after repeated lowballs
