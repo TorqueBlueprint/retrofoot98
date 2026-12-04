@@ -1,0 +1,196 @@
+/* Ecrãs do clube: escolher clube, início, carreira, finanças, staff e formação. */
+import { S, emit, esc, num, money, season, POS, actions, forms, changes, me, myClub, club, clubName, ownerOf, ext, locked, isLocal, standingsOf, crest, posChip, portrait, stars, knowDots, skillText, valueOf, findPlayer, bar, timeAgo, modal, closeModal, run, post, toast, confirmBox, DIV_CAP } from '../core.js';
+import { register, panel, head, tabs, empty, SCREENS } from './registry.js';
+
+actions.tab = el => { S.params[el.dataset.screen] = el.dataset.tab; emit('rerender'); };
+const sub = (screen, def) => S.params[screen] || def;
+
+// ---------------------------------------------------------------- player profile (used everywhere)
+export function playerModal(pid) {
+  const f = findPlayer(pid); if (!f) return toast('Jogador indisponível.');
+  const { p, c } = f, mine = c.id === myClub()?.id;
+  const st = p.stats;
+  const attrs = st ? [['Velocidade', st.speed], ['Passe', st.pass], ['Remate', st.shot], ['Defesa', st.defense], ['Guarda-redes', st.keeping]].map(([k, v]) => `<span>${k}</span>${bar(v)}`).join('') : '<p class="muted" style="grid-column:1/-1">Os olheiros ainda não conhecem os atributos deste jogador. Pede um relatório.</p>';
+  const market = mine ? `<dl class="kv"><dt>Valor de mercado</dt><dd>${money(valueOf(p))}</dd><dt>Salário</dt><dd>${money(p.wage)} / jornada</dd><dt>Contrato</dt><dd>${p.contract ?? '—'} época(s)</dd>${p.pot ? `<dt>Potencial</dt><dd>${p.pot}</dd>` : ''}</dl>`
+    : `<dl class="kv"><dt>Valor estimado</dt><dd>${money(valueOf(p))}</dd>${p.ask ? `<dt>O clube pede cerca de</dt><dd>${money(p.ask)}</dd>` : ''}${p.wageAsk ? `<dt>Salário que pediria</dt><dd>${money(p.wageAsk)} / jornada</dd>` : ''}<dt>Contrato</dt><dd>${p.contract ?? '—'} época(s)</dd></dl>${p.refuses ? `<p class="notice red">${esc(p.refuses)}</p>` : p.blocked ? `<p class="notice">${esc(p.blocked)}</p>` : ''}`;
+  modal(p.name, `<div class="profile"><div>${portrait(p).replace('<img', '<img style="width:110px;height:110px;border-radius:8px"')}<div class="big">${esc(skillText(p))}</div><small class="muted">força ${p.known !== undefined && p.known < 3 ? '(estimativa)' : ''}</small></div>
+    <div class="stack"><div class="row">${posChip(p)} <b>${esc(POS[p.pos])}</b> · ${p.age} anos · ${esc(c.name)} ${p.known !== undefined ? knowDots(p.known) : ''} ${p.potStars ? stars(p.potStars) : ''}</div>
+      <div class="attrs">${attrs}</div>${market}
+      <div class="row">${mine ? `<button class="btn small" data-act="go" data-screen="vender">Vender ou leiloar</button>` : `${(p.known ?? 3) < 3 ? `<button class="btn small" data-act="scout" data-id="${p.id}">Pedir relatório do olheiro</button>` : ''}<button class="btn primary small" data-act="offer" data-id="${p.id}">Fazer proposta</button>${ext().clauses?.[p.id] ? `<button class="btn small" data-act="pay-clause" data-id="${p.id}">Pagar cláusula · ${ext().clauses[p.id].approx ? '≈' : ''}${num(ext().clauses[p.id].v)}</button>` : ''}`}</div>
+    </div></div>`);
+}
+actions.player = el => playerModal(el.dataset.id);
+actions.scout = el => run(() => post('scout', { playerId: el.dataset.id }), r => `Relatório do olheiro: agora sabes ${r.result.level} de 3.`).then(() => { if (!document.getElementById('modal').hidden) setTimeout(() => playerModal(el.dataset.id), 300); });
+export const playerCell = (p, extra = '') => `<button class="player linkish" style="text-decoration:none;color:inherit" data-act="player" data-id="${p.id}">${portrait(p)}<span><b>${esc(p.name)}</b><small>${p.age} anos${extra}</small></span></button>`;
+
+// ---------------------------------------------------------------- choose club
+register('clubes', {
+  label: 'Escolher clube', when: () => !myClub(),
+  render() {
+    const w = S.world;
+    const pool = w.clubs.filter(c => w.startingDivision === 'all' || c.div === 4);
+    const byDiv = [1, 2, 3, 4].filter(d => pool.some(c => c.div === d));
+    return head('Escolhe o teu clube', w.startingDivision === '4' ? 'Neste mundo todos começam na 4.ª Divisão.' : 'Mais abaixo há menos dinheiro e mais caminho para subir. Lá em cima ganha-se mais, mas exige-se títulos.') +
+      byDiv.map(d => panel(`${d}.ª Divisão`, `<div class="table-wrap"><table><thead><tr><th>Clube</th><th class="num">Saldo</th><th class="num">Média do onze</th><th class="num">Melhor jogador</th><th></th></tr></thead><tbody>${pool.filter(c => c.div === d).map(c => {
+        const taken = ownerOf(c.id);
+        const xi = c.lineup.map(id => c.players.find(p => p.id === id)).filter(Boolean);
+        const avg = xi.length ? Math.round(xi.reduce((a, p) => a + p.skill, 0) / xi.length) : '—';
+        const best = [...c.players].sort((a, b) => b.skill - a.skill)[0];
+        return `<tr><td><span class="row">${crest(c, 's')}<b>${esc(c.name)}</b></span></td><td class="num">${money(c.budget)}</td><td class="num">${avg}</td><td class="num">${best ? esc(best.name) + ' · ' + esc(skillText(best)) : '—'}</td><td class="num">${taken ? `<span class="tag">${esc(taken.name)}</span>` : `<button class="btn small primary" data-act="choose-club" data-id="${c.id}">Escolher</button>`}</td></tr>`;
+      }).join('')}</tbody></table></div>`, '', true)).join('');
+  }
+});
+actions['choose-club'] = async el => {
+  const c = club(el.dataset.id);
+  if (!await confirmBox('Escolher clube', `Vais treinar o <b>${esc(c.name)}</b> (${c.div}.ª Divisão). Depois de começar a época só mudas de clube com uma proposta.`, 'Assinar contrato')) return;
+  await run(() => post('club', { clubId: c.id }), `Bem-vindo ao ${c.name}!`);
+  S.screen = 'inicio'; emit('shell');
+};
+
+// ---------------------------------------------------------------- home
+function nextFixture(t) {
+  const w = S.world, e = ext();
+  if (e.cupQueue?.length) {
+    const cup = (e.cups || []).find(x => x.key === e.cupQueue[0]);
+    const tie = cup?.draw?.pairs.find(p => p.home === t.id || p.away === t.id);
+    return { cup: cup?.name, stage: cup?.draw?.stage, game: tie || null };
+  }
+  return { game: w.fixtures[t.div - 1]?.find(g => g.home === t.id || g.away === t.id) || null };
+}
+register('inicio', {
+  label: 'Início', title: 'Início',
+  badge: () => { const t = myClub(); return t ? (S.world.offers || []).filter(o => o.status === 'pending' && (o.turn === 'buyer' ? o.buyerId : o.sellerId) === t.id).length || '' : ''; },
+  render() {
+    const w = S.world, t = myClub(), m = me(), e = ext();
+    if (!t) return empty('Ainda não tens clube.', '<p><button class="btn primary" data-act="go" data-screen="clubes">Escolher clube</button></p>');
+    const st = w.standings[t.id], table = standingsOf(t.div), pos = table.findIndex(c => c.id === t.id) + 1;
+    const nf = nextFixture(t);
+    const g = nf.game;
+    const fixture = g ? `<div class="fixture-card"><div class="side">${crest(club(g.home), 'l')}<b>${esc(clubName(g.home))}</b></div><span class="vs">vs</span><div class="side away">${crest(club(g.away), 'l')}<b>${esc(clubName(g.away))}</b></div></div>
+      <p class="muted">${nf.cup ? `${esc(nf.cup)} · ${esc(nf.stage || '')} · empate decide-se nos penáltis` : `Jornada ${w.round + 1} · ${g.home === t.id ? 'em casa' : 'fora'}`}${e.nextDerby ? ` · <b class="amber">${esc(e.nextDerby)}</b>` : ''}</p>` : nf.cup ? `<p>Esta jornada é da <b>${esc(nf.cup)}</b> e o teu clube não joga. Os resultados vão aparecendo ao vivo.</p>` : '<p class="muted">Sem jogo marcado.</p>';
+    const pending = (w.offers || []).filter(o => o.status === 'pending' && (o.turn === 'buyer' ? o.buyerId : o.sellerId) === t.id);
+    const alerts = [
+      e.career?.offer ? `<div class="notice turf"><b>Proposta de emprego:</b> o ${esc(clubName(e.career.offer.clubId))} quer contratar-te. <button class="linkish" data-act="go" data-screen="carreira">Ver proposta</button></div>` : '',
+      pending.length ? `<div class="notice"><b>${pending.length} proposta${pending.length > 1 ? 's' : ''} à espera da tua resposta.</b> <button class="linkish" data-act="go" data-screen="negociacoes">Abrir negociações</button></div>` : '',
+      t.budget < 0 ? `<div class="notice red"><b>Saldo negativo.</b> A dívida paga juros todas as jornadas. Vende jogadores ou corta salários. <button class="linkish" data-act="go" data-screen="financas">Ver finanças</button></div>` : '',
+      t.lineup.some(id => t.players.find(p => p.id === id)?.injury > 0) ? `<div class="notice red"><b>Tens jogadores lesionados no onze.</b> <button class="linkish" data-act="go" data-screen="plantel">Rever o onze</button></div>` : ''
+    ].join('');
+    const news = (w.history || []).slice(0, 9).map(h => `<li><time>${timeAgo(h.at)}</time><span>${esc(h.text)}</span></li>`).join('');
+    const coaches = w.members.filter(x => x.clubId || x.userId === w.actingAs).map(x => `<li class="row between"><span>${esc(x.name)} · <span class="muted">${esc(clubName(x.clubId))}</span></span><span class="tag ${x.ready ? 'turf' : ''}">${x.ready ? 'pronto' : 'a preparar'}</span></li>`).join('');
+    const mk = e.market?.window;
+    return head(`Olá, ${esc(m.name)}`, `${esc(w.name)} · ${season(w)}`, w.type === 'private' && w.inviteCode ? `<span class="muted">Código de convite</span><button class="btn small" data-act="copy-code" title="Copiar">${esc(w.inviteCode)}</button>` : '') + alerts +
+      `<div class="figures"><div><small>Classificação</small><b>${pos}.º</b><small>${t.div}.ª Divisão</small></div><div><small>Pontos</small><b>${st.pts}</b><small>${st.won} V · ${st.drawn} E · ${st.lost} D</small></div><div><small>Golos</small><b>${st.gf}–${st.ga}</b><small>marcados e sofridos</small></div><div><small>Moral</small><b>${t.morale}</b><small>de 100</small></div><div><small>Mercado</small><b>${mk?.open ? 'Aberto' : 'Fechado'}</b><small>${esc(mk?.open ? (mk.always ? 'sempre aberto' : 'até à jornada ' + mk.closesAfter) : 'abre na jornada ' + (mk?.opensAt || '—'))}</small></div></div>` +
+      `<div class="cols wide-left"><div>${panel(nf.cup ? 'Próxima eliminatória' : 'Próximo jogo', fixture + `<div class="row"><button class="btn" data-act="go" data-screen="plantel">Preparar o onze</button><button class="btn" data-act="go" data-screen="tatica">Tática</button></div>`)}
+        ${panel('Notícias do mundo', news ? `<ul class="list news">${news}</ul>` : empty('Sem notícias.'))}</div>
+        <div>${panel(`${t.div}.ª Divisão`, miniTable(t.div), `<button class="btn ghost small" data-act="go" data-screen="classificacao">Ver todas</button>`, true)}
+        ${panel(isLocal() ? 'Treinadores neste PC' : 'Treinadores do mundo', `<ul class="list">${coaches}</ul>${isLocal() && w.hostId === S.user.id ? `<p style="margin-top:10px"><button class="btn small" data-act="go" data-screen="opcoes">Juntar ou retirar amigos</button></p>` : ''}`)}</div></div>`;
+  }
+});
+export function miniTable(div) {
+  const w = S.world, me = myClub()?.id, list = standingsOf(div);
+  return `<div class="table-wrap"><table><thead><tr><th>#</th><th>Clube</th><th class="num">J</th><th class="num">DG</th><th class="num">Pts</th></tr></thead><tbody>${list.map((c, i) => { const s = w.standings[c.id]; return `<tr class="${c.id === me ? 'mine' : i === 0 && div > 1 ? 'promo' : i === list.length - 1 && div < 4 ? 'releg' : ''}"><td>${i + 1}</td><td><span class="row">${crest(c, 's')}${esc(c.name)}${ownerOf(c.id) ? ` <small class="muted">${esc(ownerOf(c.id).name)}</small>` : ''}</span></td><td class="num">${s.played}</td><td class="num">${s.gf - s.ga}</td><td class="num"><b>${s.pts}</b></td></tr>`; }).join('')}</tbody></table></div>`;
+}
+actions['copy-code'] = async () => { try { await navigator.clipboard.writeText(S.world.inviteCode); toast('Código copiado. Envia-o aos amigos.'); } catch { toast('Código: ' + S.world.inviteCode); } };
+
+// ---------------------------------------------------------------- career
+register('carreira', {
+  label: 'Carreira', title: 'Carreira',
+  render() {
+    const c = ext().career, t = myClub(); if (!c || !t) return empty('Escolhe um clube primeiro.');
+    const v = Math.max(0, Math.min(100, Math.round(c.rep ?? 55)));
+    const mood = v < 19 ? 'Em risco de despedimento' : v < 35 ? 'A direção está a perder a paciência' : v < 60 ? 'Estável' : v < 78 ? 'Bem visto pela direção' : 'Cobiçado por outros clubes';
+    const offer = c.offer ? `<div class="notice turf"><p><b>Proposta do ${esc(clubName(c.offer.clubId))}</b> (${club(c.offer.clubId)?.div}.ª Divisão). Válida até à jornada ${c.offer.expires + 1}.</p><div class="row"><button class="btn primary small" data-act="career" data-v="accept">Aceitar</button><button class="btn small" data-act="career" data-v="reject">Recusar</button></div></div>` : '';
+    const rate = c.played ? Math.round(c.wins / c.played * 100) : 0;
+    return head('A tua carreira', 'Os resultados mexem com a reputação. Com reputação alta chegam convites de clubes maiores; com reputação baixa a direção despede-te.') + offer +
+      `<div class="figures"><div><small>Reputação</small><b>${v}</b><small>${mood}</small></div><div><small>Jogos</small><b>${c.played}</b><small>${c.wins} V · ${c.draws} E · ${c.losses} D</small></div><div><small>Vitórias</small><b>${rate}%</b><small>aproveitamento</small></div><div><small>Série</small><b>${c.streak > 0 ? '+' + c.streak : c.streak}</b><small>${c.streak > 0 ? 'vitórias seguidas' : c.streak < 0 ? 'derrotas seguidas' : 'sem série'}</small></div></div>
+      <div class="cols">${panel('Troféus', (c.trophies || []).length ? `<ul class="list">${c.trophies.map(x => `<li>🏆 ${esc(x)}</li>`).join('')}</ul>` : empty('Ainda sem troféus.', 'Sobe de divisão ou ganha uma taça.'))}
+      ${panel('Histórico', (c.career || []).length ? `<ul class="list news">${c.career.map(x => `<li><time>${x.season}/${String(x.season + 1).slice(-2)} J${x.round}</time><span>${esc(x.text)}</span></li>`).join('')}</ul>` : empty('A carreira começa agora.'))}</div>
+      <p class="muted">Convites: reputação 78 ou mais, pelo menos 10 jogos e metade de vitórias. Despedimento: reputação 18 ou menos (recomeças num clube da 4.ª Divisão).</p>`;
+  }
+});
+actions.career = el => run(() => post('career', { action: el.dataset.v }), el.dataset.v === 'accept' ? 'Novo clube. Boa sorte!' : 'Proposta recusada.').then(() => emit('shell'));
+
+// ---------------------------------------------------------------- finances
+register('financas', {
+  label: 'Finanças', title: 'Finanças',
+  render() {
+    const t = myClub(), x = ext(), c = x.club, mk = x.market; if (!t || !c) return empty('Escolhe um clube primeiro.');
+    const lock = locked(), L = x.ledger || [];
+    const sum = k => L.filter(r => r.s === S.world.season && (k > 0 ? r.a > 0 : r.a < 0)).reduce((a, r) => a + r.a, 0);
+    const tab = sub('financas', 'resumo');
+    const st = c.stadium;
+    let body = '';
+    if (tab === 'resumo') {
+      body = (c.debt.rounds > 0 || t.budget < c.debt.limit ? `<div class="notice red"><b>Risco de falência (${c.debt.rounds}/3).</b> Abaixo de ${money(c.debt.limit)} durante 3 jornadas o clube entra em insolvência: venda forçada do melhor jogador e menos 6 pontos.</div>` : '') +
+        `<div class="figures"><div><small>Saldo</small><b class="${t.budget < 0 ? 'neg-v' : ''}">${num(t.budget)}</b><small>contos</small></div><div><small>Massa salarial</small><b>${num(mk?.wageBill)}</b><small>de ${num(mk?.wageCap)} permitidos por jornada</small></div><div><small>Receitas da época</small><b class="pos-v">${num(sum(1))}</b><small>contos</small></div><div><small>Despesas da época</small><b class="neg-v">${num(-sum(-1))}</b><small>contos</small></div></div>` +
+        `<div class="cols">${panel('Estádio e bilhetes', `<dl class="kv"><dt>Lotação</dt><dd>${num(st.capacity)} lugares${st.build ? ' (em obras)' : ''}</dd><dt>Público no último jogo em casa</dt><dd>${num(st.lastCrowd)}</dd><dt>Manutenção</dt><dd>${money(st.upkeep)} / jornada</dd></dl>
+          <label class="field" style="margin:12px 0"><span>Preço dos bilhetes</span><select data-change="ticket" ${lock ? 'disabled' : ''}>${['Barato', 'Normal', 'Caro'].map(v => `<option ${st.price === v ? 'selected' : ''}>${v}</option>`).join('')}</select></label>
+          <p class="muted">Barato enche o estádio e anima os adeptos; caro rende mais por bilhete mas vem menos gente. Só há bilheteira nos jogos em casa.</p>
+          ${st.build ? `<p class="notice">Obras em curso: o estádio novo fica pronto depois da jornada ${st.build.ready + 1}.</p>` : st.next ? `<button class="btn" data-act="stadium-up" ${lock ? 'disabled' : ''}>Ampliar para ${num(st.next.capacity)} lugares · ${money(st.next.cost)}</button>` : '<p class="pos-v">Estádio no tamanho máximo.</p>'}`)}
+          ${panel('Patrocínio', c.sponsor && !c.sponsorOffers?.length ? `<dl class="kv"><dt>${esc(c.sponsor.name)}</dt><dd>${money(c.sponsor.perRound)} / jornada</dd></dl>${c.sponsor.bonus ? `<p>Objetivo: <b>${esc(c.sponsor.goal.label)}</b> · prémio de ${money(c.sponsor.bonus)} no fim da época.</p>` : ''}` :
+            `<p class="muted">Escolhe o patrocinador desta época até à 3.ª jornada (depois fica o fixo).</p>${(c.sponsorOffers || []).map(o => `<div class="offer-card"><h4>${esc(o.name)}</h4><p>${money(o.perRound)} / jornada${o.bonus ? ` + prémio de ${money(o.bonus)}` : ''}</p><p class="meta">${esc(o.text)}</p><button class="btn small primary" data-act="sponsor" data-kind="${o.kind}" ${lock ? 'disabled' : ''}>Assinar</button></div>`).join('')}`)}</div>`;
+    } else if (tab === 'contratos') {
+      const rows = (c.contracts || []).map(k => ({ k, p: t.players.find(p => p.id === k.id) })).filter(x => x.p).sort((a, b) => a.k.contract - b.k.contract || b.p.skill - a.p.skill);
+      body = `<p class="muted">Quem acaba contrato sai a custo zero no fim da época e fica agente livre. Cada jogador aceita no máximo 3 propostas de renovação por época. Rescindir custa metade dos salários que faltam.</p>` + panel('Contratos do plantel', `<div class="table-wrap"><table><thead><tr><th>Jogador</th><th>Pos.</th><th class="num">Força</th><th class="num">Salário</th><th class="num">Épocas</th><th class="num">Pede</th><th></th></tr></thead><tbody>${rows.map(({ k, p }) => `<tr><td>${playerCell(p)}</td><td>${posChip(p)}</td><td class="num">${p.skill}</td><td class="num">${num(k.wage)}</td><td class="num">${k.contract <= 1 ? `<span class="tag red">${k.contract <= 0 ? 'termina' : 'último ano'}</span>` : k.contract}</td><td class="num">${num(k.ask)}</td><td class="num"><div class="row end"><button class="btn small" data-act="renew" data-id="${p.id}" ${lock || k.tries >= 3 || k.contract >= 3 ? 'disabled' : ''}>Renovar</button><button class="btn small ghost" data-act="release" data-id="${p.id}" ${lock ? 'disabled' : ''}>Rescindir</button></div></td></tr>`).join('')}</tbody></table></div>`, '', true);
+    } else {
+      body = panel('Extrato', L.length ? `<div class="table-wrap"><table><thead><tr><th>Época</th><th>Jornada</th><th>Movimento</th><th class="num">Valor</th></tr></thead><tbody>${L.map(r => `<tr><td>${r.s}/${String(r.s + 1).slice(-2)}</td><td>${r.j}</td><td>${esc(r.l)}</td><td class="num ${r.a >= 0 ? 'pos-v' : 'neg-v'}">${r.a >= 0 ? '+' : ''}${num(r.a)}</td></tr>`).join('')}</tbody></table></div>` : empty('Ainda sem movimentos.', 'O extrato começa na primeira jornada.'), '', true);
+    }
+    return head('Finanças', 'Receitas, salários, estádio, patrocínios e contratos.') + tabs('financas', [['resumo', 'Resumo'], ['contratos', 'Contratos'], ['extrato', 'Extrato']], tab) + body;
+  }
+});
+changes.ticket = el => run(() => post('stadium', { action: 'price', price: el.value }), 'Preço dos bilhetes atualizado.');
+actions['stadium-up'] = async () => { if (await confirmBox('Ampliar estádio', 'As obras demoram 4 jornadas e durante esse tempo a lotação baixa 20%.', 'Começar obras')) run(() => post('stadium', { action: 'upgrade' }), 'As obras começaram.'); };
+actions.sponsor = el => run(() => post('sponsor', { kind: el.dataset.kind }), 'Patrocinador assinado.');
+actions.renew = el => {
+  const t = myClub(), p = t.players.find(x => x.id === el.dataset.id), k = ext().club?.contracts?.find(x => x.id === el.dataset.id);
+  modal('Renovar contrato', `<p><b>${esc(p.name)}</b> ganha ${money(p.wage)} por jornada e pede cerca de <b>${money(k?.ask)}</b> (2 épocas). Mais épocas, pede um pouco mais.</p>
+    <form class="stack" data-form="renew" data-id="${p.id}"><div class="fields"><label class="field"><span>Salário por jornada</span><input name="wage" type="number" min="1" value="${k?.ask || p.wage}"></label><label class="field"><span>Épocas</span><select name="years"><option>1</option><option selected>2</option><option>3</option><option>4</option></select></label></div><div class="row end"><button class="btn primary">Propor renovação</button></div></form>`);
+};
+forms.renew = async (f, d) => { const r = await run(() => post('contract', { playerId: f.dataset.id, wage: Number(d.wage), years: Number(d.years) })); if (r) { closeModal(); toast(r.result.ok ? 'Contrato renovado.' : `Recusou. Pede pelo menos ${money(r.result.ask)}.`, r.result.ok ? '' : 'err'); } };
+actions.release = async el => {
+  const p = myClub().players.find(x => x.id === el.dataset.id);
+  const left = Math.max(1, (p.contract ?? 1) * 24 - S.world.round), cost = Math.round(p.wage * left / 2);
+  if (await confirmBox('Rescindir contrato', `Rescindir com <b>${esc(p.name)}</b> custa cerca de <b>${money(cost)}</b>. Ele passa a agente livre.`, 'Rescindir')) run(() => post('release', { playerId: p.id }), `${p.name} saiu do clube.`);
+};
+
+// ---------------------------------------------------------------- staff
+register('staff', {
+  label: 'Staff', title: 'Staff técnico',
+  render() {
+    const t = myClub(); if (!t) return empty('Escolhe um clube primeiro.');
+    const roles = S.world.staffRoles || {}, lock = locked();
+    const help = { coach: 'Treinos mais eficazes e jovens a crescer mais depressa.', doctor: 'Lesões mais curtas e fisioterapia mais barata.', fitness: 'Recuperação física entre jornadas.', assistant: 'Melhor leitura do jogo: pequena ajuda ao rendimento.', psych: 'Moral do plantel mais estável.', scout: 'Mais relatórios de olheiro por jornada e mais baratos.' };
+    return head('Staff técnico', 'Cada nível custa uma contratação e um salário por jornada.') + `<div class="cols">${Object.entries(roles).map(([k, r]) => {
+      const lv = t.staff?.[k] || 0, cost = Math.round(r.fee * (1 + lv * 0.55));
+      return panel(esc(r.label), `<p class="muted">${help[k] || ''}</p><dl class="kv"><dt>Nível</dt><dd>${'●'.repeat(lv)}<span class="dim">${'●'.repeat(3 - lv)}</span></dd><dt>Salário</dt><dd>${money(lv * r.wage)} / jornada</dd><dt>Próximo nível</dt><dd>${lv < 3 ? money(cost) : 'máximo'}</dd></dl><div class="row" style="margin-top:10px"><button class="btn small primary" data-act="staff" data-role="${k}" data-kind="hire" ${lv >= 3 || lock ? 'disabled' : ''}>Contratar</button><button class="btn small ghost" data-act="staff" data-role="${k}" data-kind="fire" ${lv <= 0 || lock ? 'disabled' : ''}>Dispensar</button></div>`);
+    }).join('')}</div>`;
+  }
+});
+actions.staff = el => run(() => post('staff', { role: el.dataset.role, kind: el.dataset.kind }), 'Staff atualizado.');
+
+// ---------------------------------------------------------------- youth academy and scouting
+let scoutQuery = '';
+register('formacao', {
+  label: 'Formação e olheiros', title: 'Formação e olheiros',
+  render() {
+    const t = myClub(), y = ext().youth; if (!t || !y) return empty('Escolhe um clube primeiro.');
+    const lock = locked(), tab = sub('formacao', 'escola');
+    let body;
+    if (tab === 'escola') {
+      const intake = (y.youth || []).map(p => `<div class="youth-card"><div class="row">${posChip(p)}<b>${esc(p.name)}</b></div><span class="muted">${p.age} anos · força ${p.skill}</span><span>${stars(p.potStars)}</span><div class="row"><button class="btn small primary" data-act="youth" data-v="promote" data-id="${p.id}" ${lock ? 'disabled' : ''}>Promover</button><button class="btn small ghost" data-act="youth" data-v="release" data-id="${p.id}" ${lock ? 'disabled' : ''}>Dispensar</button></div></div>`).join('');
+      const young = t.players.filter(p => p.age <= 23).sort((a, b) => (b.pot || 0) - (a.pot || 0));
+      body = `<div class="cols">${panel(`Escola de formação · nível ${y.academy}/3`, `<p class="muted">Melhor escola: mais jovens por época e mais hipóteses de aparecer um craque. Chega uma fornada nova no início de cada época.</p>${y.academyCost ? `<button class="btn" data-act="academy" ${lock ? 'disabled' : ''}>Melhorar para o nível ${y.academy + 1} · ${money(y.academyCost)}</button>` : '<p class="pos-v">Escola no nível máximo.</p>'}<h3 style="margin:16px 0 8px">Jovens desta época</h3>${intake ? `<div class="youth-grid">${intake}</div>` : '<p class="muted">Sem jovens à espera.</p>'}`)}
+        ${panel('Jovens do plantel', young.length ? `<div class="table-wrap"><table><tbody>${young.map(p => `<tr><td>${playerCell(p, p.academy ? ' · da formação' : '')}</td><td>${posChip(p)}</td><td class="num">${p.skill} → ${p.pot ?? '?'}</td><td>${stars(p.potStars)}</td></tr>`).join('')}</tbody></table></div><p class="muted" style="padding:10px 14px">Crescem mais depressa se jogarem e se tiveres bons treinadores adjuntos.</p>` : empty('Sem jogadores até aos 23 anos.'), '', true)}</div>`;
+    } else {
+      const q = scoutQuery.toLowerCase();
+      const pool = S.world.clubs.filter(c => c.id !== t.id).flatMap(c => c.players.map(p => ({ p, c }))).filter(({ p, c }) => !q || p.name.toLowerCase().includes(q) || c.name.toLowerCase().includes(q)).sort((a, b) => (b.p.known ?? 0) - (a.p.known ?? 0) || b.p.skill - a.p.skill).slice(0, 60);
+      body = `<div class="notice">Hoje: <b>${y.used || 0} de ${y.quota}</b> relatórios usados · ${money(y.cost)} cada. Os jogadores da tua divisão vês com pouca margem de erro; os outros com muita. Com o relatório completo (●●●) vês os atributos e o potencial.</div>
+        <form class="row" data-form="scout-search" style="margin-bottom:12px"><input name="q" value="${esc(scoutQuery)}" placeholder="Procurar jogador ou clube" style="max-width:340px"><button class="btn">Procurar</button></form>` +
+        panel('Observação', `<div class="table-wrap"><table><thead><tr><th>Jogador</th><th>Pos.</th><th>Clube</th><th class="num">Força</th><th>Conhecimento</th><th>Potencial</th><th></th></tr></thead><tbody>${pool.map(({ p, c }) => `<tr><td>${playerCell(p)}</td><td>${posChip(p)}</td><td>${esc(c.name)} <small class="muted">${c.div}.ª</small></td><td class="num">${esc(skillText(p))}</td><td>${knowDots(p.known ?? 0)}</td><td>${stars(p.potStars)}</td><td class="num">${(p.known ?? 0) < 3 ? `<button class="btn small" data-act="scout" data-id="${p.id}">Observar</button>` : ''}</td></tr>`).join('')}</tbody></table></div>`, '', true);
+    }
+    return head('Formação e olheiros', 'Descobre talento antes dos outros.') + tabs('formacao', [['escola', 'Escola de formação'], ['olheiros', 'Olheiros']], tab) + body;
+  }
+});
+forms['scout-search'] = (f, d) => { scoutQuery = d.q || ''; emit('rerender'); };
+actions.youth = el => run(() => post('youth', { action: el.dataset.v, id: el.dataset.id }), el.dataset.v === 'promote' ? 'Jovem promovido ao plantel principal.' : 'Jovem dispensado.');
+actions.academy = () => run(() => post('academy', {}), 'Escola de formação melhorada.');

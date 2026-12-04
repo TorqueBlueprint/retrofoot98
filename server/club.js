@@ -123,6 +123,7 @@ function administration(w, t) {
 function newSeason(w) {
   if (w.clubSeason === w.season) return;
   w.clubSeason = w.season;
+  require('./transfers').aiSeasonClearOut(w);
   for (const t of w.clubs) {
     ensureClub(w, t);
     for (const p of [...t.players]) {
@@ -131,7 +132,8 @@ function newSeason(w) {
       if (!isHuman(w, t.id) || t.players.length <= 16) { p.contract = 1 + Math.floor(Math.random() * 3); continue; }
       t.players = t.players.filter(x => x !== p);
       t.lineup = t.lineup.filter(id => id !== p.id);
-      core.log(w, `👋 ${p.name} terminou contrato e saiu do ${t.name} a custo zero.`);
+      require('./transfers').seasonRelease(w, t, p);
+      core.log(w, `👋 ${p.name} terminou contrato e saiu do ${t.name} a custo zero (agora é agente livre).`);
     }
     if (t.lineup.length !== 11) core.autoLineup(t);
     // sponsor objectives of the season that just ended

@@ -17,7 +17,9 @@ const speed = () => clamp(Number(process.env.MATCH_SPEED || 3), 0.25, 100);
 const TICK_HZ = 1 / engine.DT; // 10 engine ticks per simulated second
 // Quick mode (Elifoot style): the whole round is played in ~15 s, without half-time or injury pauses.
 const QUICK_SPEED = 26;
-const speedFor = w => w?.quick ? QUICK_SPEED : speed();
+// V14: each world chooses how fast the matches are shown (cinema is best to enjoy the 3D view).
+const SPEEDS = { cinema: 1.5, rapido: 5 };
+const speedFor = w => w?.quick ? QUICK_SPEED : (SPEEDS[w?.options?.speed] && !process.env.MATCH_SPEED_FORCE ? SPEEDS[w.options.speed] : speed());
 const FRAME_KEEP = 900;
 
 // In-memory frame buffers (never written to disk).
@@ -148,7 +150,7 @@ function runTick(w, m, now) {
   if (half === 1 && e.clock >= 2700 && m.phase === 'first') {
     m.minute = 45; m.phase = 'halftime';
     m.halfReady = { home: !memberTeam(w, m.home), away: !memberTeam(w, m.away) };
-    m.halfDeadline = now + Math.max(500, Number(process.env.MATCH_HALF_WAIT_MS || 60000));
+    m.halfDeadline = now + Math.max(500, Number(process.env.MATCH_HALF_WAIT_MS || (w.type === 'local' ? 40000 : 60000)));
     m.lastAction = 'halftime'; add(m, 'whistle', `INTERVALO — ${m.hg}–${m.ag}.`);
     engine.halfTime(e);
     store(m.id).frames.push(engine.frame(e));
@@ -333,4 +335,4 @@ function framesSince(m, since, w) {
 }
 function clearFrames(w) { for (const m of w.live?.matches || []) frameStore.delete(m.id); }
 
-module.exports = { openRound, tick, stepMatch, results, ownMatch, ownSide, applySub, halfContinue, tacticalChange, publicMatch, framesSince, clearFrames, speed };
+module.exports = { speedFor, SPEEDS, openRound, tick, stepMatch, results, ownMatch, ownSide, applySub, halfContinue, tacticalChange, publicMatch, framesSince, clearFrames, speed };

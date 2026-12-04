@@ -241,6 +241,7 @@ function setListing(w, t, playerId, price) {
   core.log(w, `📢 ${t.name} colocou ${p.name} à venda por ${p.listPrice.toLocaleString('pt-PT')} contos.`);
 }
 function aiBuyListed(w) {
+  if (!require('./transfers').windowOpen(w)) return;
   const caps = { 1: 50, 2: 43, 3: 35, 4: 27 };
   for (const t of w.clubs) {
     if (!w.members.some(m => m.clubId === t.id)) continue;
@@ -251,7 +252,7 @@ function aiBuyListed(w) {
       const buyers = w.clubs.filter(c => !w.members.some(m => m.clubId === c.id) && c.id !== t.id && p.skill <= caps[c.div] && c.budget >= p.listPrice + 1400 && c.players.length < 25);
       const buyer = buyers[Math.floor(Math.random() * buyers.length)]; if (!buyer) continue;
       const price = p.listPrice;
-      try { core.transfer(w, t, buyer, p, price); p.listPrice = null; core.log(w, `💰 ${p.name} foi vendido pelo ${t.name} ao ${buyer.name} por ${price.toLocaleString('pt-PT')} contos.`); } catch { /* conditions changed */ }
+      try { core.transfer(w, t, buyer, p, price); p.wage = Math.max(p.wage, require('./transfers').wageDemand(p, buyer, t)); p.listPrice = null; core.log(w, `💰 ${p.name} foi vendido pelo ${t.name} ao ${buyer.name} por ${price.toLocaleString('pt-PT')} contos.`); } catch { /* conditions changed */ }
     }
   }
 }

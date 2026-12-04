@@ -1,8 +1,8 @@
 {
-  "name": "retrofoot98-v12-multiplayer",
-  "version": "13.2.0-alpha.1",
+  "name": "retrofoot98",
+  "version": "14.0.0",
   "private": true,
-  "description": "RetroFoot V13 multiplayer: motor de jogo 2D real (estilo CM 03/04), nomes fictícios e patch editável",
+  "description": "RetroFoot 98: gestão de futebol retro com jogo em 3D, um jogador (com amigos no mesmo PC) e online",
   "scripts": {
     "start": "node server/index.js",
     "test": "node --test tests/*.test.js"

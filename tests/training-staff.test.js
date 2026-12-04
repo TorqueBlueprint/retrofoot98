@@ -17,5 +17,5 @@ test('staff e treino V11 funcionam no servidor e sincronizam, sem duplicar sessÃ
  w=await alice('/worlds/'+wId);team=w.clubs.find(x=>x.id===cc[0].id);assert.equal(team.trainingAt,w.roundsPlayed);assert.ok(team.budget<budget);
  assert.equal((await alice('/worlds/'+wId+'/training','POST',{focus:'attack',group:'all',intensity:'Normal'})).status,409);
  await alice('/worlds/'+wId+'/ready','POST',{ready:true});assert.equal((await alice('/worlds/'+wId+'/staff','POST',{role:'scout',kind:'hire'})).status,409);
- }finally{child.kill('SIGINT');fs.rmSync(folder,{recursive:true,force:true});}
+ }finally{child.kill('SIGINT');await new Promise(r=>{if(child.exitCode!==null)return r();child.once('exit',r);setTimeout(r,3000)});fs.rmSync(folder,{recursive:true,force:true});}
 });

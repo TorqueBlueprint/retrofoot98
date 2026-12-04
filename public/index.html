@@ -1,6 +1,20 @@
-<!doctype html><html lang="pt-PT"><head><meta charset="UTF-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="theme-color" content="#06131b"><title>RetroFoot 98 V13 · Multiplayer · Motor 2D</title>
-<link rel="stylesheet" href="/styles.css"><link rel="stylesheet" href="/v11-original.css"><link rel="stylesheet" href="/v11-parity.css"><link rel="stylesheet" href="/live-pro.css"></head><body>
-<header class="topbar"><div class="brand"><span class="football">⚽</span><div><strong>RETROFOOT <i>'98</i></strong><small>NIGHT STADIUM · MULTIPLAYER</small></div></div><div class="topbadges"><span id="signedUser"></span><span id="clockText">MUNDOS ONLINE</span><button class="ghost" id="logoutBtn" hidden>Sair</button></div></header>
-<main id="app" aria-live="polite"><div class="setup-wrap"><div class="setup-panel"><div class="ribbon">A LIGAR AO SERVIDOR...</div></div></div></main>
-<div id="modal" class="modal-backdrop" hidden><div class="dialog"><div class="dialog-header"><strong id="modalTitle"></strong><button id="modalClose" class="close" aria-label="Fechar">×</button></div><div id="modalBody"></div></div></div><div id="toast" class="toast" role="status" hidden></div>
-<script src="/portraits.js"></script><script src="/app.js"></script><script src="/v11-parity.js"></script><script src="/match2d.js"></script><script src="/live-pro.js"></script><script src="/features.js"></script><script src="/tactics-ui.js"></script><script src="/v132.js"></script></body></html>
+<!doctype html>
+<html lang="pt-PT">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="theme-color" content="#14233c">
+<title>RetroFoot '98</title>
+<link rel="icon" href="/favicon.svg" type="image/svg+xml">
+<link rel="preload" href="/fonts/barlow-condensed-latin-700-normal.woff2" as="font" type="font/woff2" crossorigin>
+<link rel="stylesheet" href="/css/app.css">
+</head>
+<body>
+<div id="app"><div class="boot">A abrir o estádio…</div></div>
+<div id="modal" class="modal" hidden><div class="dialog" role="dialog" aria-modal="true" aria-labelledby="modalTitle"><header><h3 id="modalTitle"></h3><button id="modalClose" aria-label="Fechar">×</button></header><div id="modalBody"></div></div></div>
+<div id="toast" class="toast" role="status" hidden></div>
+<script src="/portraits.js"></script>
+<script src="/match2d.js"></script>
+<script type="module" src="/js/main.js"></script>
+</body>
+</html>

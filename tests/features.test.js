@@ -4,7 +4,7 @@ const core = require('../server/core'), live = require('../server/live'), featur
 
 function playRound(w) {
   live.openRound(w);
-  for (const m of w.live.matches) { let g = 0; while (m.phase !== 'finished' && g++ < 400) live.stepMatch(w, m, Date.now() + 1e9); }
+  for (const m of w.live.matches) { let g = 0; while (m.phase !== 'finished' && g++ < 400) live.stepMatch(w, m, Date.now() + 1e9 + g * 1e6); }
   const outcomes = live.results(w); live.clearFrames(w);
   if (w.live.cup) { features.finishCupRound(w, outcomes); return 'cup'; }
   const pre = features.preRoundSnapshot(w); core.advance(w, outcomes); core.duePayments(w); features.afterLeagueRound(w, outcomes, pre); return 'league';

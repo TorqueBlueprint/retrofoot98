@@ -7,7 +7,7 @@ const { youth, club, social, honours, market, tactics } = round;
 
 function play(w) {
   live.openRound(w);
-  for (const m of w.live.matches) { let g = 0; while (m.phase !== 'finished' && g++ < 400) live.stepMatch(w, m, Date.now() + 1e9); }
+  for (const m of w.live.matches) { let g = 0; while (m.phase !== 'finished' && g++ < 400) live.stepMatch(w, m, Date.now() + 1e9 + g * 1e6); }
   return round.completeRound(w);
 }
 
@@ -40,7 +40,7 @@ test('V13.2: época completa com tática fina, leilões, cláusulas, formação,
   // auction between coaches: A sells, B bids high enough to beat the AI
   const sale = [...A.players].sort((a, b) => a.skill - b.skill)[1];
   const auc = market.createAuction(w, A, sale.id, 100, 1);
-  B.budget += 20000; market.bid(w, B, auc.id, core.valuation(sale) * 3);
+  B.budget += 60000; market.bid(w, B, auc.id, core.valuation(sale) * 2);
   // release clause: A takes a player from an AI club in its division
   const bot = w.clubs.find(c => c.div === 4 && c.id !== A.id && c.id !== B.id);
   const victim = [...bot.players].sort((a, b) => a.skill - b.skill)[0];

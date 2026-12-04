@@ -27,9 +27,14 @@ function payClause(w, buyer, playerId) {
   if (buyer.clauseAt === w.roundsPlayed) throw Error('Só podes pagar uma cláusula por jornada.');
   if ((p.protectedUntil || -1) > w.roundsPlayed) throw Error('Jogador transferido há pouco tempo: está protegido durante 4 jornadas.');
   if (w.auctions?.some(a => a.status === 'open' && a.playerId === p.id)) throw Error('Este jogador está em leilão.');
+  const T = require('./transfers');
+  T.requireWindow(w);
+  const why = T.refusal(p, buyer, seller); if (why) throw Error(why);
+  const newWage = T.wageDemand(p, buyer, seller); T.checkWages(w, buyer, newWage);
   const amount = clauseOf(w, seller, p);
   core.transfer(w, seller, buyer, p, amount); // validates budget, squad sizes, division cap
-  p.protectedUntil = w.roundsPlayed + 4; p.clauseLevel = 'Normal'; if (p.baseWage) p.wage = p.baseWage;
+  p.wage = newWage; p.baseWage = newWage; p.contract = Math.max(p.contract ?? 2, 3);
+  p.protectedUntil = w.roundsPlayed + 4; p.clauseLevel = 'Normal';
   p.listPrice = null;
   buyer.clauseAt = w.roundsPlayed;
   core.log(w, `💥 Cláusula de rescisão paga! O ${buyer.name} levou ${p.name} do ${seller.name} por ${amount.toLocaleString('pt-PT')} contos.`);
@@ -42,6 +47,7 @@ function leadingTotal(w, clubId, except) {
 }
 function createAuction(w, t, playerId, start, rounds) {
   w.auctions ||= [];
+  require('./transfers').requireWindow(w);
   const p = t.players.find(x => x.id === playerId); if (!p) throw Error('Jogador inválido.');
   if (p.loan) throw Error('Um jogador emprestado não pode ir a leilão.');
   if (t.players.length <= 15) throw Error('Plantel curto demais para leiloar jogadores.');
@@ -61,7 +67,8 @@ function bid(w, t, auctionId, amount) {
   if (a.sellerId === t.id) throw Error('Não podes licitar no teu próprio leilão.');
   const f = findPlayer(w, a.playerId); if (!f || f.c.id !== a.sellerId) throw Error('Jogador já indisponível.');
   const v = Math.round(Number(amount)); if (!Number.isFinite(v) || v < minNext(a)) throw Error(`A licitação mínima é ${minNext(a).toLocaleString('pt-PT')} contos.`);
-  if (f.p.skill > CAP[t.div] + 2) throw Error('Força acima do teto da tua divisão.');
+  if (f.p.skill > CAP[t.div]) throw Error('Força acima do teto da tua divisão.');
+  const why = require('./transfers').refusal(f.p, t, core.club(w, a.sellerId)); if (why) throw Error(why);
   if (t.players.length >= 25) throw Error('Plantel cheio.');
   if (t.budget < v + 600 + leadingTotal(w, t.id, a.id)) throw Error('Saldo insuficiente (conta também com as tuas licitações a ganhar noutros leilões).');
   const prev = a.bidderId;
@@ -77,7 +84,8 @@ function aiBids(w) {
     const value = core.valuation(f.p);
     for (let k = 0; k < 2; k++) {
       const next = minNext(a);
-      const buyers = w.clubs.filter(c => !isHuman(w, c.id) && c.id !== a.sellerId && f.p.skill <= CAP[c.div] && c.players.length < 25 && c.budget > next + 1400);
+      const sellerClub = core.club(w, a.sellerId);
+      const buyers = w.clubs.filter(c => !isHuman(w, c.id) && c.id !== a.sellerId && !require('./transfers').refusal(f.p, c, sellerClub) && c.players.length < 25 && c.budget > next + 1400);
       const buyer = buyers[Math.floor(Math.random() * buyers.length)]; if (!buyer) break;
       const limit = value * (0.85 + Math.random() * 0.35);
       if (next > limit || Math.random() < 0.45) break;
@@ -87,6 +95,7 @@ function aiBids(w) {
 }
 function aiList(w) {
   w.auctions ||= [];
+  if (!require('./transfers').windowOpen(w)) return;
   if (w.auctions.filter(a => a.status === 'open').length >= 8) return;
   const bots = w.clubs.filter(c => !isHuman(w, c.id) && c.players.length > 17);
   for (let k = 0; k < 2; k++) {
@@ -107,7 +116,10 @@ function settle(w, onWin) {
       if (!b.clubId || tried.has(b.clubId)) continue; tried.add(b.clubId);
       const buyer = core.club(w, b.clubId);
       try {
+        const T = require('./transfers'); if (T.refusal(f.p, buyer, seller)) throw Error('recusa');
+        const newWage = T.wageDemand(f.p, buyer, seller); T.checkWages(w, buyer, newWage);
         core.transfer(w, seller, buyer, f.p, b.amount);
+        f.p.wage = newWage; f.p.baseWage = newWage; f.p.contract = Math.max(f.p.contract ?? 2, 3);
         f.p.protectedUntil = w.roundsPlayed + 4;
         a.status = 'sold'; a.bid = b.amount; a.bidderId = b.clubId; done = true;
         core.log(w, `🔨 Vendido! ${a.playerName} foi para o ${buyer.name} por ${b.amount.toLocaleString('pt-PT')} contos.`);

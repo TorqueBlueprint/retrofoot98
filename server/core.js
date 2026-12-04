@@ -12,6 +12,7 @@ const FORMATIONS = {
   "5-4-1": [1, 5, 4, 1],
   "4-2-4": [1, 4, 2, 4],
 };
+const TRANSFER_TAX = 0.05;
 const DIV = { 1: { power: 43, budget: 115000 }, 2: { power: 35, budget: 42000 }, 3: { power: 27, budget: 13500 }, 4: { power: 18, budget: 4200 } };
 const STAFF_ROLES = {
   coach: { label: "Treinador adjunto", fee: 950, wage: 92 },
@@ -150,7 +151,7 @@ function makeFixtures(w) {
 }
 function createWorld({ name, type, country, startingDivision, readyTimeoutMinutes }, hostId) {
   if (!seed.RETRO_DB[country]) throw Error("País inválido.");
-  if (!["public", "private"].includes(type)) throw Error("Modo inválido.");
+  if (!["public", "private", "local"].includes(type)) throw Error("Modo inválido.");
   if (!["4", "all"].includes(startingDivision)) throw Error("Divisão inicial inválida.");
   const patch = names.loadPatch();
   const teams = seed.RETRO_DB[country].clubs.split("|").map((club, i) => seedClub(club, country, i, patch));
@@ -180,12 +181,13 @@ function createWorld({ name, type, country, startingDivision, readyTimeoutMinute
     history: [],
     createdAt: Date.now(),
     patchName: patch?.nome || null,
+    options: { speed: "normal", windows: true },
   };
   if (!w.name || w.name.length < 3) throw Error("O nome precisa de pelo menos 3 letras.");
   w.fixtures = makeFixtures(w);
   for (const t of w.clubs) w.standings[t.id] = { played: 0, won: 0, drawn: 0, lost: 0, gf: 0, ga: 0, pts: 0 };
   w.readyTimeoutMinutes = number(readyTimeoutMinutes, 0, 120);
-  if (type === "private") w.readyTimeoutMinutes = 0;
+  if (type !== "public") w.readyTimeoutMinutes = 0;
   w.members.push({ userId: hostId, clubId: null, ready: false });
   log(w, "Mundo criado. Escolhe um clube para começar.");
   return w;
@@ -203,8 +205,14 @@ function log(w, text) {
   w.history.unshift({ at: Date.now(), season: w.season, round: w.round, text });
   w.history = w.history.slice(0, 100);
 }
+// V14: market value depends on strength, age, potential (if known) and the years left on the contract.
 function valuation(p) {
-  return Math.round(p.skill * p.skill * 24 * (p.age > 31 ? 0.75 : 1));
+  const age = p.age || 25;
+  const ageK = age <= 19 ? 1.35 : age <= 21 ? 1.25 : age <= 24 ? 1.12 : age <= 28 ? 1 : age <= 30 ? 0.85 : age <= 32 ? 0.65 : 0.45;
+  const potK = p.pot > p.skill && age <= 24 ? 1 + (p.pot - p.skill) * 0.035 : 1;
+  const c = p.contract;
+  const contractK = c === undefined ? 1 : c <= 0 ? 0.35 : c === 1 ? 0.72 : c === 2 ? 0.92 : 1;
+  return Math.max(50, Math.round((p.skill * p.skill * 24 * ageK * potK * contractK) / 50) * 50);
 }
 function teamPower(t) {
   const players = t.lineup.map((id) => t.players.find((p) => p.id === id)).filter(Boolean);
@@ -282,7 +290,7 @@ function ledger(w, t, amount, label) {
   if (t.ledger.length > 80) t.ledger.length = 80;
 }
 function minCoaches(w) {
-  return w.type === "private" ? 1 : 2;
+  return w.type === "public" ? 2 : 1;
 }
 function advance(w, providedResults = null) {
   if (w.members.filter((m) => m.clubId).length < minCoaches(w))
@@ -333,7 +341,7 @@ function advance(w, providedResults = null) {
   w.live = null;
   log(w, `Terminada a jornada ${roundNumber}: ${results.length} partidas disputadas.`);
   // AI clubs transact only with AI clubs so that human squads are never changed without consent.
-  if (w.round % 4 === 0) aiTrade(w);
+  if (w.round % 2 === 0 && module.exports.marketOpen?.(w) !== false) aiTrade(w);
   for (const l of [...w.loans]) if (l.dueAt <= w.roundsPlayed) endLoan(w, l);
   if (w.round >= 24) nextSeason(w);
   return results;
@@ -418,8 +426,33 @@ function transfer(w, seller, buyer, p, amount, sellOn = 0, fullAmount = amount) 
   }
   p.sellOn = sellOn ? { origin: seller.id, percent: sellOn } : null;
   p.morale = 75;
-  autoLineup(seller);
-  autoLineup(buyer);
+  if (owner(w, seller.id) || owner(w, buyer.id)) {
+    const tax = owner(w, seller.id) ? Math.round(amount * TRANSFER_TAX) : 0;
+    if (tax) {
+      seller.budget -= tax;
+      ledger(w, seller, -tax, `Taxa de transferência (${Math.round(TRANSFER_TAX * 100)}%): ${p.name}`);
+    }
+    if (owner(w, buyer.id)) p.noResaleUntil = (w.roundsPlayed || 0) + 6;
+  }
+  repairLineup(w, seller);
+  repairLineup(w, buyer);
+}
+// Human coaches keep their own eleven: only the departed player is replaced. AI clubs pick the best eleven.
+function repairLineup(w, t) {
+  if (!owner(w, t.id)) return autoLineup(t);
+  t.lineup = (t.lineup || []).filter((id) => t.players.some((p) => p.id === id));
+  if (!validateLineup(t, t.lineup)) return t.lineup;
+  const counts = FORMATIONS[t.formation] || FORMATIONS["4-4-2"];
+  for (const [i, pos] of ["G", "D", "M", "A"].entries()) {
+    let have = t.lineup.filter((id) => t.players.find((p) => p.id === id)?.pos === pos).length;
+    const bench = t.players.filter((p) => p.pos === pos && !t.lineup.includes(p.id)).sort((a, b) => b.skill - a.skill);
+    while (have < counts[i] && bench.length) {
+      t.lineup.push(bench.shift().id);
+      have++;
+    }
+  }
+  if (validateLineup(t, t.lineup)) autoLineup(t);
+  return t.lineup;
 }
 function fulfill(w, o) {
   const buyer = club(w, o.buyerId),
@@ -442,8 +475,8 @@ function fulfill(w, o) {
     buyer.players.push(p);
     p.loan = { owner: seller.id, borrower: buyer.id, wageShare: o.wageShare };
     w.loans.push({ id: id(), playerId: p.id, ownerId: seller.id, borrowerId: buyer.id, dueAt: w.roundsPlayed + o.duration, option: o.option || 0 });
-    autoLineup(seller);
-    autoLineup(buyer);
+    repairLineup(w, seller);
+    repairLineup(w, buyer);
   }
   log(w, `${p.name}: ${seller.name} → ${buyer.name} (${o.kind === "buy" ? "compra" : "empréstimo"}; ${o.amount.toLocaleString("pt-PT")} contos).`);
 }
@@ -455,8 +488,8 @@ function endLoan(w, l) {
     borrower.players = borrower.players.filter((x) => x.id !== p.id);
     ownerClub.players.push(p);
     p.loan = null;
-    autoLineup(borrower);
-    autoLineup(ownerClub);
+    repairLineup(w, borrower);
+    repairLineup(w, ownerClub);
     log(w, `${p.name} regressou ao ${ownerClub.name} no fim do empréstimo.`);
   }
   w.loans = w.loans.filter((x) => x.id !== l.id);
@@ -556,7 +589,8 @@ function snapshot(w, uid, account) {
     stage: w.stage || "prepare",
     live: w.live ? { startedAt: w.live.startedAt, matches: w.live.matches.map((m) => ({ ...m, roll: null, eng: undefined })) } : null,
     me: uid,
-    members: w.members.map((m) => ({ ...m, name: account(m.userId)?.name || "Treinador" })),
+    members: w.members.map((m) => ({ ...m, offer: m.userId === uid ? m.offer : undefined, name: m.localName || account(m.userId)?.name || "Treinador" })),
+    options: w.options || { speed: "normal", windows: true },
     clubs: w.clubs,
     fixtures: w.fixtures.map((x) => x[w.round] || []),
     standings: w.standings,
@@ -575,6 +609,9 @@ function snapshot(w, uid, account) {
 module.exports = {
   ledger,
   transfer,
+  repairLineup,
+  newPlayer,
+  TRANSFER_TAX,
   minCoaches,
   seed,
   FORMATIONS,

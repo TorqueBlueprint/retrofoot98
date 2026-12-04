@@ -1,0 +1,543 @@
+/* RetroFoot '98 V14 · Estádio 3D.
+ * Campo com as medidas reais (105 × 68 m), balizas de 7,32 × 2,44 m, bancadas com público, torres de iluminação
+ * e os 22 jogadores animados (modelo e animações Mixamo do estádio da Motoropolis).
+ * O servidor continua a mandar: cada frame traz a posição exata dos jogadores e da bola; aqui só se desenha
+ * e se escolhem as animações (correr, sprint, conduzir, rematar, cabecear, carrinho, defesas do guarda-redes…). */
+import * as THREE from '../vendor/three/three.module.min.js';
+import { GLTFLoader } from '../vendor/three/GLTFLoader.js';
+import { clone as cloneSkinned } from '../vendor/three/SkeletonUtils.js';
+
+const W = 105, H = 68, IDX0 = 8;
+const GOAL_W = 7.32, GOAL_H = 2.44;
+const clamp = (x, a, b) => Math.max(a, Math.min(b, x));
+const lerp = (a, b, t) => a + (b - a) * t;
+const toX = x => x - W / 2, toZ = y => y - H / 2;
+const ONE_SHOTS = ['Kick_Soccerball', 'Soccer_Header', 'Soccer_Tackle', 'Goalkeeper_Diving_Save', 'Goalkeeper_Catch', 'Victory', 'Disappointed', 'Throw_In'];
+
+export function webglAvailable() {
+  try { const c = document.createElement('canvas'); return !!(c.getContext('webgl2') || c.getContext('webgl')); } catch { return false; }
+}
+
+// ---------------------------------------------------------------- shared assets (loaded once)
+let playerAsset = null;
+function loadPlayer() {
+  if (!playerAsset) playerAsset = new GLTFLoader().loadAsync('/assets/player.glb').then(g => {
+    const clips = {}; for (const a of g.animations) clips[a.name] = a;
+    let base = null; g.scene.traverse(o => { if (o.isMesh && !base) base = o.material; });
+    const box = new THREE.Box3().setFromObject(g.scene);
+    return { scene: g.scene, clips, base, scale: 1.8 / (box.max.y - box.min.y) };
+  });
+  return playerAsset;
+}
+const kitCache = new Map();
+/** Recolours the white kit of the model (low saturation, bright texels) with the club colour. */
+function kitMaterial(base, hex) {
+  const key = hex;
+  if (kitCache.has(key)) return kitCache.get(key);
+  const m = base.clone();
+  const c = new THREE.Color(hex);
+  m.onBeforeCompile = sh => {
+    sh.uniforms.kitC = { value: c };
+    sh.fragmentShader = 'uniform vec3 kitC;\n' + sh.fragmentShader.replace('#include <map_fragment>', `#include <map_fragment>
+      { vec3 cc = diffuseColor.rgb; float mx = max(cc.r, max(cc.g, cc.b)), mn = min(cc.r, min(cc.g, cc.b));
+        float wgt = smoothstep(.14, .04, mx - mn) * smoothstep(.22, .45, mx);
+        diffuseColor.rgb = mix(cc, kitC * min(1., mx * 1.3), wgt); }`);
+  };
+  m.customProgramCacheKey = () => 'kit' + hex;
+  kitCache.set(key, m);
+  return m;
+}
+
+// ---------------------------------------------------------------- textures drawn on canvas
+function pitchTexture(renderer) {
+  const PX = 20, M = 6; // 20 px per metre, 6 m of grass around the lines
+  const cw = (W + 2 * M) * PX, ch = (H + 2 * M) * PX;
+  const cv = document.createElement('canvas'); cv.width = cw; cv.height = ch;
+  const g = cv.getContext('2d');
+  const X = x => (x + M) * PX, Y = y => (y + M) * PX;
+  g.fillStyle = '#3c7f35'; g.fillRect(0, 0, cw, ch);
+  const stripes = 18;
+  for (let i = 0; i < stripes; i++) { g.fillStyle = i % 2 ? '#428a3a' : '#3a7a33'; g.fillRect(X(i * W / stripes), 0, W / stripes * PX + 1, ch); }
+  // subtle noise so the grass is not flat
+  const img = g.getImageData(0, 0, cw, ch), d = img.data;
+  for (let i = 0; i < d.length; i += 4) { const n = (Math.random() - 0.5) * 14; d[i] += n; d[i + 1] += n; d[i + 2] += n * 0.6; }
+  g.putImageData(img, 0, 0);
+  g.strokeStyle = 'rgba(245,248,240,.95)'; g.lineWidth = 0.12 * PX; g.lineCap = 'round';
+  g.strokeRect(X(0), Y(0), W * PX, H * PX);
+  g.beginPath(); g.moveTo(X(W / 2), Y(0)); g.lineTo(X(W / 2), Y(H)); g.stroke();
+  g.beginPath(); g.arc(X(W / 2), Y(H / 2), 9.15 * PX, 0, Math.PI * 2); g.stroke();
+  const dot = (x, y) => { g.fillStyle = 'rgba(245,248,240,.95)'; g.beginPath(); g.arc(X(x), Y(y), 0.22 * PX, 0, Math.PI * 2); g.fill(); };
+  dot(W / 2, H / 2);
+  for (const right of [false, true]) {
+    const sx = right ? W - 16.5 : 0, gx = right ? W - 5.5 : 0;
+    g.strokeRect(X(sx), Y(H / 2 - 20.16), 16.5 * PX, 40.32 * PX);
+    g.strokeRect(X(gx), Y(H / 2 - 9.16), 5.5 * PX, 18.32 * PX);
+    dot(right ? W - 11 : 11, H / 2);
+    g.beginPath(); g.arc(X(right ? W - 11 : 11), Y(H / 2), 9.15 * PX, right ? Math.PI * 0.705 : -Math.PI * 0.295, right ? Math.PI * 1.295 : Math.PI * 0.295); g.stroke();
+  }
+  for (const [cx, cy, a0] of [[0, 0, 0], [W, 0, Math.PI / 2], [W, H, Math.PI], [0, H, -Math.PI / 2]]) { g.beginPath(); g.arc(X(cx), Y(cy), PX, a0, a0 + Math.PI / 2); g.stroke(); }
+  const tex = new THREE.CanvasTexture(cv);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  tex.anisotropy = Math.min(8, renderer.capabilities.getMaxAnisotropy());
+  return { tex, size: [W + 2 * M, H + 2 * M] };
+}
+function boardTexture(texts) {
+  const cv = document.createElement('canvas'); cv.width = 2048; cv.height = 64;
+  const g = cv.getContext('2d');
+  const cols = [['#13213a', '#ffb400'], ['#b8262b', '#ffffff'], ['#f2efe6', '#13213a'], ['#1b6b3a', '#f2efe6'], ['#202020', '#ffb400']];
+  const n = texts.length, w = cv.width / n;
+  texts.forEach((t, i) => {
+    const [bg, fg] = cols[i % cols.length];
+    g.fillStyle = bg; g.fillRect(i * w, 0, w, 64);
+    g.fillStyle = fg; g.font = '800 40px "Barlow Condensed", Arial Narrow, sans-serif'; g.textAlign = 'center'; g.textBaseline = 'middle';
+    g.fillText(t, i * w + w / 2, 34);
+  });
+  const tex = new THREE.CanvasTexture(cv); tex.colorSpace = THREE.SRGBColorSpace; tex.wrapS = THREE.RepeatWrapping;
+  return tex;
+}
+function netTexture() {
+  const cv = document.createElement('canvas'); cv.width = cv.height = 64;
+  const g = cv.getContext('2d'); g.strokeStyle = 'rgba(255,255,255,.85)'; g.lineWidth = 2;
+  g.beginPath(); g.moveTo(0, 0); g.lineTo(64, 64); g.moveTo(64, 0); g.lineTo(0, 64); g.stroke();
+  const t = new THREE.CanvasTexture(cv); t.wrapS = t.wrapT = THREE.RepeatWrapping; return t;
+}
+function ballTexture() {
+  const cv = document.createElement('canvas'); cv.width = 256; cv.height = 128;
+  const g = cv.getContext('2d'); g.fillStyle = '#f7f7f2'; g.fillRect(0, 0, 256, 128);
+  g.fillStyle = '#1a1a1a';
+  for (let i = 0; i < 10; i++) { const x = (i * 53) % 256, y = 20 + (i * 37) % 90; g.beginPath(); for (let k = 0; k < 5; k++) { const a = k / 5 * Math.PI * 2; g.lineTo(x + Math.cos(a) * 13, y + Math.sin(a) * 13); } g.fill(); }
+  const t = new THREE.CanvasTexture(cv); t.colorSpace = THREE.SRGBColorSpace; return t;
+}
+
+// ---------------------------------------------------------------- stadium geometry
+function buildStadium(scene, renderer, opts) {
+  const night = !!opts.night;
+  const sky = night ? 0x0d1626 : 0x9cc1e4;
+  scene.background = new THREE.Color(sky);
+  scene.fog = new THREE.Fog(sky, 150, 330);
+  const hemi = new THREE.HemisphereLight(night ? 0xbfd4ff : 0xeef4ff, 0x2c3a22, night ? 0.7 : 1.05); scene.add(hemi);
+  const sun = new THREE.DirectionalLight(night ? 0xf2f4ff : 0xfff1dc, night ? 1.5 : 1.9);
+  sun.position.set(night ? 20 : -40, 75, night ? 30 : 45); sun.castShadow = true;
+  sun.shadow.mapSize.set(opts.lowSpec ? 1024 : 2048, opts.lowSpec ? 1024 : 2048);
+  Object.assign(sun.shadow.camera, { left: -62, right: 62, top: 42, bottom: -42, near: 10, far: 200 });
+  sun.shadow.bias = -0.0004; sun.shadow.normalBias = 0.03;
+  scene.add(sun);
+
+  // grass beyond the pitch and the pitch itself
+  const apron = new THREE.Mesh(new THREE.PlaneGeometry(190, 150), new THREE.MeshStandardMaterial({ color: 0x356f2f, roughness: 1 }));
+  apron.rotation.x = -Math.PI / 2; apron.position.y = -0.02; apron.receiveShadow = true; scene.add(apron);
+  const pt = pitchTexture(renderer);
+  const pitch = new THREE.Mesh(new THREE.PlaneGeometry(pt.size[0], pt.size[1]), new THREE.MeshStandardMaterial({ map: pt.tex, roughness: 0.95 }));
+  pitch.rotation.x = -Math.PI / 2; pitch.receiveShadow = true; scene.add(pitch);
+
+  // goals
+  const white = new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.35 });
+  const net = new THREE.MeshBasicMaterial({ map: netTexture(), transparent: true, opacity: 0.55, side: THREE.DoubleSide, depthWrite: false });
+  for (const side of [-1, 1]) {
+    const g = new THREE.Group(); g.position.x = side * W / 2; scene.add(g);
+    const post = new THREE.CylinderGeometry(0.06, 0.06, GOAL_H, 12);
+    for (const z of [-GOAL_W / 2, GOAL_W / 2]) { const m = new THREE.Mesh(post, white); m.position.set(0, GOAL_H / 2, z); m.castShadow = true; g.add(m); }
+    const bar = new THREE.Mesh(new THREE.CylinderGeometry(0.06, 0.06, GOAL_W + 0.12, 12), white); bar.rotation.x = Math.PI / 2; bar.position.y = GOAL_H; bar.castShadow = true; g.add(bar);
+    const depth = 2;
+    const back = new THREE.Mesh(new THREE.PlaneGeometry(GOAL_W, GOAL_H), net); back.position.set(side * depth, GOAL_H / 2, 0); back.rotation.y = Math.PI / 2; back.material.map.repeat.set(30, 10); g.add(back);
+    const top = new THREE.Mesh(new THREE.PlaneGeometry(depth, GOAL_W), net); top.rotation.x = Math.PI / 2; top.position.set(side * depth / 2, GOAL_H, 0); g.add(top);
+    for (const z of [-GOAL_W / 2, GOAL_W / 2]) { const s = new THREE.Mesh(new THREE.PlaneGeometry(depth, GOAL_H), net); s.position.set(side * depth / 2, GOAL_H / 2, z); g.add(s); }
+  }
+  // corner flags
+  const flagMat = new THREE.MeshStandardMaterial({ color: 0xffb400 });
+  for (const [x, z] of [[-1, -1], [1, -1], [1, 1], [-1, 1]]) {
+    const pole = new THREE.Mesh(new THREE.CylinderGeometry(0.02, 0.02, 1.5, 6), white); pole.position.set(x * W / 2, 0.75, z * H / 2); scene.add(pole);
+    const f = new THREE.Mesh(new THREE.PlaneGeometry(0.4, 0.3), flagMat); f.position.set(x * W / 2 + 0.2, 1.35, z * H / 2); scene.add(f);
+  }
+  // advertising boards (fictional sponsors)
+  const boardMat = new THREE.MeshStandardMaterial({ map: boardTexture(opts.boards || ['RETROFOOT 98', 'CAFÉ GALO', 'TINTAS ROSA', 'BANCO MARÉ', 'PNEUS FAROL', 'RÁDIO CLUBE', 'GELADOS POLO', 'SUMOS SOL']), roughness: 0.6 });
+  const board = (len, x, z, ry) => { const m = new THREE.Mesh(new THREE.BoxGeometry(len, 0.9, 0.12), boardMat); m.position.set(x, 0.45, z); m.rotation.y = ry; m.castShadow = true; scene.add(m); };
+  board(W + 6, 0, -H / 2 - 4, 0); board(W + 6, 0, H / 2 + 4, Math.PI);
+  board(H - 14, -W / 2 - 4.5, 0, Math.PI / 2); board(H - 14, W / 2 + 4.5, 0, -Math.PI / 2);
+
+  // stands: concrete tiers, coloured seats and an instanced crowd that cheers
+  const crowd = [];
+  const concrete = new THREE.MeshStandardMaterial({ color: night ? 0x6b7280 : 0xa9b0ba, roughness: 0.9 });
+  const darker = new THREE.MeshStandardMaterial({ color: 0x353b46, roughness: 0.9 });
+  const roofMat = new THREE.MeshStandardMaterial({ color: 0xdfe4ea, roughness: 0.6, metalness: 0.2 });
+  const seatMats = [new THREE.MeshStandardMaterial({ color: opts.seatA || 0x274f9c }), new THREE.MeshStandardMaterial({ color: opts.seatB || 0xb8262b })];
+  const stand = (len, cx, cz, ry, rows, seat) => {
+    const g = new THREE.Group(); g.position.set(cx, 0, cz); g.rotation.y = ry; scene.add(g);
+    const step = new THREE.BoxGeometry(len, 0.9, 1.4);
+    for (let r = 0; r < rows; r++) {
+      const s = new THREE.Mesh(step, r % 4 === 3 ? darker : concrete); s.position.set(0, 1.2 + r * 0.9 - 0.45 + 0.45, r * 1.4 + 0.7); s.receiveShadow = true; g.add(s);
+      const sr = new THREE.Mesh(new THREE.BoxGeometry(len, 0.3, 0.45), seatMats[seat]); sr.position.set(0, 1.2 + r * 0.9 + 0.55, r * 1.4 + 0.45); g.add(sr);
+      const fill = opts.crowd ?? 0.82;
+      for (let k = 0; k < len / 0.75; k++) if (Math.random() < fill) crowd.push({ g, x: -len / 2 + 0.4 + k * 0.75, y: 1.2 + r * 0.9 + 1.05, z: r * 1.4 + 0.55 });
+    }
+    const backH = 1.2 + rows * 0.9 + 3;
+    const back = new THREE.Mesh(new THREE.BoxGeometry(len, backH, 0.6), darker); back.position.set(0, backH / 2, rows * 1.4 + 0.6); g.add(back);
+    const roof = new THREE.Mesh(new THREE.BoxGeometry(len + 2, 0.5, rows * 1.4 * 0.75), roofMat); roof.position.set(0, backH + 0.5, rows * 1.4 * 0.62); roof.castShadow = true; g.add(roof);
+    // the base wall facing the pitch
+    const wall = new THREE.Mesh(new THREE.BoxGeometry(len, 1.2, 0.3), darker); wall.position.set(0, 0.6, 0); g.add(wall);
+    return g;
+  };
+  const off = 8;
+  stand(W + 14, 0, -H / 2 - off, Math.PI, 22, 0);     // main stand (cameras)
+  stand(W + 14, 0, H / 2 + off, 0, 18, 1);
+  stand(H + 2, -W / 2 - off - 1, 0, -Math.PI / 2, 16, 1);
+  stand(H + 2, W / 2 + off + 1, 0, Math.PI / 2, 16, 0);
+  // crowd: one instanced mesh of people-blocks (torso + head look from afar)
+  const body = new THREE.CapsuleGeometry(0.2, 0.42, 2, 6); body.translate(0, 0.1, 0);
+  const cm = new THREE.MeshLambertMaterial();
+  const IM = new THREE.InstancedMesh(body, cm, crowd.length);
+  const mtx = new THREE.Matrix4(), v = new THREE.Vector3(), q = new THREE.Quaternion(), s1 = new THREE.Vector3(1, 1, 1), col = new THREE.Color();
+  const pal = [0xd93a2f, 0x2f6fd9, 0xf4f1e6, 0x222428, 0xf2b81d, 0x3ee08f, 0x7a3fb0, 0xff7a1a, 0x8c5a3c, 0xe8c39e];
+  const homeHex = new THREE.Color(opts.homeKit || '#d93a2f').getHex(), awayHex = new THREE.Color(opts.awayKit || '#2f6fd9').getHex();
+  const base = [];
+  crowd.forEach((c, i) => {
+    c.g.updateMatrixWorld(true);
+    v.set(c.x + (Math.random() - 0.5) * 0.2, c.y, c.z).applyMatrix4(c.g.matrixWorld);
+    q.setFromEuler(new THREE.Euler(0, c.g.rotation.y + Math.PI, 0));
+    mtx.compose(v, q, s1); IM.setMatrixAt(i, mtx); base.push(v.clone());
+    const r = Math.random(); IM.setColorAt(i, col.setHex(r < 0.35 ? homeHex : r < 0.5 ? awayHex : pal[(Math.random() * pal.length) | 0]));
+  });
+  IM.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
+  scene.add(IM);
+  // floodlight towers
+  const steel = new THREE.MeshStandardMaterial({ color: 0x9aa3ad, metalness: 0.6, roughness: 0.4 });
+  const lamp = new THREE.MeshBasicMaterial({ color: night ? 0xffffff : 0xf4f6ff });
+  for (const [a, b] of [[1, 1], [1, -1], [-1, 1], [-1, -1]]) {
+    const x = a * (W / 2 + 22), z = b * (H / 2 + 22);
+    const p = new THREE.Mesh(new THREE.CylinderGeometry(0.5, 0.8, 42, 8), steel); p.position.set(x, 21, z); scene.add(p);
+    const head = new THREE.Mesh(new THREE.BoxGeometry(8, 4, 0.6), lamp); head.position.set(x, 43, z); head.lookAt(0, 0, 0); scene.add(head);
+    if (night) { const l = new THREE.SpotLight(0xffffff, 900, 220, 0.75, 0.6, 1.3); l.position.set(x, 43, z); l.target.position.set(0, 0, 0); scene.add(l); scene.add(l.target); }
+  }
+  // scoreboard above the away end
+  const sb = document.createElement('canvas'); sb.width = 512; sb.height = 160;
+  const sbt = new THREE.CanvasTexture(sb); sbt.colorSpace = THREE.SRGBColorSpace;
+  const sbm = new THREE.Mesh(new THREE.PlaneGeometry(18, 5.6), new THREE.MeshBasicMaterial({ map: sbt }));
+  sbm.position.set(W / 2 + off + 18, 22, 0); sbm.rotation.y = -Math.PI / 2; scene.add(sbm);
+  const frame = new THREE.Mesh(new THREE.BoxGeometry(0.5, 6.4, 19), darker); frame.position.set(W / 2 + off + 18.4, 22, 0); scene.add(frame);
+  const drawBoard = (a, b, hg, ag, clock) => {
+    const c = sb.getContext('2d');
+    c.fillStyle = '#05080d'; c.fillRect(0, 0, 512, 160);
+    c.font = '700 34px "Barlow Condensed", Arial Narrow, sans-serif'; c.textAlign = 'center'; c.fillStyle = '#ffb400';
+    c.fillText(clock || "RETROFOOT '98", 256, 40);
+    c.font = '800 58px "Barlow Condensed", Arial Narrow, sans-serif'; c.fillStyle = '#f2efe6';
+    c.fillText(`${a}  ${hg} – ${ag}  ${b}`, 256, 118);
+    sbt.needsUpdate = true;
+  };
+  drawBoard('CASA', 'FORA', 0, 0, '');
+  return { crowd: { IM, base, mtx, q, s1 }, drawBoard, sun };
+}
+
+// ---------------------------------------------------------------- the 3D view
+/**
+ * createStadium3D(container, opts)
+ *   opts.colors {home:[main,trim], away:[main,trim]}, opts.names [home, away], opts.short [ABC, DEF]
+ *   opts.demo → players warm up (main menu background), no frames needed
+ *   opts.onFrame(info) called every rendered frame with {clock, hg, ag, owner, playhead}
+ */
+export function createStadium3D(container, opts = {}) {
+  const lowSpec = (navigator.hardwareConcurrency || 4) <= 4 || /Mobi|Android/i.test(navigator.userAgent);
+  const renderer = new THREE.WebGLRenderer({ antialias: !lowSpec, powerPreference: 'high-performance' });
+  renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, lowSpec ? 1 : 1.5));
+  renderer.shadowMap.enabled = true; renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+  renderer.toneMapping = THREE.ACESFilmicToneMapping; renderer.toneMappingExposure = opts.night ? 1.0 : 1.05;
+  renderer.domElement.className = 'rf3d-canvas';
+  container.appendChild(renderer.domElement);
+  const scene = new THREE.Scene();
+  const camera = new THREE.PerspectiveCamera(32, 16 / 9, 0.5, 600);
+  const colors = opts.colors || { home: ['#d93a2f', '#ffffff'], away: ['#2f6fd9', '#ffffff'] };
+  const stadium = buildStadium(scene, renderer, { ...opts, lowSpec, homeKit: colors.home[0], awayKit: colors.away[0] });
+
+  const st = {
+    frames: [], roster: [], moments: [], hz: 15, playhead: null, alive: true, last: performance.now(), phase: 'first',
+    players: [], ball: null, ready: false, cam: opts.camera || 'tv', camPos: new THREE.Vector3(0, 30, -90), camLook: new THREE.Vector3(),
+    lastOwner: -1, prevBall: null, prevBallV: new THREE.Vector3(), lastScore: null, cheer: 0, shownMoment: new Set(),
+    names: opts.names || ['Casa', 'Fora'], short: opts.short || ['CAS', 'FOR'], fps: 0, fpsAcc: 0, fpsN: 0, paused: false, free: false
+  };
+  const DELAY = 1.1;
+
+  // ball + shadow blob
+  const ball = new THREE.Mesh(new THREE.SphereGeometry(0.11, 20, 14), new THREE.MeshStandardMaterial({ map: ballTexture(), roughness: 0.45 }));
+  ball.castShadow = true; scene.add(ball);
+  const blob = new THREE.Mesh(new THREE.CircleGeometry(0.18, 16), new THREE.MeshBasicMaterial({ color: 0x000000, transparent: true, opacity: 0.35, depthWrite: false }));
+  blob.rotation.x = -Math.PI / 2; blob.position.y = 0.012; scene.add(blob);
+  st.ball = ball;
+  // amber ring under the player with the ball (helps to follow the play from the TV camera)
+  const ring = new THREE.Mesh(new THREE.RingGeometry(0.55, 0.75, 28), new THREE.MeshBasicMaterial({ color: 0xffb400, transparent: true, opacity: 0.85, depthWrite: false }));
+  ring.rotation.x = -Math.PI / 2; ring.position.y = 0.02; ring.visible = false; scene.add(ring);
+
+  // players
+  const playersReady = loadPlayer().then(asset => {
+    if (!st.alive) return;
+    const mats = {
+      home: kitMaterial(asset.base, colors.home[0]), away: kitMaterial(asset.base, colors.away[0]),
+      gkHome: kitMaterial(asset.base, '#e9d23a'), gkAway: kitMaterial(asset.base, '#2bb673')
+    };
+    for (let i = 0; i < 22; i++) {
+      const side = i < 11 ? 0 : 1;
+      const model = cloneSkinned(asset.scene);
+      model.scale.setScalar(asset.scale);
+      const gk = i === 0 || i === 11;
+      const mat = gk ? (side ? mats.gkAway : mats.gkHome) : side ? mats.away : mats.home;
+      model.traverse(o => { if (o.isMesh) { o.material = mat; o.castShadow = true; o.frustumCulled = false; } });
+      const holder = new THREE.Group(); holder.add(model); scene.add(holder);
+      const mixer = new THREE.AnimationMixer(model);
+      const A = {}; for (const n in asset.clips) A[n] = mixer.clipAction(asset.clips[n]);
+      for (const n of ONE_SHOTS) if (A[n]) { A[n].setLoop(THREE.LoopOnce, 1); A[n].clampWhenFinished = true; }
+      const idle = gk ? 'Goalkeeper_Idle' : 'Breathing_Idle';
+      A[idle].play(); mixer.update(Math.random() * 3);
+      st.players.push({ i, side, gk, holder, mixer, A, cur: idle, busy: 0, pos: new THREE.Vector3(), vel: new THREE.Vector3(), seen: false, yaw: side ? -Math.PI / 2 : Math.PI / 2, demo: null });
+    }
+    st.ready = true;
+    if (opts.demo) setupDemo();
+  }).catch(e => { console.warn('3D: modelo dos jogadores indisponível', e); st.failed = true; opts.onError?.(e); });
+
+  function play(p, name, fade = 0.22) {
+    if (p.cur === name || !p.A[name]) return;
+    const next = p.A[name]; next.reset(); next.setEffectiveWeight(1); next.play();
+    p.A[p.cur].crossFadeTo(next, fade, false);
+    p.cur = name;
+  }
+  function oneShot(p, name, dur) { if (!p || !p.A[name]) return; play(p, name, 0.1); p.busy = dur ?? p.A[name].getClip().duration * 0.9; }
+
+  // ---------------------------------------------------------------- frames from the server
+  function push(data) {
+    if (!data) return;
+    if (data.roster?.length) st.roster = data.roster;
+    if (data.hz) st.hz = data.hz;
+    if (data.phase) st.phase = data.phase;
+    for (const mo of data.moments || []) if (!st.moments.some(x => x.tick === mo.tick && x.text === mo.text)) st.moments.push(mo);
+    if (st.moments.length > 60) st.moments.splice(0, st.moments.length - 60);
+    const lastTick = st.frames.length ? st.frames[st.frames.length - 1][0] : -1;
+    for (const f of data.frames || []) if (f[0] > lastTick) st.frames.push(f);
+    const keep = opts.keep || 1500;
+    if (st.frames.length > keep) st.frames.splice(0, st.frames.length - keep);
+  }
+  const latestTick = () => st.frames.length ? st.frames[st.frames.length - 1][0] : 0;
+  function sample(tick) {
+    const fs = st.frames; if (!fs.length) return null;
+    if (tick <= fs[0][0]) return { a: fs[0], b: fs[0], t: 0 };
+    let lo = 0, hi = fs.length - 1;
+    if (tick >= fs[hi][0]) return { a: fs[hi], b: fs[hi], t: 0 };
+    while (hi - lo > 1) { const mid = (lo + hi) >> 1; if (fs[mid][0] <= tick) lo = mid; else hi = mid; }
+    const a = fs[lo], b = fs[hi];
+    return { a, b, t: clamp((tick - a[0]) / Math.max(1, b[0] - a[0]), 0, 1) };
+  }
+
+  // ---------------------------------------------------------------- demo (menu background): warm-up drills
+  function setupDemo() {
+    st.players.forEach((p, i) => {
+      const side = p.side ? 1 : -1;
+      p.pos.set(side * (8 + (i % 11) * 3.2), 0, -20 + ((i * 7) % 40));
+      p.demo = { target: p.pos.clone(), wait: Math.random() * 3 };
+      p.holder.position.copy(p.pos);
+    });
+    st.demoBall = { pos: new THREE.Vector3(0, 0.11, 0), vel: new THREE.Vector3(), owner: null, t: 0 };
+  }
+  function stepDemo(dt, now) {
+    const db = st.demoBall;
+    // a rondo in each half + keepers in goal
+    db.t -= dt;
+    if (db.t <= 0) {
+      const outfield = st.players.filter(p => !p.gk);
+      const from = db.owner || outfield[0];
+      const to = outfield.filter(p => p.side === from.side && p !== from).sort(() => Math.random() - 0.5)[0];
+      if (to) { oneShot(from, 'Kick_Soccerball', 0.5); const d = to.pos.clone().sub(db.pos); d.y = 0; const dist = d.length(); db.vel.copy(d.normalize().multiplyScalar(clamp(dist * 1.2, 6, 18))); db.owner = to; db.t = clamp(dist / 9, 1.2, 3.2); }
+    }
+    db.pos.addScaledVector(db.vel, dt); db.vel.multiplyScalar(Math.pow(0.45, dt)); db.pos.y = 0.11;
+    ball.position.copy(db.pos); ball.rotation.z -= db.vel.x * dt * 4; ball.rotation.x += db.vel.z * dt * 4;
+    blob.position.set(db.pos.x, 0.012, db.pos.z);
+    for (const p of st.players) {
+      const d = p.demo;
+      if (p.gk) { d.target.set((p.side ? 1 : -1) * (W / 2 - 1.5), 0, Math.sin(now / 1700 + p.i) * 2); }
+      else if (db.owner === p) d.target.copy(db.pos).setY(0);
+      else { d.wait -= dt; if (d.wait <= 0) { const side = p.side ? 1 : -1; d.target.set(side * (6 + Math.random() * 30), 0, -26 + Math.random() * 52); d.wait = 3 + Math.random() * 5; } }
+      moveToward(p, d.target, dt, db.owner === p ? 5 : 2.2);
+      p.mixer.update(dt);
+    }
+  }
+  function moveToward(p, target, dt, max) {
+    const d = target.clone().sub(p.pos); d.y = 0; const L = d.length();
+    const want = L < 0.3 ? 0 : Math.min(L * 1.2, max);
+    p.vel.lerp(d.normalize().multiplyScalar(want), Math.min(1, dt * 3));
+    p.pos.addScaledVector(p.vel, dt); p.holder.position.copy(p.pos);
+    locomotion(p, p.vel.length(), dt, null);
+  }
+  function locomotion(p, speed, dt, faceTo) {
+    if (speed > 0.4) { const ry = Math.atan2(p.vel.x, p.vel.z); let dr = ry - p.yaw; dr = Math.atan2(Math.sin(dr), Math.cos(dr)); p.yaw += dr * Math.min(1, dt * 9); }
+    else if (faceTo) { const ry = Math.atan2(faceTo.x - p.pos.x, faceTo.z - p.pos.z); let dr = ry - p.yaw; dr = Math.atan2(Math.sin(dr), Math.cos(dr)); p.yaw += dr * Math.min(1, dt * 4); }
+    p.holder.rotation.y = p.yaw;
+    if (p.busy > 0) { p.busy -= dt; if (p.busy <= 0) play(p, p.gk ? 'Goalkeeper_Idle' : 'Breathing_Idle', 0.3); return; }
+    if (speed > 5.2) { play(p, 'Sprint'); p.A.Sprint.timeScale = clamp(speed / 7, 0.7, 2.6); }
+    else if (speed > 0.6) { const name = p.owner ? 'Dribble' : 'Jog_Forward'; play(p, name); p.A[name].timeScale = clamp(speed / (p.owner ? 3.2 : 3.4), 0.55, 2.6); }
+    else play(p, p.gk ? 'Goalkeeper_Idle' : 'Breathing_Idle', 0.35);
+  }
+
+  // ---------------------------------------------------------------- match playback
+  const tmp = new THREE.Vector3(), ballV = new THREE.Vector3();
+  function stepMatch(dt, now) {
+    const latest = latestTick();
+    const target = latest - DELAY * st.hz;
+    if (st.paused) { /* replay seek */ }
+    else if (st.free) st.playhead += dt * st.hz;
+    else if (st.playhead === null || target - st.playhead > st.hz * 6 || st.playhead > latest + 2) st.playhead = Math.max(st.frames[0]?.[0] || 0, target);
+    else { const lag = target - st.playhead; st.playhead = Math.min(latest, st.playhead + dt * st.hz * clamp(1 + lag / (st.hz * 1.5), 0.6, 1.8)); }
+    const s = sample(st.playhead);
+    if (!s) return null;
+    const { a, b, t } = s, L = k => (a[k] + (b[k] - a[k]) * t) / 10;
+    const owner = t < 0.5 ? a[5] : b[5];
+    const bx = L(2), by = L(3), bz = L(4);
+    // ball
+    const newPos = tmp.set(toX(bx), 0.11 + Math.max(0, bz), toZ(by));
+    if (st.prevBall) { ballV.copy(newPos).sub(st.prevBall).divideScalar(Math.max(dt, 0.001)); }
+    const ballSpeed = ballV.length();
+    ball.position.copy(newPos); ball.rotation.z -= ballV.x * dt * 3; ball.rotation.x += ballV.z * dt * 3;
+    blob.position.set(newPos.x, 0.012, newPos.z); blob.scale.setScalar(1 + bz * 0.25); blob.material.opacity = clamp(0.38 - bz * 0.05, 0.1, 0.38);
+    st.prevBall = (st.prevBall || new THREE.Vector3()).copy(newPos);
+    // players
+    const n = Math.min(22, (a.length - IDX0) / 2);
+    for (let i = 0; i < n; i++) {
+      const p = st.players[i]; if (!p) continue;
+      const xa = a[IDX0 + 2 * i], xb = b[IDX0 + 2 * i];
+      const gone = xa <= -90 || xb <= -90;
+      p.holder.visible = !gone; if (gone) continue;
+      const nx = toX(L(IDX0 + 2 * i)), nz = toZ(L(IDX0 + 2 * i + 1));
+      if (!p.seen) { p.pos.set(nx, 0, nz); p.seen = true; }
+      const vx = (nx - p.pos.x) / Math.max(dt, 0.001), vz = (nz - p.pos.z) / Math.max(dt, 0.001);
+      p.vel.lerp(tmp.set(vx, 0, vz), Math.min(1, dt * 8));
+      p.pos.set(nx, 0, nz); p.holder.position.copy(p.pos);
+      p.owner = i === owner;
+      locomotion(p, p.vel.length(), dt, ball.position);
+    }
+    // actions derived from possession changes and ball speed
+    if (owner !== st.lastOwner) {
+      const prev = st.players[st.lastOwner], next = st.players[owner];
+      if (prev && (owner < 0 || (next && next.side === prev.side))) {
+        // ball left the player: pass, cross or shot (header if it was in the air near the head)
+        if (bz > 1.2 && prev.pos.distanceTo(tmp.set(toX(bx), 0, toZ(by))) < 2.5) oneShot(prev, 'Soccer_Header', 1.1);
+        else if (prev.pos.distanceTo(tmp.set(toX(bx), 0, toZ(by))) < 3.5) oneShot(prev, 'Kick_Soccerball', 0.45);
+      }
+      if (prev && next && next.side !== prev.side && next.pos.distanceTo(prev.pos) < 2.2 && !next.gk) oneShot(next, 'Soccer_Tackle', 1.0);
+      if (next?.gk && bz > 0.4 && ballSpeed > 8) oneShot(next, 'Goalkeeper_Catch', 1.2);
+      // throw-in: the new owner stands on the touchline with the ball still
+      if (next && !next.gk && (by < 0.8 || by > H - 0.8)) next.throwIn = true;
+      st.lastOwner = owner;
+    }
+    const ownerP = st.players[owner];
+    ring.visible = !!ownerP && ownerP.holder.visible;
+    if (ownerP) ring.position.set(ownerP.pos.x, 0.02, ownerP.pos.z);
+    if (ownerP?.throwIn && ballSpeed < 1) { oneShot(ownerP, 'Throw_In', 1.6); ownerP.throwIn = false; }
+    // moments from the engine (save, goal, wide, over, block)
+    for (const mo of st.moments) {
+      if (!mo.res || st.shownMoment.has(mo.tick + mo.res) || mo.tick > st.playhead || mo.tick < st.playhead - 30) continue;
+      st.shownMoment.add(mo.tick + mo.res);
+      if (mo.res === 'save') {
+        const right = bx > W / 2, keeper = st.players[right ? 11 : 0];
+        if (keeper) oneShot(keeper, Math.abs(by - H / 2) > 1.2 ? 'Goalkeeper_Diving_Save' : 'Goalkeeper_Catch', 1.6);
+      }
+      opts.onMoment?.(mo);
+    }
+    for (const p of st.players) p.mixer.update(dt);
+    // goal celebration
+    const hg = a[6], ag = a[7];
+    if (st.lastScore && (hg > st.lastScore[0] || ag > st.lastScore[1])) {
+      const scorer = hg > st.lastScore[0] ? 0 : 1;
+      for (const p of st.players) if (!p.gk) oneShot(p, p.side === scorer ? 'Victory' : 'Disappointed', 2.6);
+      st.cheer = 3.5;
+      opts.onGoal?.(scorer);
+    }
+    st.lastScore = [hg, ag];
+    return { clock: a[1], hg, ag, owner: owner >= 0 ? st.roster[owner] : null, playhead: st.playhead, bx, by, bz, ballSpeed };
+  }
+
+  // ---------------------------------------------------------------- cameras
+  function updateCamera(dt, info, now) {
+    const bp = ball.position;
+    const desired = new THREE.Vector3(), look = new THREE.Vector3();
+    if (opts.demo || !info) {
+      const a = now / 30000;
+      desired.set(Math.sin(a) * 50, 17 + Math.sin(a * 1.7) * 4, Math.cos(a) * 30);
+      look.set(Math.sin(a + 1.2) * 8, 0, 0);
+    } else if (st.cam === 'tv') {
+      // broadcast camera on the main stand, following the ball; zooms in near the goals
+      const nearGoal = Math.abs(bp.x) > 30 ? (Math.abs(bp.x) - 30) / 22 : 0;
+      desired.set(bp.x * 0.78, 19 - nearGoal * 3, -H / 2 - 25 + nearGoal * 5 + bp.z * 0.1);
+      look.set(bp.x * 0.95, 0, bp.z * 0.55);
+      camera.fov = lerp(camera.fov, 33 - nearGoal * 7, dt * 2);
+    } else if (st.cam === 'alto') {
+      desired.set(bp.x * 0.35, 92, -26 + bp.z * 0.15);
+      look.set(bp.x * 0.35, 0, bp.z * 0.1);
+      camera.fov = lerp(camera.fov, 40, dt * 2);
+    } else if (st.cam === 'baliza') {
+      // behind the goal the user's team attacks (changes at half-time)
+      const dir = (opts.side === 1 ? -1 : 1) * ((info.clock || 0) >= 2700 ? -1 : 1);
+      desired.set(-dir * (W / 2 + 18), 15, bp.z * 0.4);
+      look.set(bp.x * 0.6 + dir * 8, 0, bp.z * 0.8);
+      camera.fov = lerp(camera.fov, 42, dt * 2);
+    } else { // perto: low and close to the ball
+      desired.set(bp.x - 2, 9, bp.z - 22);
+      look.set(bp.x, 0.5, bp.z);
+      camera.fov = lerp(camera.fov, 38, dt * 2);
+    }
+    const k = opts.demo ? 1 : Math.min(1, dt * (st.cam === 'tv' ? 2.2 : 3));
+    st.camPos.lerp(desired, k); st.camLook.lerp(look, Math.min(1, dt * 4));
+    camera.position.copy(st.camPos); camera.lookAt(st.camLook);
+    camera.updateProjectionMatrix();
+  }
+
+  // ---------------------------------------------------------------- crowd animation (jumps after goals)
+  function animateCrowd(dt, now) {
+    const c = stadium.crowd; if (!c) return;
+    st.cheer = Math.max(0, st.cheer - dt);
+    if (st.cheer <= 0 && !opts.demo && (now % 600) > 34) return; // idle: update rarely
+    const amp = st.cheer > 0 ? 0.35 : 0.04;
+    for (let i = 0; i < c.base.length; i += 1) {
+      const b = c.base[i];
+      const y = b.y + Math.max(0, Math.sin(now / 140 + i * 1.7)) * amp;
+      c.mtx.makeTranslation(b.x, y, b.z);
+      c.IM.setMatrixAt(i, c.mtx);
+    }
+    c.IM.instanceMatrix.needsUpdate = true;
+  }
+
+  // ---------------------------------------------------------------- render loop
+  let raf = 0, info = null;
+  function resize() {
+    const w = container.clientWidth || 800, h = container.clientHeight || Math.round(w * 9 / 16);
+    if (renderer.domElement.width !== Math.round(w * renderer.getPixelRatio()) || renderer.domElement.height !== Math.round(h * renderer.getPixelRatio())) {
+      renderer.setSize(w, h, false); camera.aspect = w / h; camera.updateProjectionMatrix();
+    }
+  }
+  function loop(now) {
+    if (!st.alive) return;
+    raf = requestAnimationFrame(loop);
+    if (!container.isConnected || document.hidden) { st.last = now; return; }
+    const dt = Math.min(0.1, (now - st.last) / 1000); st.last = now;
+    resize();
+    if (st.ready) {
+      if (opts.demo) stepDemo(dt, now);
+      else { info = stepMatch(dt, now); if (info) { opts.onFrame?.(info); if ((now | 0) % 4 === 0) stadium.drawBoard(st.short[0], st.short[1], info.hg, info.ag, `${Math.min(info.clock >= 2700 ? 90 : 45, Math.floor(info.clock / 60) + 1)}'`); } }
+    }
+    animateCrowd(dt, now);
+    updateCamera(dt, info, now);
+    renderer.render(scene, camera);
+    st.fpsAcc += dt; st.fpsN++; if (st.fpsAcc >= 1) { st.fps = Math.round(st.fpsN / st.fpsAcc); st.fpsAcc = 0; st.fpsN = 0; }
+  }
+  raf = requestAnimationFrame(loop);
+
+  return {
+    push, latestTick, ready: playersReady,
+    setCamera(mode) { st.cam = mode; },
+    get camera() { return st.cam; },
+    get fps() { return st.fps; },
+    get failed() { return !!st.failed; },
+    seek(t) { st.playhead = t; st.paused = true; },
+    play(t) { st.playhead = t; st.paused = false; st.free = true; st.lastScore = null; st.lastOwner = -1; st.shownMoment.clear(); },
+    /** Projects a world position (engine metres) to container pixels, for HTML labels. */
+    project(x, y, z = 2.3) { const v = new THREE.Vector3(toX(x), z, toZ(y)).project(camera); const r = renderer.domElement.getBoundingClientRect(); return { x: (v.x + 1) / 2 * r.width, y: (1 - v.y) / 2 * r.height, visible: v.z < 1 }; },
+    destroy() {
+      st.alive = false; cancelAnimationFrame(raf);
+      scene.traverse(o => { if (o.geometry) o.geometry.dispose(); });
+      renderer.dispose(); renderer.domElement.remove();
+    }
+  };
+}

@@ -22,8 +22,8 @@ test('dois treinadores: privado, proposta, READY, jornada, persistência e mundo
  assert.equal((await bob('/worlds/'+wId+'/club','POST',{clubId:clubs[1].id})).status,200);
  assert.equal((await bob('/worlds/'+wId+'/club','POST',{clubId:clubs[0].id})).status,409);
  // O comprador envia oferta por um jogador do clube de Bob e Bob aceita.
- let seller=(await bob('/worlds/'+wId)).clubs.find(c=>c.id===clubs[1].id),target=seller.players.find(p=>p.skill<=27);
- const res=await alice('/worlds/'+wId+'/offers','POST',{playerId:target.id,kind:'buy',amount:1050,installments:200,sellOn:10});assert.equal(res.status,200,JSON.stringify(res));
+ let seller=(await alice('/worlds/'+wId)).clubs.find(c=>c.id===clubs[1].id),target=[...seller.players].filter(p=>p.skill<=27).sort((a,b)=>a.value-b.value)[0];
+ const res=await alice('/worlds/'+wId+'/offers','POST',{playerId:target.id,kind:'buy',amount:Math.ceil(target.value*0.55),installments:200,sellOn:10});assert.equal(res.status,200,JSON.stringify(res));
  let offer=(await bob('/worlds/'+wId)).offers.find(x=>x.playerId===target.id);assert.ok(offer);
  assert.equal((await bob('/worlds/'+wId+'/respond','POST',{offerId:offer.id,decision:'accept'})).status,200);
  w=await alice('/worlds/'+wId);assert.ok(w.clubs.find(c=>c.id===clubs[0].id).players.some(p=>p.id===target.id));assert.ok(!w.clubs.find(c=>c.id===clubs[1].id).players.some(p=>p.id===target.id));
@@ -54,5 +54,5 @@ test('dois treinadores: privado, proposta, READY, jornada, persistência e mundo
  const pub=await eve('/worlds','POST',{name:'Liga pública',type:'public',country:'ES',startingDivision:'all',readyTimeoutMinutes:5});assert.equal(pub.status,201);
  const found=await alice('/worlds');assert.ok(found.worlds.some(x=>x.id===pub.id&&x.type==='public'));
  assert.equal((await alice('/worlds/join','POST',{id:pub.id})).status,200);
- }finally{if(child.exitCode===null)child.kill('SIGINT');fs.rmSync(dir,{recursive:true,force:true});}
+ }finally{if(child.exitCode===null)child.kill('SIGINT');await new Promise(r=>{if(child.exitCode!==null)return r();child.once('exit',r);setTimeout(r,3000)});fs.rmSync(dir,{recursive:true,force:true});}
 });
