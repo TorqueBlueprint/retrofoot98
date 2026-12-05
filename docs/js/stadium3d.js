@@ -405,7 +405,7 @@ export function createStadium3D(container, opts = {}) {
 
   const st = {
     frames: [], roster: [], moments: [], hz: 15, playhead: null, alive: true, last: performance.now(), phase: 'first',
-    players: [], officials: [], dived: new Set(), ball: null, ready: false, cam: opts.camera || 'tv', camPos: new THREE.Vector3(0, 30, -90), camLook: new THREE.Vector3(),
+    players: [], officials: [], dived: new Set(), ball: null, ready: false, cam: opts.camera || 'tv', camPos: new THREE.Vector3(0, 19, -H / 2 - 25), camLook: new THREE.Vector3(0, 0, 0), camSnap: false,
     lastOwner: -1, prevBall: null, prevBallV: new THREE.Vector3(), lastScore: null, cheer: 0, shownMoment: new Set(),
     names: opts.names || ['Casa', 'Fora'], short: opts.short || ['CAS', 'FOR'], fps: 0, fpsAcc: 0, fpsN: 0, paused: false, free: false
   };
@@ -522,6 +522,7 @@ export function createStadium3D(container, opts = {}) {
     for (const f of data.frames || []) if (f[0] > lastTick) {
       const prev = st.frames[st.frames.length - 1];
       if (prev && f[1] < prev[1] - 30) st.secondFrom = f[0]; // the clock went back to 45:00: second half
+      if (window.__rfSlide && prev && f[0] !== prev[0] + 1) (window.__rfSlide.gaps ||= []).push([prev[0], f[0]]);
       st.frames.push(f);
     }
     const keep = opts.keep || 1500;
@@ -585,21 +586,27 @@ export function createStadium3D(container, opts = {}) {
     p.pos.addScaledVector(p.vel, dt); p.holder.position.copy(p.pos);
     locomotion(p, p.vel.length(), dt, null);
   }
+  // standing animations: if the engine moves the player during one of these, stop it and let him walk/run
+  const STANDING = new Set(['Victory', 'Celebrate_Victory', 'Celebrate_Fist_Pump', 'Disappointed', 'Arguing', 'Throw_In', 'GK_Throw', 'GK_Drop_Kick', 'Penalty_Kick', 'Goalkeeper_Catch', 'GK_Catch_Stand', 'Ref_Point', 'Ref_Card']);
   function locomotion(p, speed, dt, faceTo) {
+    // V14.4: pick the animation from the player's real speed (screen speed ÷ game speed) and make the legs
+    // keep up with the body at any game speed, so nobody skates across the grass
+    const rate = Math.max(0.3, (st.hz / 10) * (st.slow || 1)), real = speed / rate;
+    if (p.busy > 0 && ((STANDING.has(p.cur) && real > 0.9) || ((p.cur === 'Fall_Flat' || p.cur === 'Tripping') && real > 3))) p.busy = 0;
     // the keeper shuffles sideways along his line, facing the ball
-    if (p.gk && faceTo && !p.owner && p.busy <= 0 && speed > 0.4 && speed < 3.6 && p.A.GK_Step_Left) {
+    if (p.gk && faceTo && !p.owner && p.busy <= 0 && real > 0.3 && real < 3.6 && p.A.GK_Step_Left) {
       const ry = Math.atan2(faceTo.x - p.pos.x, faceTo.z - p.pos.z); let dr = ry - p.yaw; dr = Math.atan2(Math.sin(dr), Math.cos(dr)); p.yaw += dr * Math.min(1, dt * 6);
       const lat = (p.vel.x * -Math.cos(p.yaw) + p.vel.z * Math.sin(p.yaw)) / speed; // + = to his right
       if (Math.abs(lat) > 0.6) {
         p.holder.rotation.y = p.yaw;
         const name = lat > 0 ? 'GK_Step_Right' : 'GK_Step_Left';
-        play(p, name, 0.2); p.A[name].timeScale = clamp(speed / 2.8, 0.5, 1.8);
+        play(p, name, 0.2); p.A[name].timeScale = clamp(speed / 2.8, 0.3, 8);
         return;
       }
     }
     // defenders and midfielders keep their eyes on the ball: running backwards or sideways when they retreat
     let mode = 'fwd';
-    if (faceTo && !p.owner && speed > 0.6 && speed < 5.2 && p.A.Jog_Backward && p.busy <= 0) {
+    if (faceTo && !p.owner && real > 0.6 && real < 5.2 && p.A.Jog_Backward && p.busy <= 0) {
       const fx = faceTo.x - p.pos.x, fz = faceTo.z - p.pos.z, fl = Math.hypot(fx, fz) || 1;
       const vx = p.vel.x / speed, vz = p.vel.z / speed;
       const dot = (fx * vx + fz * vz) / fl;
@@ -611,17 +618,29 @@ export function createStadium3D(container, opts = {}) {
     if (mode !== 'fwd') {
       p.holder.rotation.y = p.yaw;
       const name = mode === 'back' ? 'Jog_Backward' : mode === 'right' ? 'Strafe_Right' : 'Strafe_Left';
-      play(p, name, 0.25); p.A[name].timeScale = clamp(speed / (mode === 'back' ? 2.4 : 2.6), 0.6, 2.4);
+      play(p, name, 0.25); p.A[name].timeScale = clamp(speed / (mode === 'back' ? 2.4 : 2.6), 0.3, 8);
       return;
     }
-    if (speed > 0.4) { const ry = Math.atan2(p.vel.x, p.vel.z); let dr = ry - p.yaw; dr = Math.atan2(Math.sin(dr), Math.cos(dr)); p.yaw += dr * Math.min(1, dt * 9); }
+    if (real > 0.25) { const ry = Math.atan2(p.vel.x, p.vel.z); let dr = ry - p.yaw; dr = Math.atan2(Math.sin(dr), Math.cos(dr)); p.yaw += dr * Math.min(1, dt * 9); }
     else if (faceTo) { const ry = Math.atan2(faceTo.x - p.pos.x, faceTo.z - p.pos.z); let dr = ry - p.yaw; dr = Math.atan2(Math.sin(dr), Math.cos(dr)); p.yaw += dr * Math.min(1, dt * 4); }
     p.holder.rotation.y = p.yaw;
     if (p.busy > 0) { p.busy -= dt; if (p.busy <= 0) play(p, p.gk ? 'Goalkeeper_Idle' : 'Breathing_Idle', 0.3); return; }
-    if (speed > 5.2) { play(p, 'Sprint'); p.A.Sprint.timeScale = clamp(speed / 7, 0.7, 2.6); }
-    else if (speed > 0.6 && speed < 2.1 && !p.owner && p.A.Walk) { play(p, 'Walk', 0.3); p.A.Walk.timeScale = clamp(speed / 1.4, 0.6, 1.6); }
-    else if (speed > 0.6) { const name = p.owner ? 'Dribble' : 'Jog_Forward'; play(p, name); p.A[name].timeScale = clamp(speed / (p.owner ? 3.2 : 3.4), 0.55, 2.6); }
+    if (real > 5.2) { play(p, 'Sprint'); p.A.Sprint.timeScale = clamp(speed / 7, 0.4, 8); }
+    else if (real > 0.22 && real < 2.1 && !p.owner && p.A.Walk) { play(p, 'Walk', 0.3); p.A.Walk.timeScale = clamp(speed / 1.4, 0.25, 8); }
+    else if (real > 0.22) { const name = p.owner ? 'Dribble' : 'Jog_Forward'; play(p, name); p.A[name].timeScale = clamp(speed / (p.owner ? 3.2 : 3.4), 0.3, 8); }
     else play(p, p.gk ? 'Goalkeeper_Idle' : 'Breathing_Idle', 0.35);
+  }
+
+  // test helper (window.__rfSlide = {}): counts frames where the legs do not match how fast the player moves
+  const LOCO_REF = { Walk: 1.4, Jog_Forward: 3.4, Dribble: 3.2, Sprint: 7, Jog_Backward: 2.4, Strafe_Left: 2.6, Strafe_Right: 2.6, GK_Step_Left: 2.8, GK_Step_Right: 2.8 };
+  function slideCheck(p, speed) {
+    const S = window.__rfSlide; S.n = (S.n || 0) + 1;
+    const ref = LOCO_REF[p.cur];
+    let bad = false;
+    if (ref) { const legs = ref * (p.A[p.cur].timeScale || 1); bad = speed > 0.3 && Math.abs(legs - speed) / Math.max(speed, legs) > 0.35; }
+    else bad = speed > 0.6; // standing animation (idle, celebration…) while the body moves
+    if (bad && ref && (S.ex ||= []).length < 12) S.ex.push([p.cur, +speed.toFixed(2), +(p.A[p.cur].timeScale || 0).toFixed(2), +(st.hz / 10 * (st.slow || 1)).toFixed(2), p.busy > 0, p.A[p.cur].getEffectiveWeight().toFixed(2)]);
+    if (bad) { S.bad = (S.bad || 0) + 1; const k = (ref ? 'pernas:' : 'parado:') + p.cur; (S.by ||= {})[k] = (S.by[k] || 0) + 1; }
   }
 
   // ---------------------------------------------------------------- officials
@@ -696,9 +715,10 @@ export function createStadium3D(container, opts = {}) {
     const SH = st.hz / 10, near = st.playhead !== null && st.moments.some(mo => mo.res && !NOT_SHOT.has(mo.res) && st.playhead > mo.tick - 14 && st.playhead < mo.tick + 9);
     st.slow = lerp(st.slow || 1, near && !st.free ? clamp(1.25 / SH, 0.3, 1) : 1, Math.min(1, dt * 6));
     if (st.paused) { /* replay seek */ }
-    else if (st.free) st.playhead += dt * st.hz;
-    else if (st.playhead === null || target - st.playhead > st.hz * 6 || st.playhead > latest + 2) st.playhead = Math.max(st.frames[0]?.[0] || 0, target);
-    else { const lag = target - st.playhead; const k = st.slow < 0.98 ? st.slow : clamp(1 + lag / (st.hz * 1.5), 0.6, 1.8); st.playhead = Math.min(latest, st.playhead + dt * st.hz * k); }
+    else if (st.free) st.playhead += (st.playDt ?? dt) * st.hz;
+    else if (st.playhead === null && st.frames[0] && st.frames[0][0] <= 2 && target - st.frames[0][0] < st.hz * 6) st.playhead = st.frames[0][0]; // opened at the start: show the kick-off
+    else if (st.playhead === null || target - st.playhead > st.hz * 6 || st.playhead > latest + 2) { if (window.__rfSlide && st.playhead !== null) (window.__rfSlide.snaps ||= []).push([Math.round(st.playhead), Math.round(target), latest, st.hz]); st.playhead = Math.max(st.frames[0]?.[0] || 0, target); }
+    else { const lag = target - st.playhead; const k = st.slow < 0.98 ? st.slow : clamp(1 + lag / (st.hz * 4), 0.85, 1.25); st.playhead = Math.min(latest, st.playhead + (st.playDt ?? dt) * st.hz * k); }
     const s = sample(st.playhead);
     if (!s) return null;
     const { a, b, t } = s, L = k => (a[k] + (b[k] - a[k]) * t) / 10;
@@ -720,11 +740,19 @@ export function createStadium3D(container, opts = {}) {
       p.holder.visible = !gone; if (gone) continue;
       const nx = toX(L(IDX0 + 2 * i)), nz = toZ(L(IDX0 + 2 * i + 1));
       if (!p.seen) { p.pos.set(nx, 0, nz); p.seen = true; }
-      const vx = (nx - p.pos.x) / Math.max(dt, 0.001), vz = (nz - p.pos.z) / Math.max(dt, 0.001);
+      // V14.4: the engine sometimes puts a player a few metres away in one step (keeper claiming a cross, a header,
+      // a save, the taker of a restart). Run him there quickly instead of teleporting; only big resets
+      // (half-time, a substitute coming on) still jump.
+      const step = st.playDt ?? dt, rateNow = Math.max(0.3, (st.hz / 10) * (st.slow || 1));
+      let tx = nx, tz = nz;
+      const gap = Math.hypot(nx - p.pos.x, nz - p.pos.z), maxRun = 10.5 * rateNow * step + 0.05;
+      if (gap > maxRun && gap < 14) { const k = Math.max(maxRun * 1.6, gap * Math.min(1, step * 9)) / gap; if (k < 1) { tx = p.pos.x + (nx - p.pos.x) * k; tz = p.pos.z + (nz - p.pos.z) * k; } }
+      const vx = (tx - p.pos.x) / Math.max(step, 0.001), vz = (tz - p.pos.z) / Math.max(step, 0.001);
       p.vel.lerp(tmp.set(vx, 0, vz), Math.min(1, dt * 8));
-      p.pos.set(nx, 0, nz); p.holder.position.copy(p.pos);
+      p.pos.set(tx, 0, tz); p.holder.position.copy(p.pos);
       p.owner = i === owner;
       locomotion(p, p.vel.length(), dt, ball.position);
+      if (window.__rfSlide) slideCheck(p, p.vel.length());
     }
     // actions derived from possession changes and ball speed
     if (owner !== st.lastOwner) {
@@ -797,7 +825,10 @@ export function createStadium3D(container, opts = {}) {
   function updateCamera(dt, info, now) {
     const bp = ball.position;
     const desired = new THREE.Vector3(), look = new THREE.Vector3();
-    if (opts.demo || !info) {
+    if (!opts.demo && !info) {
+      // waiting for the first picture of the match: hold the TV view of the centre circle (never fly over the stands)
+      desired.set(0, 19, -H / 2 - 25); look.set(0, 0, 0);
+    } else if (opts.demo) {
       const a = now / 30000;
       desired.set(Math.sin(a) * 50, 13 + Math.sin(a * 1.7) * 2, Math.cos(a) * 33);
       look.set(-Math.sin(a) * 30, 7, -Math.cos(a) * 20);
@@ -822,8 +853,11 @@ export function createStadium3D(container, opts = {}) {
       look.set(bp.x, 0.5, bp.z);
       camera.fov = lerp(camera.fov, 38, dt * 2);
     }
-    const k = opts.demo ? 1 : Math.min(1, dt * (st.cam === 'tv' ? 2.2 : 3));
-    st.camPos.lerp(desired, k); st.camLook.lerp(look, Math.min(1, dt * 4));
+    // first real picture (or a camera change): jump straight there instead of gliding across the stadium
+    const snap = !opts.demo && info && !st.camSnap;
+    if (snap) st.camSnap = true;
+    const k = opts.demo || snap ? 1 : Math.min(1, dt * (st.cam === 'tv' ? 2.2 : 3));
+    st.camPos.lerp(desired, k); st.camLook.lerp(look, snap ? 1 : Math.min(1, dt * 4));
     camera.position.copy(st.camPos); camera.lookAt(st.camLook);
     // the ball is drawn bigger when the camera is far away, so it never disappears on screen
     ball.scale.setScalar(1.35); // always the same size (slightly larger than real so it reads on TV shots)
@@ -870,7 +904,10 @@ export function createStadium3D(container, opts = {}) {
     if (!st.alive) return;
     raf = requestAnimationFrame(loop);
     if (!container.isConnected || document.hidden) { st.last = now; return; }
-    const dt = Math.min(0.1, (now - st.last) / 1000); st.last = now;
+    const real = Math.max(0, (now - st.last) / 1000), dt = Math.min(0.1, real); st.last = now;
+    // V14.4: the match clock follows real time (up to half a second per picture), so a short freeze — loading the
+    // players, a slow PC — no longer leaves the picture behind and then fast-forwards (everyone skating) or jumps
+    st.playDt = Math.min(0.5, real);
     resize();
     if (st.ready) {
       if (opts.demo) stepDemo(dt, now);
@@ -887,7 +924,7 @@ export function createStadium3D(container, opts = {}) {
   return {
     push, latestTick, ready: playersReady,
     get canvas() { return renderer.domElement; },
-    setCamera(mode) { st.cam = mode; },
+    setCamera(mode) { if (st.cam !== mode) st.camSnap = false; st.cam = mode; },
     get camera() { return st.cam; },
     get fps() { return st.fps; },
     /** Current positions in pitch metres (for the tactical radar). */

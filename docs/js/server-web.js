@@ -3240,8 +3240,11 @@ function tick(w, now = Date.now()) {
   if (w.stage !== 'live' || !w.live) return { changed: false, completed: false };
   let changed = false;
   const rate = TICK_HZ * speedFor(w) / 1000;
+  // V14.4: the referee waits a moment before the first whistle, so the 3D has time to load and nobody misses the kick-off
+  const hold = !w.quick && now < (w.live.startedAt || 0) + Number(process.env.MATCH_KICKOFF_HOLD_MS ?? 3000);
   for (const m of w.live.matches) {
     if (m.phase === 'finished') continue;
+    if (hold) { if (m.eng) m.eng.wall = now; continue; }
     ensureEliteState(w, m);
     const e = m.eng;
     const paused = handlePauses(m, now);

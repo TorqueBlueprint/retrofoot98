@@ -11,7 +11,7 @@ test('V12.6: snapshots 2D leves e pedidos simultâneos de amigos não bloqueiam 
  const dir=fs.mkdtempSync(path.join(os.tmpdir(),'retrofoot-live-')),
  db=path.join(dir,'state.json'),p=await port();
  fs.writeFileSync(db,JSON.stringify({accounts:[{id:'coach1',name:'Alpha'},{id:'coach2',name:'Bravo'}],sessions:[{token:'token-alpha',userId:'coach1',expires:Date.now()+100000},{token:'token-bravo',userId:'coach2',expires:Date.now()+100000}],worlds:[w]}));
- const child=cp.spawn(process.execPath,[path.join(__dirname,'../server/index.js')],{env:{...process.env,PORT:String(p),HOST:'127.0.0.1',DATA_FILE:db,MATCH_TICK_MS:'650',MATCH_SPEED:'40',MATCH_HALF_WAIT_MS:'60000'},stdio:'ignore'});
+ const child=cp.spawn(process.execPath,[path.join(__dirname,'../server/index.js')],{env:{...process.env,PORT:String(p),HOST:'127.0.0.1',DATA_FILE:db,MATCH_TICK_MS:'650',MATCH_SPEED:'40',MATCH_HALF_WAIT_MS:'60000',MATCH_KICKOFF_HOLD_MS:'0'},stdio:'ignore'});
  try{
   let ready=false;
   for(let i=0;i<100;i++){try{const r=await fetch(`http://127.0.0.1:${p}/api/me`);if(r.ok){ready=true;break;}}catch{}await new Promise(r=>setTimeout(r,30));}
