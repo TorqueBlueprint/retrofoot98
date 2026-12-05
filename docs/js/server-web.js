@@ -3028,7 +3028,16 @@ function runTick(w, m, now) {
   const fr = engine.frame(e);
   store(m.id).frames.push(fr);
   social.feed(w, m, fr);
-  for (let k = m.events.lastIndexOf(lastEv) + 1; k < m.events.length; k++) if (m.events[k].type === 'goal') social.capture(w, m, m.events[k], store(m.id).frames, engine.roster(e));
+  for (let k = m.events.lastIndexOf(lastEv) + 1; k < m.events.length; k++) {
+    const ev = m.events[k];
+    if (ev.type === 'goal') social.capture(w, m, ev, store(m.id).frames, engine.roster(e));
+    // V14.4: per-player goals and shots for the live player list (the commentary keeps only the last 80 lines)
+    if (ev.playerId && (ev.type === 'goal' || ev.type === 'shot' || ev.type === 'penalty-miss')) {
+      const ps = (m.pstats ||= {}), r = (ps[ev.playerId] ||= { g: 0, sh: 0 });
+      r.sh++;
+      if (ev.type === 'goal' && ev.scorerId !== null) r.g++;
+    }
+  }
   const fs = store(m.id).frames; if (fs.length > FRAME_KEEP) fs.splice(0, fs.length - FRAME_KEEP);
   const half = e.half;
   m.minute = Math.min(half === 1 ? 45 : 90, Math.floor(e.clock / 60));

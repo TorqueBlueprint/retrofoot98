@@ -1,7 +1,7 @@
 /* RetroFoot '98 V14 · jogo ao vivo.
  * O servidor simula; aqui mostra-se o jogo em 3D (ou 2D), o relato sincronizado com a imagem, as estatísticas,
  * os comandos do treinador (tática, substituições, intervalo) e os resultados dos outros jogos. */
-import { S, esc, num, speedSlider, actions, changes, on, emit, myClub, club, clubName, crest, matchKits, shortName, run, post, toast, isLocal, standingsOf, ext } from './core.js';
+import { S, esc, num, speedSlider, actions, changes, on, emit, myClub, club, clubName, crest, matchKits, shortName, run, post, toast, isLocal, standingsOf, ext, posChip } from './core.js';
 import { register, panel, empty } from './screens/registry.js';
 
 const L = window.__rfLive = { view: null, kind: null, matchId: null, since: 0, timer: null, inflight: false, shownTick: 0, shownClock: 0, shownScore: null, struct: '', evKey: '', pick: null, seen: {}, lastFetch: 0 };
@@ -49,11 +49,10 @@ register('jogo', {
         </div>
         <div class="stage-tools">${speedSlider(true)}${prefView() === '3d' ? `<div class="seg" id="camSeg">${cams.map(([k, l]) => `<button class="${cam === k ? 'on' : ''}" data-act="cam" data-cam="${k}">${l}</button>`).join('')}</div>` : ''}${prefView() === '3d' ? `<button class="btn small ghost" data-act="radar" title="Mostrar ou esconder o radar">Radar</button>` : ''}<div class="seg">${[['3d', '3D'], ['2d', '2D']].map(([k, l]) => `<button class="${prefView() === k ? 'on' : ''}" data-act="live-view" data-v="${k}">${l}</button>`).join('')}</div></div>
         <div class="ticker"><span class="dotlive"></span><span id="ticker">${esc(home.name)} – ${esc(away.name)} · ${m.cup ? esc(S.world.live.cupStage || 'Taça') : `${m.division}.ª Divisão`}${m.derby ? ' · dérbi' : ''}</span></div>
-        ${panel('Resultados ao vivo', `<div class="scores" id="liveScores">${scoresHTML(false)}</div>`, `<span class="muted" id="liveProgress">${progress()}</span>`)}
+        ${liveTabsHTML(m)}
       </div>
       <div>
         ${side ? panel('Banco do treinador', `<div id="controls">${controlsHTML(m, side)}</div>`) : `<div class="notice">Estás a ver ${esc(home.name)} – ${esc(away.name)}. ${ownMatch() ? '<button class="linkish" data-act="watch" data-id="">Voltar ao teu jogo</button>' : ''}</div>`}
-        ${panel('Estatísticas', `<div id="stats">${statsHTML(m)}</div>`)}
         ${panel('Relato', `<div class="events" id="events">${eventsHTML(m)}</div>`)}
       </div></div>`;
   },
@@ -125,6 +124,55 @@ function statsHTML(m) {
   const row = (label, a, b, fmt = v => v) => { const t = (+a || 0) + (+b || 0), lp = t ? Math.max(4, Math.round(a / t * 100)) : 50; const k = matchKits(club(m.home), club(m.away)); return `<div class="statrow"><span>${fmt(a || 0)}</span><span class="lbl">${label}</span><span>${fmt(b || 0)}</span><div class="bars"><i style="width:${lp}%;background:${k.home[0]}"></i><i style="width:${100 - lp}%;background:${k.away[0]}"></i></div></div>`; };
   const p = m.possession || {};
   return row('Posse de bola', p.home, p.away, v => v + '%') + row('Remates', m.shots?.home, m.shots?.away) + row('À baliza', m.shotsOnTarget?.home, m.shotsOnTarget?.away) + row('Golos esperados', m.xg?.home, m.xg?.away, v => Number(v).toFixed(2)) + row('Passes certos', m.accuratePasses?.home, m.accuratePasses?.away) + row('Cantos', m.corners?.home, m.corners?.away) + row('Faltas', m.fouls?.home, m.fouls?.away) + row('Foras de jogo', m.offsides?.home, m.offsides?.away);
+}
+// V14.4: under the pitch — tabs for live scores, match stats and both teams' players (fatigue, goals, shots, cards)
+const LIVE_TABS = [['res', 'Resultados ao vivo'], ['stats', 'Estatísticas'], ['players', 'Jogadores']];
+function liveTab() { const t = localStorage.getItem('rf14-livetab'); return LIVE_TABS.some(x => x[0] === t) ? t : 'res'; }
+function liveTabsHTML(m) {
+  const tab = liveTab();
+  const seg = `<div class="seg live-tabs" role="tablist">${LIVE_TABS.map(([k, l]) => `<button role="tab" aria-selected="${tab === k}" class="${tab === k ? 'on' : ''}" data-act="live-tab" data-tab="${k}">${l}</button>`).join('')}</div>`;
+  return `<section class="panel live-tabbed"><header>${seg}<span class="muted" id="liveProgress" ${tab === 'res' ? '' : 'hidden'}>${progress()}</span></header>
+    <div class="body" data-pane="res" ${tab === 'res' ? '' : 'hidden'}><div class="scores" id="liveScores">${scoresHTML(false)}</div></div>
+    <div class="body" data-pane="stats" ${tab === 'stats' ? '' : 'hidden'}><div id="stats">${statsHTML(m)}</div></div>
+    <div class="body flush" data-pane="players" ${tab === 'players' ? '' : 'hidden'}><div id="livePlayers">${playersHTML(m)}</div></div></section>`;
+}
+actions['live-tab'] = el => {
+  localStorage.setItem('rf14-livetab', el.dataset.tab);
+  const box = el.closest('.live-tabbed'); if (!box) return;
+  box.querySelectorAll('[data-act="live-tab"]').forEach(b => { const on = b === el; b.classList.toggle('on', on); b.setAttribute('aria-selected', on); });
+  box.querySelectorAll('[data-pane]').forEach(p => { p.hidden = p.dataset.pane !== el.dataset.tab; });
+  const pr = document.getElementById('liveProgress'); if (pr) pr.hidden = el.dataset.tab !== 'res';
+  const m = watched(); if (m && el.dataset.tab === 'players') { const lp = document.getElementById('livePlayers'); if (lp) lp.innerHTML = playersHTML(m); }
+};
+function playersHTML(m) {
+  const ev = visibleEvents(m), off = new Set(m.sentOff || []), outs = new Set(m.subbedOut || []), hurt = new Set(m.injured || []);
+  // totals come from the server; moments the pitch has not shown yet are taken off, so nothing is spoiled
+  const ahead = (m.events || []).filter(e => !ev.includes(e));
+  const count = (id, types) => ev.filter(e => e.playerId === id && types.includes(e.type)).length;
+  const stat = id => {
+    const r = m.pstats?.[id]; if (!r) return null;
+    const a = ahead.filter(e => e.playerId === id);
+    return { g: r.g - a.filter(e => e.type === 'goal' && e.scorerId !== null).length, sh: r.sh - a.filter(e => ['goal', 'shot', 'penalty-miss'].includes(e.type)).length };
+  };
+  const team = side => {
+    const t = club(m[side]); if (!t) return '';
+    const ids = [...(m.lineups?.[side] || [])];
+    for (const id of outs) if (!ids.includes(id) && t.players.some(p => p.id === id)) ids.push(id);
+    const order = { G: 0, D: 1, M: 2, A: 3 };
+    const ps = ids.map(id => t.players.find(p => p.id === id)).filter(Boolean).sort((a, b) => (outs.has(a.id) - outs.has(b.id)) || order[a.pos] - order[b.pos]);
+    const rows = ps.map(p => {
+      const cond = m.condition?.[p.id] ?? p.fitness ?? 100, yc = m.cards?.[p.id] | 0;
+      const ps = stat(p.id);
+      const goals = ps ? ps.g : ev.filter(e => e.type === 'goal' && e.playerId === p.id && e.scorerId !== null).length;
+      const shots = ps ? ps.sh : count(p.id, ['shot', 'goal', 'penalty-miss']);
+      const cards = `${yc ? '<i class="card-y" title="Amarelo"></i>' : ''}${off.has(p.id) ? '<i class="card-r" title="Vermelho"></i>' : ''}`;
+      const state = off.has(p.id) ? '<span class="tag red">expulso</span>' : outs.has(p.id) ? '<span class="tag">saiu</span>' : hurt.has(p.id) ? '<span class="tag red">lesionado</span>' : '';
+      const lvl = cond < 60 ? 'low' : cond < 80 ? 'mid' : '';
+      return `<tr class="${outs.has(p.id) || off.has(p.id) ? 'gone' : ''}"><td>${posChip(p)}</td><td class="nm">${esc(p.name)} ${state}</td><td class="num c-force">${p.skill}</td><td class="cond-cell"><span class="cbar ${lvl}"><i style="width:${Math.max(0, Math.min(100, cond))}%"></i></span><b>${cond}%</b></td><td class="num">${goals || ''}</td><td class="num">${shots || ''}</td><td class="cards">${cards}</td></tr>`;
+    }).join('');
+    return `<div class="lp-team"><h5>${crest(t, 's')} ${esc(t.name)}</h5><div class="table-wrap"><table class="lp"><thead><tr><th>Pos.</th><th>Jogador</th><th class="num c-force" title="Força">Força</th><th>Cansaço</th><th class="num" title="Golos">G</th><th class="num" title="Remates">Rem.</th><th>Cartões</th></tr></thead><tbody>${rows}</tbody></table></div></div>`;
+  };
+  return `<div class="lp-wrap">${team('home')}${team('away')}</div><p class="muted" style="padding:6px 14px 12px">A barra mostra a condição física: cheia é fresco, vermelha é muito cansado.</p>`;
 }
 function visibleEvents(m) {
   const ev = m.events || [];
@@ -358,6 +406,7 @@ function patch() {
   const pr = document.getElementById('liveProgress'); if (pr) pr.textContent = progress();
   const m = watched(); if (!m) return;
   const st = document.getElementById('stats'); if (st) st.innerHTML = statsHTML(m);
+  const lp = document.getElementById('livePlayers'); if (lp && !lp.closest('[hidden]')) lp.innerHTML = playersHTML(m);
   refreshEvents(m);
   const side = sideOf(m), ctl = document.getElementById('controls');
   if (ctl && side) {
