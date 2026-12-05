@@ -115,7 +115,7 @@ test('V14: um jogador no PC sem conta, amigos no mesmo PC à vez, velocidade do 
     assert.equal(created.status, 201);
     const wid = created.id;
     let w = await me('/worlds/' + wid);
-    assert.equal(w.localCoaches.length, 2); assert.equal(w.options.speed, 'rapido');
+    assert.equal(w.localCoaches.length, 2); assert.equal(w.options.speedX, 2);
     const rui = w.localCoaches.find(c => c.name === 'Rui');
     const add = await me('/worlds/' + wid + '/coach-add', 'POST', { name: 'Ana' }); assert.equal(add.status, 200);
     w = await me('/worlds/' + wid); assert.equal(w.localCoaches.length, 3);
@@ -133,6 +133,7 @@ test('V14: um jogador no PC sem conta, amigos no mesmo PC à vez, velocidade do 
     for (let i = 0; i < 400; i++) {
       w = await me('/worlds/' + wid);
       if (w.stage !== 'live') break;
+      if (i === 1) { assert.equal((await me('/worlds/' + wid + '/options', 'POST', { speedX: 4 })).status, 200, 'velocidade muda a meio do jogo'); assert.equal((await me('/worlds/' + wid + '/options', 'POST', { speedX: 9 })).status, 400); }
       if (!frames) { const f = await me('/worlds/' + wid + '/live-frames?since=0', 'GET', undefined, { 'X-RF-Coach': rui.userId }); if (f.frames?.length) frames = f; }
       for (const c of [undefined, rui.userId]) await me('/worlds/' + wid + '/live-continue', 'POST', {}, c ? { 'X-RF-Coach': c } : {});
       await new Promise(r => setTimeout(r, 40));

@@ -93,7 +93,6 @@ function authForm(reason) {
       <div class="row"><button class="btn primary" name="mode" value="login">Entrar</button><button class="btn" name="mode" value="register">Criar conta</button></div>
     </form></div>`;
 }
-const speedSelect = (v = 'normal') => `<label class="field"><span>Velocidade dos jogos</span><select name="speed"><option value="cinema" ${v === 'cinema' ? 'selected' : ''}>Cinema (melhor para ver em 3D, ~3 min por jogo)</option><option value="normal" ${v === 'normal' ? 'selected' : ''}>Normal (~1,5 min por jogo)</option><option value="rapido" ${v === 'rapido' ? 'selected' : ''}>Rápida (~1 min)</option></select></label>`;
 const countrySelect = () => `<label class="field"><span>País</span><select name="country">${Object.entries(COUNTRIES).map(([k, v]) => `<option value="${k}">${FLAGS[k]} ${v}</option>`).join('')}</select></label>`;
 function saveRow(w) {
   return `<div class="save"><span class="tag ${w.stage === 'live' ? 'amber' : ''}">${w.stage === 'live' ? 'A jogar' : season(w)}</span><div><b>${esc(w.name)}</b><small>${FLAGS[w.country] || ''} ${COUNTRIES[w.country] || ''} · jornada ${w.round + 1} de 24 · ${w.players} treinador${w.players === 1 ? '' : 'es'}${w.quick ? ' · modo rápido' : ''}</small></div><div class="row"><button class="btn primary small" data-act="enter" data-id="${w.id}">Jogar</button>${w.host ? `<button class="btn ghost small" data-act="delete-world" data-id="${w.id}" title="Apagar">Apagar</button>` : ''}</div></div>`;
@@ -113,7 +112,7 @@ function soloPane() {
         <label class="field"><span>O teu nome de treinador</span><input name="coachName" required minlength="3" maxlength="24" value="${esc(S.user.local ? '' : S.user.name)}" placeholder="Ex.: Pedro"></label>
       </div>
       <div><button type="button" class="btn small" data-act="add-friend">+ Juntar um amigo neste PC</button></div>
-      <div class="fields">${speedSelect()}<label class="field"><span>Mercado de transferências</span><select name="windows"><option value="true">Com janelas (jornadas 1–5 e 12–15)</option><option value="false">Sempre aberto</option></select></label></div>
+      <div class="fields"><label class="field"><span>Mercado de transferências</span><select name="windows"><option value="true">Com janelas (jornadas 1–5 e 12–15)</option><option value="false">Sempre aberto</option></select></label></div>
       <label class="check"><input type="checkbox" name="quick"> Modo rápido estilo Elifoot: os resultados caem em segundos, sem ver o jogo</label>
       <div class="row end"><button class="btn primary big">Criar e escolher clube</button></div>
     </form></div>`;
@@ -132,7 +131,8 @@ function onlinePane() {
         <label class="field"><span>Quem pode entrar</span><select name="type"><option value="private">Privado (com código de convite)</option><option value="public">Público (qualquer treinador)</option></select></label>
         <label class="field"><span>Clubes disponíveis</span><select name="startingDivision"><option value="4">Todos começam na 4.ª Divisão (até 8)</option><option value="all">Qualquer divisão (até 32)</option></select></label>
       </div>
-      <div class="fields">${speedSelect()}<label class="field"><span>Prazo para os mundos públicos</span><select name="readyTimeoutMinutes"><option value="0">Esperar por todos</option><option value="15">15 min depois do primeiro pronto</option><option value="60">1 hora</option><option value="1440">1 dia (liga diária)</option></select></label></div>
+      <p class="muted">A velocidade dos jogos escolhe-se durante o próprio jogo, com a barra por cima do campo.</p>
+      <div class="fields"><label class="field"><span>Prazo para os mundos públicos</span><select name="readyTimeoutMinutes"><option value="0">Esperar por todos</option><option value="15">15 min depois do primeiro pronto</option><option value="60">1 hora</option><option value="1440">1 dia (liga diária)</option></select></label></div>
       <label class="field"><span>Mercado de transferências</span><select name="windows"><option value="true">Com janelas (jornadas 1–5 e 12–15)</option><option value="false">Sempre aberto</option></select></label>
       <label class="check"><input type="checkbox" name="quick"> Modo rápido estilo Elifoot</label>
       <div class="row end"><button class="btn primary big">Criar mundo</button></div>
@@ -183,7 +183,7 @@ forms.auth = async (f, data, ev) => {
 };
 forms['new-solo'] = async (f) => {
   const fd = new FormData(f);
-  const body = { name: fd.get('name'), country: fd.get('country'), type: 'local', coachName: fd.get('coachName'), coaches: fd.getAll('coach').filter(Boolean), speed: fd.get('speed'), windows: fd.get('windows') === 'true', quick: !!fd.get('quick') };
+  const body = { name: fd.get('name'), country: fd.get('country'), type: 'local', coachName: fd.get('coachName'), coaches: fd.getAll('coach').filter(Boolean), windows: fd.get('windows') === 'true', quick: !!fd.get('quick') };
   try { const r = await api('/worlds', 'POST', body); await loadWorlds(); enterWorld(r.id); } catch (e) { toast(e.message, 'err'); }
 };
 forms['new-online'] = async (f, d) => {
@@ -327,6 +327,12 @@ document.addEventListener('submit', e => {
   e.preventDefault();
   fn(f, Object.fromEntries(new FormData(f)), e);
 });
+document.addEventListener('input', e => { const el = e.target.closest('[data-input=speedx]'); if (el) { const b = el.parentElement.querySelector('b'); if (b) b.textContent = `${String(el.value).replace('.', ',')}x`; } });
+let speedTimer = null;
+changes.speedx = el => {
+  clearTimeout(speedTimer);
+  speedTimer = setTimeout(async () => { try { await post('options', { speedX: Number(el.value) }); S.world.options = { ...S.world.options, speedX: Number(el.value) }; document.querySelectorAll('[data-input=speedx]').forEach(x => { if (x !== el) { x.value = el.value; x.parentElement.querySelector('b').textContent = `${String(el.value).replace('.', ',')}x`; } }); } catch (err) { toast(err.message, 'err'); } }, 150);
+};
 document.addEventListener('change', e => { const el = e.target.closest('[data-change]'); if (el) changes[el.dataset.change]?.(el, e); });
 document.getElementById('modalClose').addEventListener('click', closeModal);
 document.getElementById('modal').addEventListener('click', e => { if (e.target.id === 'modal') closeModal(); });

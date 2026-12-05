@@ -6,6 +6,7 @@
 import * as THREE from '../vendor/three/three.module.min.js';
 import { GLTFLoader } from '../vendor/three/GLTFLoader.js';
 import { clone as cloneSkinned } from '../vendor/three/SkeletonUtils.js';
+import { mergeGeometries } from '../vendor/three/BufferGeometryUtils.js';
 
 const W = 105, H = 68, IDX0 = 8;
 const GOAL_W = 7.32, GOAL_H = 2.44;
@@ -182,9 +183,36 @@ function buildStadium(scene, renderer, opts) {
   stand(W + 14, 0, H / 2 + off, 0, 18, 1);
   stand(H + 2, -W / 2 - off - 1, 0, -Math.PI / 2, 16, 1);
   stand(H + 2, W / 2 + off + 1, 0, Math.PI / 2, 16, 0);
-  // crowd: one instanced mesh of people-blocks (torso + head look from afar)
-  const body = new THREE.CapsuleGeometry(0.2, 0.42, 2, 6); body.translate(0, 0.1, 0);
+  // crowd: one instanced mesh of little people. Arms, jumps and waves are animated on the graphics card,
+  // so thousands of fans move for almost no cost: calm during play, arms up and jumping after a goal.
+  const part = (g, id) => { if (g.index) g = g.toNonIndexed(); g.setAttribute('aPart', new THREE.Float32BufferAttribute(new Float32Array(g.attributes.position.count).fill(id), 1)); return g; };
+  const legs = new THREE.BoxGeometry(0.32, 0.5, 0.22); legs.translate(0, 0.25 - 0.55, 0);
+  const torso = new THREE.BoxGeometry(0.42, 0.55, 0.24); torso.translate(0, 0.78 - 0.55, 0);
+  const headG = new THREE.IcosahedronGeometry(0.13, 1); headG.translate(0, 1.2 - 0.55, 0);
+  const armL = new THREE.BoxGeometry(0.1, 0.5, 0.1); armL.translate(-0.27, 0.8 - 0.55, 0);
+  const armR = new THREE.BoxGeometry(0.1, 0.5, 0.1); armR.translate(0.27, 0.8 - 0.55, 0);
+  const body = mergeGeometries([part(legs, 0), part(torso, 0), part(headG, 0), part(armL, 1), part(armR, 2)]);
+  const crowdU = { uTime: { value: 0 }, uCheer: { value: 0 } };
   const cm = new THREE.MeshLambertMaterial();
+  cm.onBeforeCompile = sh => {
+    sh.uniforms.uTime = crowdU.uTime; sh.uniforms.uCheer = crowdU.uCheer;
+    sh.vertexShader = 'attribute float aPart;\nuniform float uTime;\nuniform float uCheer;\n' + sh.vertexShader.replace('#include <begin_vertex>', `#include <begin_vertex>
+      float ph = fract(sin(float(gl_InstanceID) * 12.9898) * 43758.5453);
+      float ex = clamp(uCheer * (0.75 + 0.25 * ph) + step(0.95, ph) * 0.45, 0.0, 1.0);
+      if (aPart > 0.5) {
+        float side = aPart < 1.5 ? -1.0 : 1.0;
+        vec3 piv = vec3(side * 0.27, 0.47, 0.0);
+        vec3 q = transformed - piv;
+        float a = mix(0.12 + 0.1 * sin(uTime * 1.3 + ph * 20.0), 2.75 + 0.35 * sin(uTime * 11.0 + ph * 9.0 + side), ex);
+        float c = cos(a), s = sin(a);
+        q = vec3(q.x, q.y * c - q.z * s, q.y * s + q.z * c);
+        float b = side * ex * 0.35; float cb = cos(b), sb = sin(b);
+        q = vec3(q.x * cb - q.y * sb, q.x * sb + q.y * cb, q.z);
+        transformed = q + piv;
+      }
+      transformed.y += ex * max(0.0, sin(uTime * 9.0 + ph * 6.28)) * 0.3;
+      transformed.x += sin(uTime * 0.8 + ph * 30.0) * 0.03;`);
+  };
   const IM = new THREE.InstancedMesh(body, cm, crowd.length);
   const mtx = new THREE.Matrix4(), v = new THREE.Vector3(), q = new THREE.Quaternion(), s1 = new THREE.Vector3(1, 1, 1), col = new THREE.Color();
   const pal = [0xd93a2f, 0x2f6fd9, 0xf4f1e6, 0x222428, 0xf2b81d, 0x3ee08f, 0x7a3fb0, 0xff7a1a, 0x8c5a3c, 0xe8c39e];
@@ -197,7 +225,6 @@ function buildStadium(scene, renderer, opts) {
     mtx.compose(v, q, s1); IM.setMatrixAt(i, mtx); base.push(v.clone());
     const r = Math.random(); IM.setColorAt(i, col.setHex(r < 0.35 ? homeHex : r < 0.5 ? awayHex : pal[(Math.random() * pal.length) | 0]));
   });
-  IM.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
   scene.add(IM);
   // floodlight towers
   const steel = new THREE.MeshStandardMaterial({ color: 0x9aa3ad, metalness: 0.6, roughness: 0.4 });
@@ -224,7 +251,7 @@ function buildStadium(scene, renderer, opts) {
     sbt.needsUpdate = true;
   };
   drawBoard('CASA', 'FORA', 0, 0, '');
-  return { crowd: { IM, base, mtx, q, s1 }, drawBoard, sun };
+  return { crowd: { IM, uniforms: crowdU }, drawBoard, sun };
 }
 
 // ---------------------------------------------------------------- the 3D view
@@ -253,7 +280,7 @@ export function createStadium3D(container, opts = {}) {
     lastOwner: -1, prevBall: null, prevBallV: new THREE.Vector3(), lastScore: null, cheer: 0, shownMoment: new Set(),
     names: opts.names || ['Casa', 'Fora'], short: opts.short || ['CAS', 'FOR'], fps: 0, fpsAcc: 0, fpsN: 0, paused: false, free: false
   };
-  const DELAY = 1.1;
+  const DELAY = 2.2; // buffer: lets the view slow down around shots and still catch up
 
   // ball + shadow blob
   const ball = new THREE.Mesh(new THREE.SphereGeometry(0.11, 20, 14), new THREE.MeshStandardMaterial({ map: ballTexture(), roughness: 0.45 }));
@@ -264,6 +291,22 @@ export function createStadium3D(container, opts = {}) {
   // amber ring under the player with the ball (helps to follow the play from the TV camera)
   const ring = new THREE.Mesh(new THREE.RingGeometry(0.55, 0.75, 28), new THREE.MeshBasicMaterial({ color: 0xffb400, transparent: true, opacity: 0.85, depthWrite: false }));
   ring.rotation.x = -Math.PI / 2; ring.position.y = 0.02; ring.visible = false; scene.add(ring);
+  // ball trail: a fading line of dots behind the ball when it travels (passes, crosses and shots)
+  const TRAIL = 18, trailPts = [];
+  const trail = new THREE.InstancedMesh(new THREE.SphereGeometry(0.09, 8, 6), new THREE.MeshBasicMaterial({ color: 0xfff6d8, transparent: true, opacity: 0.55, depthWrite: false }), TRAIL);
+  trail.frustumCulled = false; scene.add(trail);
+  const tm = new THREE.Matrix4(), tq = new THREE.Quaternion(), ts = new THREE.Vector3();
+  function updateTrail(pos, free) {
+    if (free) trailPts.unshift(pos.clone()); else trailPts.length = 0;
+    if (trailPts.length > TRAIL) trailPts.length = TRAIL;
+    const k = ball.scale.x;
+    for (let i = 0; i < TRAIL; i++) {
+      const p = trailPts[i];
+      if (!p || i === 0) { tm.makeScale(0, 0, 0); trail.setMatrixAt(i, tm); continue; }
+      ts.setScalar(k * (1 - i / TRAIL)); tm.compose(p, tq, ts); trail.setMatrixAt(i, tm);
+    }
+    trail.instanceMatrix.needsUpdate = true;
+  }
 
   // players
   const playersReady = loadPlayer().then(asset => {
@@ -377,10 +420,13 @@ export function createStadium3D(container, opts = {}) {
   function stepMatch(dt, now) {
     const latest = latestTick();
     const target = latest - DELAY * st.hz;
+    // slow motion around shots: the shot and its outcome are shown close to real time, whatever the game speed
+    const SH = st.hz / 10, near = st.playhead !== null && st.moments.some(mo => mo.res && st.playhead > mo.tick - 14 && st.playhead < mo.tick + 9);
+    st.slow = lerp(st.slow || 1, near && !st.free ? clamp(1.25 / SH, 0.3, 1) : 1, Math.min(1, dt * 6));
     if (st.paused) { /* replay seek */ }
     else if (st.free) st.playhead += dt * st.hz;
     else if (st.playhead === null || target - st.playhead > st.hz * 6 || st.playhead > latest + 2) st.playhead = Math.max(st.frames[0]?.[0] || 0, target);
-    else { const lag = target - st.playhead; st.playhead = Math.min(latest, st.playhead + dt * st.hz * clamp(1 + lag / (st.hz * 1.5), 0.6, 1.8)); }
+    else { const lag = target - st.playhead; const k = st.slow < 0.98 ? st.slow : clamp(1 + lag / (st.hz * 1.5), 0.6, 1.8); st.playhead = Math.min(latest, st.playhead + dt * st.hz * k); }
     const s = sample(st.playhead);
     if (!s) return null;
     const { a, b, t } = s, L = k => (a[k] + (b[k] - a[k]) * t) / 10;
@@ -391,6 +437,7 @@ export function createStadium3D(container, opts = {}) {
     if (st.prevBall) { ballV.copy(newPos).sub(st.prevBall).divideScalar(Math.max(dt, 0.001)); }
     const ballSpeed = ballV.length();
     ball.position.copy(newPos); ball.rotation.z -= ballV.x * dt * 3; ball.rotation.x += ballV.z * dt * 3;
+    updateTrail(newPos, owner < 0);
     blob.position.set(newPos.x, 0.012, newPos.z); blob.scale.setScalar(1 + bz * 0.25); blob.material.opacity = clamp(0.38 - bz * 0.05, 0.1, 0.38);
     st.prevBall = (st.prevBall || new THREE.Vector3()).copy(newPos);
     // players
@@ -455,8 +502,8 @@ export function createStadium3D(container, opts = {}) {
     const desired = new THREE.Vector3(), look = new THREE.Vector3();
     if (opts.demo || !info) {
       const a = now / 30000;
-      desired.set(Math.sin(a) * 50, 17 + Math.sin(a * 1.7) * 4, Math.cos(a) * 30);
-      look.set(Math.sin(a + 1.2) * 8, 0, 0);
+      desired.set(Math.sin(a) * 50, 13 + Math.sin(a * 1.7) * 2, Math.cos(a) * 33);
+      look.set(-Math.sin(a) * 30, 7, -Math.cos(a) * 20);
     } else if (st.cam === 'tv') {
       // broadcast camera on the main stand, following the ball; zooms in near the goals
       const nearGoal = Math.abs(bp.x) > 30 ? (Math.abs(bp.x) - 30) / 22 : 0;
@@ -481,6 +528,9 @@ export function createStadium3D(container, opts = {}) {
     const k = opts.demo ? 1 : Math.min(1, dt * (st.cam === 'tv' ? 2.2 : 3));
     st.camPos.lerp(desired, k); st.camLook.lerp(look, Math.min(1, dt * 4));
     camera.position.copy(st.camPos); camera.lookAt(st.camLook);
+    // the ball is drawn bigger when the camera is far away, so it never disappears on screen
+    ball.scale.setScalar(clamp(camera.position.distanceTo(ball.position) / 32, 1, 2.8) * (st.slow < 0.9 ? 1.15 : 1));
+    if (st.slow < 0.9 && !opts.demo) camera.fov = lerp(camera.fov, Math.max(18, camera.fov - 6), dt * 2);
     camera.updateProjectionMatrix();
   }
 
@@ -488,15 +538,11 @@ export function createStadium3D(container, opts = {}) {
   function animateCrowd(dt, now) {
     const c = stadium.crowd; if (!c) return;
     st.cheer = Math.max(0, st.cheer - dt);
-    if (st.cheer <= 0 && !opts.demo && (now % 600) > 34) return; // idle: update rarely
-    const amp = st.cheer > 0 ? 0.35 : 0.04;
-    for (let i = 0; i < c.base.length; i += 1) {
-      const b = c.base[i];
-      const y = b.y + Math.max(0, Math.sin(now / 140 + i * 1.7)) * amp;
-      c.mtx.makeTranslation(b.x, y, b.z);
-      c.IM.setMatrixAt(i, c.mtx);
-    }
-    c.IM.instanceMatrix.needsUpdate = true;
+    // excitement: goals, and the ball close to a goal
+    const nearGoal = !opts.demo && Math.abs(ball.position.x) > W / 2 - 20 ? 0.25 : 0;
+    const want = Math.max(Math.min(1, st.cheer / 1.5), nearGoal, st.slow < 0.9 ? 0.4 : 0, opts.demo ? 0.08 : 0);
+    c.uniforms.uCheer.value = lerp(c.uniforms.uCheer.value, want, Math.min(1, dt * 4));
+    c.uniforms.uTime.value = now / 1000;
   }
 
   // ---------------------------------------------------------------- render loop

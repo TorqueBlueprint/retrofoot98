@@ -534,7 +534,7 @@ function resolveShot(e) {
     if (hold) { b.last = gk.s; gainControl(e, gk); gk.cd = 12; e.lastPass = null; return true; }
     // parry: corner or loose ball
     b.last = gk.s; b.lastP = sh.keeper; e.touch = 'site7';
-    if (rnd(e) < 0.45) { b.x = gx + (gx > W / 2 ? 0.5 : -0.5); b.y = clamp(b.y + (b.y > CY ? 2 : -2), 0, H); b.vx = b.vy = b.vz = 0; setRestart(e, 'corner', s, gx, b.y < CY ? 0 : H); }
+    if (rnd(e) < 0.45) { const d0 = gx > W / 2 ? 1 : -1; b.vx = d0 * 6; b.vy = (b.y > CY ? 1 : -1) * 5; b.vz = 3; setRestart(e, 'corner', s, gx, b.y + (b.y > CY ? 2 : -2) < CY ? 0 : H); }
     else { const d = dirOf(e, s); b.vx = -d * (4 + rnd(e) * 5); b.vy = (rnd(e) - 0.5) * 14; b.vz = 1.5; b.x = gx - d * 1.2; }
     return true;
   }
@@ -559,6 +559,7 @@ function scoreGoal(e, s, scorer, penalty, header, ownGoal) {
   const text = ownGoal ? `Autogolo de ${scorer.nm}! ${m.hg}–${m.ag}` : `${penalty ? 'PENÁLTI! ' : ''}GOLO de ${scorer.nm}${header ? ' de cabeça' : ''}! ${m.hg}–${m.ag}.${assist}`;
   event(e, 'goal', text, s, ownGoal ? null : scorer);
   { const ev = e.m.events[e.m.events.length - 1]; ev.xg = penalty ? 0.76 : ownGoal ? null : (e._goalXg ?? null); ev.scorerId = ownGoal ? null : scorer.id; e._goalXg = null; }
+  startGhost(e);
   e.ball.vx *= 0.15; e.ball.vy *= 0.15; e.ball.vz = 0; e.ball.z = Math.min(e.ball.z, 1);
   e.celebrate = 25;
   e.restart = { type: 'kickoff', side: other(s), x: W / 2, y: CY, taker: -1, wait: 45 };
@@ -566,8 +567,33 @@ function scoreGoal(e, s, scorer, penalty, header, ownGoal) {
 }
 
 // ---------------------------------------------------------------- restarts
+// V14.1: when the ball goes dead (out, goal, save) it keeps travelling on screen for a moment, so the
+// viewer sees it cross the line or hit the net. This "ghost" is only drawn: the game logic is unchanged.
+function startGhost(e) {
+  const b = e.ball;
+  if (b.own >= 0) return;
+  e.ghost = { x: b.x, y: b.y, z: b.z, vx: b.vx, vy: b.vy, vz: b.vz, t: 14 };
+}
+function stepGhost(e) {
+  const g = e.ghost; if (!g) return;
+  if (!e.restart || --g.t <= 0) { e.ghost = null; return; }
+  g.x += g.vx * DT; g.y += g.vy * DT;
+  if (g.z > 0 || g.vz > 0) { g.vz -= GRAV * DT; g.z += g.vz * DT; if (g.z <= 0) { g.z = 0; g.vz = Math.abs(g.vz) > 2.5 ? -g.vz * 0.4 : 0; g.vx *= 0.7; g.vy *= 0.7; } }
+  else { const v = hyp(g.vx, g.vy); if (v > 0) { const nv = Math.max(0, v - ROLL * 2 * DT); g.vx *= nv / v; g.vy *= nv / v; } }
+  // inside the goal: the net stops the ball
+  for (const line of [0, W]) {
+    const beyond = line === 0 ? -g.x : g.x - W;
+    if (beyond > 0 && Math.abs(g.y - CY) < GOAL_HALF && g.z < GOAL_H) {
+      if (beyond > 1.8) { g.x = line === 0 ? -1.8 : W + 1.8; g.vx *= -0.15; g.vy *= 0.3; g.vz = Math.min(g.vz, 0); }
+    }
+  }
+  // past the advertising boards the ball stops
+  g.x = clamp(g.x, -4, W + 4); g.y = clamp(g.y, -4, H + 4);
+}
+
 function setRestart(e, type, side, x, y) {
   const b = e.ball;
+  startGhost(e);
   b.own = -1; b.vx = b.vy = b.vz = 0; b.z = 0;
   e.flight = null;
   let rx = x ?? b.x, ry = y ?? b.y;
@@ -634,7 +660,7 @@ function restartPositions(e, p, r) {
 
 function takeRestart(e, p) {
   const r = e.restart, b = e.ball;
-  e.restart = null;
+  e.restart = null; e.ghost = null;
   b.x = r.x; b.y = r.y; b.own = -1;
   p.x = r.x - dirOf(e, p.s) * 0.6; p.y = r.y;
   gainControl(e, p);
@@ -739,6 +765,7 @@ function tick(e, m) {
   if (e.celebrate > 0) e.celebrate--;
 
   // ---------- dead ball handling
+  stepGhost(e);
   if (e.restart) {
     const r = e.restart;
     if (r.taker < 0 || !live(e.players[r.taker])) { const tk = chooseTaker(e); r.taker = tk ? e.players.indexOf(tk) : -1; }
@@ -1021,7 +1048,8 @@ function setTactics(e, side, a, b) {
 
 /** Compact frame for the browser: integers in decimetres. */
 function frame(e) {
-  const b = e.ball, out = [e.tick, Math.floor(e.clock), Math.round(b.x * 10), Math.round(b.y * 10), Math.round(b.z * 10), b.own, e.m?.hg || 0, e.m?.ag || 0];
+  const g = e.ghost, b = g || e.ball;
+  const out = [e.tick, Math.floor(e.clock), Math.round(b.x * 10), Math.round(b.y * 10), Math.round(b.z * 10), g ? -1 : e.ball.own, e.m?.hg || 0, e.m?.ag || 0];
   for (const p of e.players) { if (p.off) out.push(-99, -99); else out.push(Math.round(p.x * 10), Math.round(p.y * 10)); }
   return out;
 }

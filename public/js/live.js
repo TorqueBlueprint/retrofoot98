@@ -1,7 +1,7 @@
 /* RetroFoot '98 V14 · jogo ao vivo.
  * O servidor simula; aqui mostra-se o jogo em 3D (ou 2D), o relato sincronizado com a imagem, as estatísticas,
  * os comandos do treinador (tática, substituições, intervalo) e os resultados dos outros jogos. */
-import { S, esc, num, actions, changes, on, emit, myClub, club, clubName, crest, matchKits, shortName, run, post, toast, isLocal } from './core.js';
+import { S, esc, num, speedSlider, actions, changes, on, emit, myClub, club, clubName, crest, matchKits, shortName, run, post, toast, isLocal } from './core.js';
 import { register, panel, empty } from './screens/registry.js';
 
 const L = { view: null, kind: null, matchId: null, since: 0, timer: null, inflight: false, shownTick: 0, shownClock: 0, shownScore: null, struct: '', evKey: '', pick: null, seen: {}, lastFetch: 0 };
@@ -38,7 +38,7 @@ register('jogo', {
       <div>
         <div class="stage" id="stage">
           <div class="scorebug"><span class="kit" style="background:${kits.home[0]}"></span><span>${esc(shortName(home))}</span><span class="score" id="sbScore">${m.hg} – ${m.ag}</span><span>${esc(shortName(away))}</span><span class="kit" style="background:${kits.away[0]}"></span><span class="clock" id="sbClock">${phaseLabel(m)}</span></div>
-          <div class="stage-tools">${prefView() === '3d' ? `<div class="seg" id="camSeg">${cams.map(([k, l]) => `<button class="${cam === k ? 'on' : ''}" data-act="cam" data-cam="${k}">${l}</button>`).join('')}</div>` : ''}<div class="seg">${[['3d', '3D'], ['2d', '2D']].map(([k, l]) => `<button class="${prefView() === k ? 'on' : ''}" data-act="live-view" data-v="${k}">${l}</button>`).join('')}</div></div>
+          <div class="stage-tools">${speedSlider(true)}${prefView() === '3d' ? `<div class="seg" id="camSeg">${cams.map(([k, l]) => `<button class="${cam === k ? 'on' : ''}" data-act="cam" data-cam="${k}">${l}</button>`).join('')}</div>` : ''}<div class="seg">${[['3d', '3D'], ['2d', '2D']].map(([k, l]) => `<button class="${prefView() === k ? 'on' : ''}" data-act="live-view" data-v="${k}">${l}</button>`).join('')}</div></div>
           <div class="owner-label" id="ownerLabel" hidden></div>
           <div class="moment" id="moment"></div>
           <div id="stageOverlay"></div>

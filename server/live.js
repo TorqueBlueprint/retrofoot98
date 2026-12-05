@@ -20,7 +20,8 @@ const QUICK_SPEED = 26;
 // V14: each world chooses how fast the matches are shown (cinema is best to enjoy the 3D view).
 const SPEEDS = { cinema: 1.5, rapido: 5 };
 // MATCH_SPEED (environment) overrides the world option: used by the automatic tests and by advanced setups.
-const speedFor = w => w?.quick ? QUICK_SPEED : (process.env.MATCH_SPEED ? speed() : SPEEDS[w?.options?.speed] || speed());
+// V14.1: the speed is a number chosen with a slider (0.5x to 6x), and it can change during the match.
+const speedFor = w => w?.quick ? QUICK_SPEED : process.env.MATCH_SPEED ? speed() : Number(w?.options?.speedX) || SPEEDS[w?.options?.speed] || 2;
 const FRAME_KEEP = 900;
 
 // In-memory frame buffers (never written to disk).

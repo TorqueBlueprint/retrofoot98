@@ -1,5 +1,5 @@
 /* Mundo: notícias, conversa e rivalidades (online), opções do mundo e dos treinadores no mesmo PC. */
-import { S, api, esc, season, actions, forms, changes, emit, isLocal, ext, timeAgo, run, post, toast, confirmBox, clubName } from '../core.js';
+import { S, api, esc, season, speedSlider, actions, forms, changes, emit, isLocal, ext, timeAgo, run, post, toast, confirmBox, clubName } from '../core.js';
 import { register, panel, head, empty } from './registry.js';
 
 register('noticias', {
@@ -35,7 +35,7 @@ register('opcoes', {
       `<div class="cols">${panel('Visualização dos jogos', `<div class="stack"><div class="seg">${[['3d', 'Estádio 3D'], ['2d', 'Campo 2D (mais leve)']].map(([k, l]) => `<button class="${view === k ? 'on' : ''}" data-act="view-mode" data-v="${k}">${l}</button>`).join('')}</div><p class="muted">O 3D precisa de uma placa gráfica razoável. Em computadores antigos ou telemóveis o 2D é mais fluido. Esta opção fica guardada neste navegador.</p>
         <label class="check"><input type="checkbox" data-change="menu3d" ${localStorage.getItem('rf14-no3d') === '1' ? '' : 'checked'}> Estádio 3D no fundo do menu principal</label></div>`)}
       ${panel('Regras deste mundo', `<div class="stack">
-        <label class="field"><span>Velocidade dos jogos</span><select data-change="opt-speed" ${!host || live ? 'disabled' : ''}>${[['cinema', 'Cinema (melhor para ver em 3D)'], ['normal', 'Normal'], ['rapido', 'Rápida']].map(([k, l]) => `<option value="${k}" ${o.speed === k ? 'selected' : ''}>${l}</option>`).join('')}</select></label>
+        ${speedSlider()}<p class="muted">Também se muda durante o jogo, na barra por cima do campo. 1x é o tempo real dos jogadores; 2x a 3x é o normal.</p>
         <label class="check"><input type="checkbox" data-change="opt-quick" ${w.quick ? 'checked' : ''} ${!host || live ? 'disabled' : ''}> Modo rápido estilo Elifoot (só resultados, sem ver o jogo)</label>
         <label class="check"><input type="checkbox" data-change="opt-windows" ${o.windows !== false ? 'checked' : ''} ${!host || live ? 'disabled' : ''}> Janelas de transferências (jornadas 1–5 e 12–15)</label>
         ${host ? '' : '<p class="muted">Só o criador do mundo muda estas regras.</p>'}</div>`)}
@@ -45,7 +45,6 @@ register('opcoes', {
 });
 actions['view-mode'] = el => { localStorage.setItem('rf14-view', el.dataset.v); emit('rerender'); toast(el.dataset.v === '3d' ? 'Os jogos vão ser mostrados em 3D.' : 'Os jogos vão ser mostrados em 2D.'); };
 changes.menu3d = el => localStorage.setItem('rf14-no3d', el.checked ? '0' : '1');
-changes['opt-speed'] = el => run(() => post('options', { speed: el.value }), 'Velocidade atualizada.');
 changes['opt-quick'] = el => run(() => post('options', { quick: el.checked }), el.checked ? 'Modo rápido ativado.' : 'Modo normal ativado.');
 changes['opt-windows'] = el => run(() => post('options', { windows: el.checked }), el.checked ? 'Janelas de transferências ativadas.' : 'Mercado sempre aberto.');
 forms['coach-add'] = (f, d) => run(() => post('coach-add', { name: d.name }), `${d.name} juntou-se. Escolhe o treinador em cima para jogar a vez dele.`);

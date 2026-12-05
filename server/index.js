@@ -166,7 +166,7 @@ async function api(req, res, url) {
   rateLimit(req);
   if (req.method !== 'GET' && !sameOrigin(req)) fail(403, 'Origem não permitida.');
   const p = url.pathname;
-  if (p === '/api/config' && req.method === 'GET') return send(res, 200, { version: VERSION, localGuest: isLocalRequest(req), speeds: { cinema: live.SPEEDS.cinema, normal: live.speedFor({}), rapido: live.SPEEDS.rapido } });
+  if (p === '/api/config' && req.method === 'GET') return send(res, 200, { version: VERSION, localGuest: isLocalRequest(req), speedRange: [0.5, 6] });
   if (p === '/api/me' && req.method === 'GET') { let me = null; try { me = pubAccount(requireUser(req)); } catch { /* not signed in */ } return send(res, 200, { user: me }); }
   if (p === '/api/guest' && req.method === 'POST') {
     if (!isLocalRequest(req)) fail(403, 'O modo sem conta só funciona no PC onde o jogo está instalado. Cria uma conta para jogar online.');
@@ -208,7 +208,7 @@ async function api(req, res, url) {
     if (account.local && type !== 'local') fail(403, 'Para jogar online cria uma conta (o jogador local só joga no modo um jogador).');
     let world;
     try { world = game.createWorld({ name: b.name, type, country: b.country || 'PT', startingDivision: type === 'local' ? 'all' : (b.startingDivision || '4'), readyTimeoutMinutes: b.readyTimeoutMinutes || 0 }, account.id); } catch (e) { fail(400, e.message); }
-    world.options = { speed: ['cinema', 'normal', 'rapido'].includes(b.speed) ? b.speed : 'normal', windows: b.windows !== false && b.windows !== 'false' };
+    world.options = { speedX: 2, windows: b.windows !== false && b.windows !== 'false' };
     if (b.quick === true || b.quick === 'on' || b.quick === 'true') world.quick = true;
     if (type === 'local') {
       world.members[0].localName = cleanName(b.coachName || account.name);
@@ -261,12 +261,18 @@ async function api(req, res, url) {
   // ---- world management (host)
   if (act === 'options') {
     if (!isHost) fail(403, 'Só o criador do mundo pode mudar as opções.');
-    if (w.stage === 'live') fail(409, 'Espera pelo fim da jornada.');
     w.options ||= {};
+    if (b.speedX !== undefined) {
+      const v = Math.round(Number(b.speedX) * 4) / 4;
+      if (!(v >= 0.5 && v <= 6)) fail(400, 'Velocidade entre 0,5x e 6x.');
+      w.options.speedX = v;
+      if (Object.keys(b).length === 1) return ok(); // the slider during a match: no news item
+    }
+    if (w.stage === 'live') fail(409, 'Espera pelo fim da jornada.');
     if (b.speed !== undefined) { if (!['cinema', 'normal', 'rapido'].includes(b.speed)) fail(400, 'Velocidade inválida.'); w.options.speed = b.speed; }
     if (b.windows !== undefined) w.options.windows = !!b.windows;
     if (b.quick !== undefined) w.quick = !!b.quick;
-    game.log(w, `⚙ Opções do mundo atualizadas (velocidade: ${w.options.speed}${w.quick ? ', modo rápido' : ''}${w.options.windows === false ? ', mercado sempre aberto' : ''}).`);
+    game.log(w, `⚙ Opções do mundo atualizadas${w.quick ? ' (modo rápido)' : ''}${w.options.windows === false ? ' (mercado sempre aberto)' : ''}.`);
     return ok();
   }
   if (act === 'quick') {
