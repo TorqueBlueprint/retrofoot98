@@ -2530,6 +2530,18 @@ function advanceIfReady(w) {
 }
 const ensureAll = round.ensureAll, completeRound = round.completeRound;
 for (const w of db.worlds) ensureAll(w);
+/** Career mode: nobody knows the new coaches, so each one gets a random 4th-division club (all different). */
+function drawCareerClubs(w) {
+  const first = w.history.find(n => /Escolhe um clube para começar/.test(n.text || ''));
+  if (first) first.text = 'Mundo criado. Na carreira os clubes da 4.ª Divisão são tirados à sorte.';
+  const free = w.clubs.filter(c => c.div === 4 && !w.members.some(mm => mm.clubId === c.id));
+  for (const mm of w.members) {
+    if (mm.clubId || !free.length) continue;
+    const t = free.splice(Math.floor(Math.random() * free.length), 1)[0];
+    mm.clubId = t.id;
+    game.log(w, `Sorteio: ${mm.localName || 'o treinador'} vai treinar o ${t.name}.`);
+  }
+}
 const cleanName = (raw, min = 3, max = 24) => { const name = String(raw || '').trim().replace(/\s+/g, ' '); if (name.length < min || name.length > max || !/^[-\p{L}\p{N}_ .']+$/u.test(name)) fail(400, `Nome: ${min} a ${max} letras, números ou espaços.`); return name; };
 
 const WORLD_ROUTES = 'stream|revision|live-frames|live-frame|club|tactics|ready|staff|training|offers|respond|loan-buy|live-continue|live-sub|live-tactics|captain|physio|listing|career|auction|clause|academy|youth|scout|stadium|sponsor|contract|chat|highlights|quick|options|coach-add|coach-remove|delete|free-agent|release';
@@ -2588,6 +2600,7 @@ async function api(req, res, url) {
       const extra = Array.isArray(b.coaches) ? b.coaches.slice(0, 7) : [];
       for (const n of extra) if (String(n || '').trim()) world.members.push({ userId: 'L' + game.id(), owner: account.id, localName: cleanName(n), clubId: null, ready: false });
     }
+    if (world.mode === 'career') drawCareerClubs(world);
     ensureAll(world); db.worlds.push(world); commit(world); return send(res, 201, { id: world.id });
   }
   if (p === '/api/worlds/join' && req.method === 'POST') {
@@ -2662,7 +2675,9 @@ async function api(req, res, url) {
     const name = cleanName(b.name);
     if (w.members.some(x => (x.localName || '').toLowerCase() === name.toLowerCase())) fail(409, 'Já existe um treinador com esse nome.');
     const mm = { userId: 'L' + game.id(), owner: account.id, localName: name, clubId: null, ready: false };
-    w.members.push(mm); ensureAll(w); game.log(w, `👥 ${name} juntou-se ao jogo neste PC.`);
+    w.members.push(mm); game.log(w, `👥 ${name} juntou-se ao jogo neste PC.`);
+    if (w.mode === 'career') drawCareerClubs(w);
+    ensureAll(w);
     return ok({ userId: mm.userId });
   }
   if (act === 'coach-remove') {
@@ -2698,6 +2713,7 @@ async function api(req, res, url) {
   if (act === 'club') {
     if (w.stage === 'live') fail(409, 'Não podes mudar de clube durante uma partida.');
     const mm = game.member(w, u.id); if (!mm) fail(403, 'Treinador inválido.');
+    if (w.mode === 'career' && mm.clubId) fail(403, 'Na carreira o clube é sorteado: para mudar espera por uma proposta.');
     if (mm.ready) fail(409, 'Retira o READY antes de mudar de clube.');
     const t = game.club(w, b.clubId); if (!t) fail(404, 'Clube inválido.');
     if (w.startingDivision === '4' && t.div !== 4) fail(403, 'Este mundo começa exclusivamente na 4.ª Divisão.');

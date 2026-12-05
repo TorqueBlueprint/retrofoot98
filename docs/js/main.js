@@ -110,7 +110,7 @@ function soloPane() {
     <h3 style="margin-top:18px">Novo jogo</h3>
     <form class="stack" data-form="new-solo">
       <fieldset class="modes"><legend class="sr">Modo de jogo</legend>
-        <label class="mode-card"><input type="radio" name="mode" value="career" checked><span><b>Carreira</b><small>Começas como treinador desconhecido num clube da 4.ª Divisão. Ganha, sobe de divisão e recebe convites de clubes maiores. Com maus resultados a direção despede-te.</small></span></label>
+        <label class="mode-card"><input type="radio" name="mode" value="career" checked><span><b>Carreira</b><small>Começas como treinador desconhecido num clube da 4.ª Divisão tirado à sorte. Ganha, sobe de divisão e recebe convites de clubes maiores. Com maus resultados a direção despede-te.</small></span></label>
         <label class="mode-card"><input type="radio" name="mode" value="free"><span><b>Escolhe a equipa</b><small>Treinas o clube que quiseres, de qualquer divisão, dos grandes aos mais pequenos. Ninguém te despede.</small></span></label>
       </fieldset>
       <div class="fields"><label class="field"><span>Nome do jogo gravado</span><input name="name" required minlength="3" maxlength="55" value="Jogo ${new Date().getFullYear()}"></label>${countrySelect()}</div>
@@ -120,7 +120,7 @@ function soloPane() {
       <div><button type="button" class="btn small" data-act="add-friend">+ Juntar um amigo neste PC</button></div>
       <div class="fields"><label class="field"><span>Mercado de transferências</span><select name="windows"><option value="true">Com janelas (jornadas 1–5 e 12–15)</option><option value="false">Sempre aberto</option></select></label></div>
       <label class="check"><input type="checkbox" name="quick"> Modo rápido estilo Elifoot: os resultados caem em segundos, sem ver o jogo</label>
-      <div class="row end"><button class="btn primary big">Começar e escolher clube</button></div>
+      <div class="row end"><button class="btn primary big">Começar</button></div>
     </form></div>`;
 }
 function onlinePane() {
@@ -190,7 +190,10 @@ forms.auth = async (f, data, ev) => {
 forms['new-solo'] = async (f) => {
   const fd = new FormData(f);
   const body = { name: fd.get('name'), country: fd.get('country'), type: 'local', mode: fd.get('mode') === 'free' ? 'free' : 'career', coachName: fd.get('coachName'), coaches: fd.getAll('coach').filter(Boolean), windows: fd.get('windows') === 'true', quick: !!fd.get('quick') };
-  try { const r = await api('/worlds', 'POST', body); await loadWorlds(); enterWorld(r.id); } catch (e) { toast(e.message, 'err'); }
+  try {
+    const r = await api('/worlds', 'POST', body); await loadWorlds(); await enterWorld(r.id);
+    if (body.mode === 'career' && myClub()) toast(`Sorteio: vais começar no ${myClub().name} (4.ª Divisão).`);
+  } catch (e) { toast(e.message, 'err'); }
 };
 forms['new-online'] = async (f, d) => {
   try { const r = await api('/worlds', 'POST', { ...d, windows: d.windows === 'true', quick: !!d.quick }); await loadWorlds(); enterWorld(r.id); } catch (e) { toast(e.message, 'err'); }
