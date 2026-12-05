@@ -425,3 +425,10 @@ tr.sel td { background: rgba(255, 180, 0, 0.16); }
 .arrow-pad .pad { display: grid; grid-template-columns: repeat(3, 44px); gap: 6px; }
 .arrow-pad .pad .btn { min-width: 44px; min-height: 44px; font-size: 1.1rem; }
 @media (max-width: 700px) { .arrow-wrap { grid-template-columns: 1fr; } .arrow-board { max-width: 340px; margin: 0 auto; width: 100%; } }
+/* V14.4 · marks over 3D players: yellow cards and names of clicked players */
+.p-marks { position: absolute; inset: 0; pointer-events: none; z-index: 2; overflow: hidden; }
+.p-mark { position: absolute; transform: translate(-50%, -100%); display: flex; align-items: center; gap: 4px; white-space: nowrap; }
+.p-mark span { background: rgba(9, 16, 28, 0.88); border-left: 3px solid #7fd1ff; padding: 1px 7px; font-size: 0.8rem; font-weight: 600; }
+.card-y { display: inline-block; width: 9px; height: 13px; background: #ffd400; border-radius: 1.5px; box-shadow: 0 1px 3px rgba(0, 0, 0, 0.6); }
+.card-r { display: inline-block; width: 9px; height: 13px; background: #e02424; border-radius: 1.5px; box-shadow: 0 1px 3px rgba(0, 0, 0, 0.6); }
+.stage canvas.rf3d-canvas { cursor: pointer; }

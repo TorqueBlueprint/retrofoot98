@@ -787,6 +787,8 @@ export function createStadium3D(container, opts = {}) {
     get fps() { return st.fps; },
     /** Current positions in pitch metres (for the tactical radar). */
     snapshot() { return st.cur || null; },
+    /** Engine roster (n, nm, s, yc, off…) in the same order as snapshot().players. */
+    roster() { return st.roster || []; },
     officials() { return st.officials.map(o => [o.role, +o.pos.x.toFixed(1), +o.pos.z.toFixed(1), o.cur]); },
     get failed() { return !!st.failed; },
     seek(t) { st.playhead = t; st.paused = true; },

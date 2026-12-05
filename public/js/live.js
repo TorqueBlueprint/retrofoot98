@@ -41,6 +41,7 @@ register('jogo', {
         <div class="stage" id="stage">
           <div class="scorebug"><span class="kit" style="background:${kits.home[0]}"></span><span>${esc(shortName(home))}</span><span class="score" id="sbScore">${m.hg} – ${m.ag}</span><span>${esc(shortName(away))}</span><span class="kit" style="background:${kits.away[0]}"></span><span class="clock" id="sbClock">${phaseLabel(m)}</span></div>
           <div class="owner-label" id="ownerLabel" hidden></div>
+          <div class="p-marks" id="pMarks"></div>
           ${prefView() === '3d' && localStorage.getItem('rf14-radar') !== '0' ? '<canvas class="radar" id="radar" width="210" height="136" aria-label="Radar tático"></canvas>' : ''}
           ${side ? `<button class="btn small tac-toggle" data-act="tac-panel">Tática</button><div class="tac-panel" id="tacPanel" hidden>${tacPanelHTML()}</div>` : ''}
           <div class="moment" id="moment"></div>
@@ -283,9 +284,47 @@ function onFrame(f) {
       const txt = `${f.owner.n}. ${f.owner.nm}`; if (lab.textContent !== txt) lab.textContent = txt;
     } else lab.hidden = true;
   }
+  if (L.kind === '3d') drawMarks(); else { const pm = document.getElementById('pMarks'); if (pm && pm.innerHTML) pm.innerHTML = ''; }
   if (running) refreshEvents(m);
   if (L.kind === '3d' && (L.radarTick = (L.radarTick || 0) + 1) % 2 === 0) drawRadar();
 }
+// V14.4: over the 3D players — a yellow card above booked players, and the name of the players you click
+L.pinned = L.pinned || new Set();
+function drawMarks() {
+  const box = document.getElementById('pMarks'); const v = L.view;
+  if (!box || !v?.snapshot || !v.roster) return;
+  const snap = v.snapshot(), ros = v.roster(); if (!snap) return;
+  const want = new Map();
+  snap.players.forEach((q, i) => {
+    const r = ros[i]; if (!q || !r || r.off) return;
+    const yc = (r.yc | 0) > 0, pin = L.pinned.has(r.id);
+    if (!yc && !pin) return;
+    const p = v.project(q[0], q[1], 2.35); if (!p.visible) return;
+    want.set(r.id, { x: p.x, y: p.y, yc, pin, txt: `${r.n}. ${r.nm}` });
+  });
+  for (const el of [...box.children]) if (!want.has(el.dataset.id)) el.remove();
+  for (const [id, w] of want) {
+    let el = box.querySelector(`[data-id="${CSS.escape(id)}"]`);
+    if (!el) { el = document.createElement('div'); el.dataset.id = id; box.appendChild(el); }
+    const html = `${w.yc ? '<i class="card-y" title="Cartão amarelo"></i>' : ''}${w.pin ? `<span>${esc(w.txt)}</span>` : ''}`;
+    if (el.dataset.html !== html) { el.innerHTML = html; el.dataset.html = html; el.className = 'p-mark' + (w.pin ? ' pin' : ''); }
+    el.style.left = w.x + 'px'; el.style.top = w.y + 'px';
+  }
+}
+// click (or tap) on a 3D player: show or hide his name
+document.addEventListener('click', e => {
+  if (L.kind !== '3d' || !e.target.matches?.('#stage canvas.rf3d-canvas')) return;
+  const v = L.view; const snap = v?.snapshot?.(), ros = v?.roster?.(); if (!snap || !ros) return;
+  const r = e.target.getBoundingClientRect(), cx = e.clientX - r.left, cy = e.clientY - r.top;
+  let best = null, bd = 46;
+  snap.players.forEach((q, i) => {
+    if (!q || !ros[i]) return;
+    for (const z of [0.2, 1.0, 1.8]) { const p = v.project(q[0], q[1], z); if (!p.visible) continue; const d = Math.hypot(p.x - cx, p.y - cy); if (d < bd) { bd = d; best = ros[i]; } }
+  });
+  if (!best) return;
+  if (L.pinned.has(best.id)) L.pinned.delete(best.id); else L.pinned.add(best.id);
+  drawMarks();
+});
 function showMoment(text, sub = '', goal = false) {
   const el = document.getElementById('moment'); if (!el) return;
   el.innerHTML = `${esc(text)}${sub ? `<small>${esc(sub)}</small>` : ''}`;
