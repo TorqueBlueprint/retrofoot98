@@ -243,9 +243,13 @@ function buildStadium(scene, renderer, opts) {
       fragmentShader: 'varying vec3 vP; void main(){ float h = clamp(vP.y, 0.0, 1.0); vec3 top = vec3(0.012, 0.02, 0.05), mid = vec3(0.05, 0.07, 0.12), glow = vec3(0.32, 0.27, 0.2); vec3 c = mix(glow, mid, smoothstep(0.0, 0.12, h)); c = mix(c, top, smoothstep(0.12, 0.6, h)); gl_FragColor = vec4(c, 1.0); }' });
     const dome = new THREE.Mesh(new THREE.SphereGeometry(420, 32, 16), skyMat); dome.renderOrder = -1; scene.add(dome);
   }
-  const hemi = new THREE.HemisphereLight(night ? 0xaec4ff : 0xeef4ff, night ? 0x1a2414 : 0x2c3a22, night ? 0.38 : 1.05); scene.add(hemi);
+  const hemi = new THREE.HemisphereLight(night ? 0xc4d4ff : 0xeef4ff, night ? 0x24331c : 0x2c3a22, night ? 0.75 : 1.05); scene.add(hemi);
+  if (night) {
+    // fill light from the opposite stand: no side of the stadium falls into darkness
+    const fill = new THREE.DirectionalLight(0xe6ecff, 0.9); fill.position.set(-20, 55, 60); scene.add(fill);
+  }
   // key light (casts the sharp shadow): at night it stands for the main-stand floodlights
-  const sun = new THREE.DirectionalLight(night ? 0xf4f6ff : 0xfff1dc, night ? 1.6 : 1.9);
+  const sun = new THREE.DirectionalLight(night ? 0xf4f6ff : 0xfff1dc, night ? 2.1 : 1.9);
   sun.position.set(night ? 18 : -40, night ? 70 : 75, night ? -48 : 45); sun.castShadow = true;
   sun.shadow.mapSize.set(opts.lowSpec ? 1024 : opts.gfx === 'alta' ? 4096 : 2048, opts.lowSpec ? 1024 : opts.gfx === 'alta' ? 4096 : 2048);
   Object.assign(sun.shadow.camera, { left: -62, right: 62, top: 42, bottom: -42, near: 10, far: 200 });
@@ -387,7 +391,7 @@ function buildStadium(scene, renderer, opts) {
     if (night) {
       const halo = new THREE.Sprite(new THREE.SpriteMaterial({ map: haloTex, color: 0xfff4dd, transparent: true, opacity: 0.75, blending: THREE.AdditiveBlending, depthWrite: false, fog: false }));
       halo.scale.set(26, 18, 1); halo.position.set(x, 43, z); scene.add(halo);
-      const l = new THREE.SpotLight(0xfff8ee, 1400, 260, 0.62, 0.55, 1.25); l.position.set(x * 0.97, 42, z * 0.96); // a little in front of the lamp frame l.target.position.set(-a * 8, 0, -b * 6); scene.add(l); scene.add(l.target);
+      const l = new THREE.SpotLight(0xfff8ee, 1700, 280, 0.95, 0.65, 1.2); l.position.set(x * 0.97, 42, z * 0.96); // a little in front of the lamp frame l.target.position.set(-a * 8, 0, -b * 6); scene.add(l); scene.add(l.target);
     }
   }
   // scoreboard above the away end
@@ -426,7 +430,7 @@ export function createStadium3D(container, opts = {}) {
   const renderer = new THREE.WebGLRenderer({ antialias: true, powerPreference: 'high-performance' });
   renderer.setPixelRatio(Math.min(Math.max(window.devicePixelRatio || 1, lowSpec ? 1 : 1.25), lowSpec ? 1.5 : 2));
   renderer.shadowMap.enabled = true; renderer.shadowMap.type = THREE.PCFSoftShadowMap;
-  renderer.toneMapping = THREE.ACESFilmicToneMapping; renderer.toneMappingExposure = opts.night ? 1.0 : 1.05;
+  renderer.toneMapping = THREE.ACESFilmicToneMapping; renderer.toneMappingExposure = opts.night ? 1.12 : 1.05;
   renderer.domElement.className = 'rf3d-canvas';
   container.appendChild(renderer.domElement);
   const scene = new THREE.Scene();
