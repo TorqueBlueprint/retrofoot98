@@ -450,7 +450,7 @@ function aerialDuel(e) {
   dbg(e, 'cross_def');
   if (!d0) { f.kind = 'cross-loose'; return; }
   e.flight = null; b.last = d0.s; b.lastP = e.players.indexOf(d0); e.touch = 'site4';
-  if (rnd(e) < 0.28) { setRestart(e, 'corner', s, gx, ly < CY ? 0 : H); return; }
+  if (rnd(e) < 0.28) { b.x = d0.x; b.y = d0.y; cornerOff(e, s, gx, d0.y); return; }
   const d = dirOf(e, d0.s); b.vx = d * (9 + rnd(e) * 9); b.vy = (rnd(e) - 0.5) * 16; b.vz = 5; b.z = 1.8;
 }
 
@@ -524,7 +524,7 @@ function resolveShot(e) {
     const bl = e.players[sh.blocker];
     event(e, 'shot', `Remate de ${p.nm} bloqueado por ${bl.nm}.`, s, p, false, 'block');
     e.shot = null;
-    if (rnd(e) < 0.35) { setRestart(e, 'corner', s, gx, b.y < CY ? 0 : H); return true; }
+    if (rnd(e) < 0.35) { cornerOff(e, s, gx, b.y); return true; }
     const away = gx > W / 2 ? Math.PI : 0, ang = away + (rnd(e) - 0.5) * 2.6;
     b.vx = Math.cos(ang) * 7; b.vy = Math.sin(ang) * 7; b.vz = 2; b.last = bl.s; b.lastP = sh.blocker; e.touch = 'site6';
     return true;
@@ -539,7 +539,7 @@ function resolveShot(e) {
     if (hold) { b.last = gk.s; gainControl(e, gk); gk.cd = 12; e.lastPass = null; return true; }
     // parry: corner or loose ball
     b.last = gk.s; b.lastP = sh.keeper; e.touch = 'site7';
-    if (rnd(e) < 0.45) { const d0 = gx > W / 2 ? 1 : -1; b.vx = d0 * 6; b.vy = (b.y > CY ? 1 : -1) * 5; b.vz = 3; setRestart(e, 'corner', s, gx, b.y + (b.y > CY ? 2 : -2) < CY ? 0 : H); }
+    if (rnd(e) < 0.45) cornerOff(e, s, gx, b.y);
     else { const d = dirOf(e, s); b.vx = -d * (4 + rnd(e) * 5); b.vy = (rnd(e) - 0.5) * 14; b.vz = 1.5; b.x = gx - d * 1.2; }
     return true;
   }
@@ -596,6 +596,16 @@ function stepGhost(e) {
   g.x = clamp(g.x, -4, W + 4); g.y = clamp(g.y, -4, H + 4);
 }
 
+// A deflection that gives a corner: the ball really goes out over the goal line on the side of that corner flag
+// (otherwise the ball seen on screen could leave on one side and the corner be taken on the other).
+function cornerOff(e, side, goalLineX, nearY) {
+  const b = e.ball, cy = nearY < CY ? 0 : H;
+  b.x = clamp(b.x, 0.5, W - 0.5);
+  b.vx = (goalLineX > W / 2 ? 1 : -1) * (7 + rnd(e) * 4);
+  b.vy = (cy === 0 ? -1 : 1) * (2 + rnd(e) * 4);
+  b.vz = 2.5 + rnd(e) * 2;
+  setRestart(e, 'corner', side, goalLineX, cy);
+}
 function setRestart(e, type, side, x, y) {
   const b = e.ball;
   startGhost(e);
@@ -655,6 +665,11 @@ function restartPositions(e, p, r) {
     if (p.pos === 'G') return null;
     const bx = goalX(e, r.side) - dirOf(e, r.side) * 19;
     return { x: bx + (p.s === r.side ? -dirOf(e, r.side) * 2 : 0), y: CY + ((p.k * 31) % 30 - 15) };
+  }
+  if (r.type === 'goalkick' && p.s !== r.side) { // opponents wait outside the box
+    const gx = ownGoalX(e, r.side), out = gx > W / 2 ? -1 : 1;
+    if (Math.abs(p.x - gx) < BOX_D + 3 && Math.abs(p.y - CY) < BOX_HALF + 2) return { x: gx + out * (BOX_D + 4), y: p.y };
+    return null;
   }
   if (r.type === 'freekick' && p.s !== r.side) {
     const dd = hyp(p.x - r.x, p.y - r.y);
@@ -828,7 +843,8 @@ function tick(e, m) {
   if (carrier && !e.restart) {
     const ds = other(carrier.s), t = e.tac[ds];
     const cf = fx(e, ds, carrier.x); // carrier position in the defending side's frame (0 = own goal)
-    const n = t.i === 'Alta' ? (cf > 0.45 ? 3 : 2) : t.i === 'Baixa' ? (cf < 0.4 ? 1 : 0) : (cf < 0.45 ? 2 : 1);
+    let n = t.i === 'Alta' ? (cf > 0.45 ? 3 : 2) : t.i === 'Baixa' ? (cf < 0.4 ? 1 : 0) : (cf < 0.45 ? 2 : 1);
+    if (carrier.pos === 'G' && inOwnBox(e, carrier)) n = 0; // a keeper holding the ball is not challenged
     const cand = e.players.map((p, i) => ({ p, i })).filter(o => o.p.s === ds && !o.p.off && o.p.pos !== 'G')
       .sort((a, c) => hyp(a.p.x - carrier.x, a.p.y - carrier.y) - hyp(c.p.x - carrier.x, c.p.y - carrier.y));
     cand.slice(0, n).forEach(o => pressers.add(o.i));
@@ -908,6 +924,12 @@ function tick(e, m) {
         if (dc < 7) { st = { x: st.x + (p.x - carrier.x) * 0.8, y: st.y + (p.y - carrier.y) * 0.8 }; }
       }
       if (!inPoss && hyp(p.x - b.x, p.y - b.y) < 12) urg = 0.95;
+      // the opposing keeper has the ball: get out of his box and let him play it
+      if (!inPoss && carrier && carrier.pos === 'G' && inOwnBox(e, carrier)) {
+        const gx = ownGoalX(e, carrier.s), out = gx > W / 2 ? -1 : 1;
+        if (Math.abs(st.x - gx) < BOX_D + 3 && Math.abs(st.y - CY) < BOX_HALF + 2) st = { x: gx + out * (BOX_D + 3), y: st.y };
+        urg = Math.max(urg, 0.7);
+      }
       moveTo(e, p, st.x, st.y, urg);
     }
   });
@@ -935,6 +957,22 @@ function tick(e, m) {
   for (const p of e.players) {
     if (p.off) continue;
     p.x = clamp(p.x + p.vx * DT, -2, W + 2); p.y = clamp(p.y + p.vy * DT, -2, H + 2);
+  }
+  // bodies do not go through each other: players closer than ~0.9 m are pushed apart
+  for (let i = 0; i < e.players.length; i++) {
+    const p = e.players[i]; if (p.off) continue;
+    for (let j = i + 1; j < e.players.length; j++) {
+      const q = e.players[j]; if (q.off) continue;
+      const dx = q.x - p.x, dy = q.y - p.y, d = hyp(dx, dy);
+      if (d >= 0.9) continue;
+      const nx = d > 0.001 ? dx / d : 1, ny = d > 0.001 ? dy / d : 0, push = (0.9 - d) / 2;
+      // the player with the ball holds his line a little better
+      const kp = b.own === i ? 0.4 : b.own === j ? 1.6 : 1;
+      p.x -= nx * push * kp; p.y -= ny * push * kp; q.x += nx * push * (2 - kp); q.y += ny * push * (2 - kp);
+    }
+  }
+  for (const p of e.players) {
+    if (p.off) continue;
     const sp = hyp(p.vx, p.vy);
     const ti = (e.tac[p.s].i === 'Alta' ? 1.8 : e.tac[p.s].i === 'Baixa' ? 0.65 : 1) * (e.tac[p.s].tempo === 'Rápido' ? 1.12 : e.tac[p.s].tempo === 'Lento' ? 0.92 : 1);
     p.en = clamp(p.en - DT * (0.00022 + 0.00112 * (sp / 8) * (sp / 8)) * ti * (1.25 - 0.45 * p.a.sk), 0.25, 1);
@@ -976,7 +1014,7 @@ function tick(e, m) {
         const f = e.flight;
         const header = b.z > 1.0 && f && f.kind === 'cross' && f.side === p.s && Math.abs(p.x - goalX(e, p.s)) < BOX_D + 1;
         const defHeader = b.z > 1.0 && f && f.side !== p.s && p.pos !== 'G';
-        if (defHeader && inOwnBox(e, p) && rnd(e) < 0.3) { setRestart(e, 'corner', other(p.s), ownGoalX(e, p.s), b.y < CY ? 0 : H); }
+        if (defHeader && inOwnBox(e, p) && rnd(e) < 0.3) { b.x = p.x; b.y = p.y; cornerOff(e, other(p.s), ownGoalX(e, p.s), p.y); }
         else if (defHeader) { // defensive header / clearance
           const d = dirOf(e, p.s); b.vx = d * (8 + rnd(e) * 8); b.vy = (rnd(e) - 0.5) * 12; b.vz = 4; b.last = p.s; b.lastP = best; e.touch = 'site9'; e.flight = null;
         } else if (header) { gainControl(e, p, 'header'); p.wasHeader = true; shoot(e, p, false); }

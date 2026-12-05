@@ -296,12 +296,18 @@ function refreshEvents(m) {
   const vis = visibleEvents(m); const key = vis.length + ':' + (vis.at(-1)?.text || '');
   if (key === L.evKey) return; L.evKey = key;
   box.innerHTML = eventsHTML(m);
-  // a substitution reaches the pitch: say who goes off and who comes on
-  L.subsShown ||= new Set();
-  for (const e of vis) if (e.type === 'sub' && e.tick !== undefined && !L.subsShown.has(m.id + e.tick + e.text)) {
-    const fresh = L.subsShown.size > 0 || e.tick > L.shownTick - 60;
-    L.subsShown.add(m.id + e.tick + e.text);
-    if (fresh) { const mm = e.text.match(/sai (.+), entra (.+)\.$/); showMoment('Substituição', mm ? `Sai ${mm[1]} · entra ${mm[2]}` : e.text); }
+  // substitutions, injuries and cards get a caption on the pitch when the picture reaches them
+  L.capShown ||= new Set();
+  for (const e of vis) {
+    if (!['sub', 'injury', 'red', 'card'].includes(e.type) || e.tick === undefined) continue;
+    const key = m.id + e.tick + e.text; if (L.capShown.has(key)) continue;
+    L.capShown.add(key);
+    if (e.tick < L.shownTick - 80) continue; // old news (e.g. after opening the match late)
+    const team = club(e.side === 'away' ? m.away : m.home)?.name || '';
+    if (e.type === 'sub') { const mm = e.text.match(/sai (.+), entra (.+)\.$/); showMoment('Substituição', mm ? `Sai ${mm[1]} · entra ${mm[2]}` : e.text); }
+    else if (e.type === 'injury') { const mm = e.text.match(/Lesão de ([^.]+)\./); showMoment('Jogador lesionado', `${mm ? mm[1] : ''} (${team})`); }
+    else if (e.type === 'red') showMoment('Expulsão!', e.text.replace(/^[^A-Za-zÀ-ú]+/, ''));
+    else { const mm = e.text.match(/para ([^(.]+)/); showMoment('Cartão amarelo', mm ? `${mm[1].trim()} (${team})` : e.text); }
   }
 }
 function patch() {

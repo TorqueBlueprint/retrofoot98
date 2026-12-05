@@ -103,6 +103,32 @@
       }
     }
 
+    // referee follows the play diagonally; assistants run along the touchlines level with the second-last defender
+    function stepRefs(dt, bx, by, xs) {
+      if (!st.refs) st.refs = [{ role: 'ref', x: W / 2 - 6, y: H / 2 + 8 }, { role: 'ar1', x: W / 2 + 10, y: H + 1.2 }, { role: 'ar2', x: W / 2 - 10, y: -1.2 }];
+      const rate = clamp((st.hz || 10) / 10, 0.5, 6);
+      const right = xs.filter(x => x > W / 2).sort((p, q) => q - p), left = xs.filter(x => x < W / 2).sort((p, q) => p - q);
+      for (const o of st.refs) {
+        let tx, ty;
+        if (o.role === 'ref') { const cx = bx - W / 2; tx = clamp(W / 2 + cx * 0.85 - Math.sign(cx || 1) * 5, 12, W - 12); ty = clamp(by + (by > H / 2 ? -7 : 7), 5, H - 5); }
+        else if (o.role === 'ar1') { tx = clamp(Math.max(bx, right[1] ?? W / 2, W / 2), W / 2, W); ty = H + 1.2; }
+        else { tx = clamp(Math.min(bx, left[1] ?? W / 2, W / 2), 0, W / 2); ty = -1.2; }
+        const dx = tx - o.x, dy = ty - o.y, d = Math.hypot(dx, dy), step = Math.min(d, 7.5 * rate * dt);
+        if (d > 0.01) { o.x += dx / d * step; o.y += dy / d * step; }
+        if (o.flag > 0) o.flag -= dt;
+      }
+    }
+    function drawRef(o) {
+      const dpr = Math.min(2, global.devicePixelRatio || 1), r = Math.max(S * 0.85, 5.5 * dpr), X = px(o.x), Y = py(o.y);
+      ctx.fillStyle = 'rgba(0,0,0,.25)'; ctx.beginPath(); ctx.ellipse(X + r * 0.25, Y + r * 0.3, r, r * 0.8, 0, 0, Math.PI * 2); ctx.fill();
+      ctx.fillStyle = '#151515'; ctx.beginPath(); ctx.arc(X, Y, r, 0, Math.PI * 2); ctx.fill();
+      ctx.lineWidth = Math.max(1.2, S * 0.16); ctx.strokeStyle = '#f0c419'; ctx.stroke();
+      if (o.role !== 'ref') { // the flag: raised (up) for offside, otherwise held down
+        const up = o.flag > 0, fx = X + r * 0.9, fy = up ? Y - r * 2.4 : Y - r * 0.2;
+        ctx.strokeStyle = '#ddd'; ctx.lineWidth = Math.max(1, S * 0.1); ctx.beginPath(); ctx.moveTo(fx, Y); ctx.lineTo(fx, fy); ctx.stroke();
+        ctx.fillStyle = '#ffd400'; ctx.fillRect(fx, fy, r * 0.9, r * 0.7); ctx.fillStyle = '#e02020'; ctx.fillRect(fx, fy, r * 0.45, r * 0.35);
+      }
+    }
     function drawBall(x, y, z) {
       const dpr = Math.min(2, global.devicePixelRatio || 1), X = px(x), Y = py(y), lift = z * S * 0.8, r = Math.max(S * 0.5, 3.6 * dpr); // same size at any height, like the 3D ball (the shadow shows the height)
       ctx.fillStyle = `rgba(0,0,0,${Math.max(0.12, 0.38 - z * 0.05)})`; ctx.beginPath(); ctx.ellipse(X, Y + S * 0.15, S * 0.55, S * 0.32, 0, 0, Math.PI * 2); ctx.fill();
@@ -175,6 +201,16 @@
       const { a, b, t } = s, L = (i) => (a[i] + (b[i] - a[i]) * t) / 10;
       const n = (a.length - IDX0) / 2;
       const own = t < 0.5 ? a[5] : b[5];
+      const bx = L(2), by = L(3), bz = L(4);
+      // officials (referee + assistants), drawn under the players
+      const xs = [];
+      for (let i = 0; i < n; i++) if (a[IDX0 + 2 * i] > -90) xs.push(L(IDX0 + 2 * i));
+      for (const mo of st.moments) if (mo.res === 'offside' && !mo.flagged && mo.tick <= st.playhead && mo.tick > st.playhead - 20) {
+        mo.flagged = true; const k = st.roster.findIndex(r => r.id === mo.pid); const ox = k >= 0 ? L(IDX0 + 2 * k) : bx;
+        const o = st.refs?.find(q => q.role === (ox > W / 2 ? 'ar1' : 'ar2')); if (o) o.flag = 2.2;
+      }
+      stepRefs(dt, bx, by, xs);
+      for (const o of st.refs) drawRef(o);
       // players
       for (let i = 0; i < n; i++) {
         const xa = a[IDX0 + 2 * i], xb = b[IDX0 + 2 * i];
@@ -182,7 +218,6 @@
         const info = st.roster[i];
         drawPlayer(L(IDX0 + 2 * i), L(IDX0 + 2 * i + 1), info ? info.s : (i < 11 ? 0 : 1), info, i === own);
       }
-      const bx = L(2), by = L(3), bz = L(4);
       st.trail.push([bx, by, bz]); if (st.trail.length > 6) st.trail.shift();
       if (own >= 0) st.trail.length = 0;
       drawBall(bx, by, bz);
