@@ -320,7 +320,7 @@ function gainControl(e, p, how) {
   e.lastRecv = f ? (f.side === p.s ? f.kind : 'int') : 'loose';
   e.flight = null;
   b.own = idx; b.last = p.s; b.lastP = idx; e.touch = 'site2'; b.z = 0; b.vz = 0; b.vx = p.vx; b.vy = p.vy;
-  e.poss = p.s;
+  e.poss = p.s; p.gotAt = e.tick;
   p.cd = Math.round((2 + Math.floor(rnd(e) * 3) + Math.round((1 - p.a.pas) * 3)) * (TEMPO[e.tac[p.s].tempo] || 1));
   // header from a cross inside the box → immediate attempt
   if (how === 'header') { p.cd = 0; p.headerChance = true; }
@@ -416,6 +416,12 @@ function decide(e, p) {
   }
   // clearance under heavy pressure in own third
   if (curF < 0.3 && pres > 0.55) opts.push({ k: 'clear', ev: 0.0015 });
+  // V14.4: the keeper cannot hold the ball for ever (he cannot carry it either): after ~3 s he must play it —
+  // the best pass, or a long kick upfield when no pass is safe. This stopped matches with the keeper frozen on the ball.
+  if (p.pos === 'G' && e.tick - (p.gotAt ?? e.tick) > 30) {
+    for (let i = opts.length - 1; i >= 0; i--) if (opts[i].k === 'carry') opts.splice(i, 1);
+    opts.push({ k: 'clear', ev: -0.0001 });
+  }
   for (const o of opts) o.score = o.ev * (1 + gauss(e) * noise);
   opts.sort((a, b2) => b2.score - a.score);
   return opts[0];
