@@ -454,7 +454,7 @@ export function createStadium3D(container, opts = {}) {
       gtao.blendIntensity = 0.85;
       composer.addPass(gtao);
     }
-    const POST = (window.__rfPost || 'bgo'); // test hook: which passes (b bloom, g grade, o output)
+    let POST = window.__rfPost || 'bgo'; try { POST = localStorage.getItem('rf14-post') || POST; } catch { /* ignore */ } // test hook: which passes (b bloom, g grade, o output)
     if (POST.includes('b') && half) composer.addPass(new UnrealBloomPass(new THREE.Vector2(256, 256), opts.night ? 0.42 : 0.18, 0.55, opts.night ? 0.92 : 0.98));
     if (POST.includes('g')) composer.addPass(new ShaderPass({
       uniforms: { tDiffuse: { value: null }, uSat: { value: 1.1 }, uCon: { value: 1.08 }, uVig: { value: 0.22 } },
