@@ -468,3 +468,9 @@ table.lp .cards { white-space: nowrap; } table.lp .cards i { margin-right: 3px; 
 .arrow-board .dot.dragging { z-index: 5; transition: none; }
 .arrow-board.mode-move .dot:not(:disabled) { cursor: grab; }
 .arrow-pad > .btn { justify-self: start; }
+.arrow-knob { position: absolute; width: 22px; height: 22px; margin: -11px 0 0 -11px; border-radius: 50%; background: #ffd36b; border: 2px solid #13213a; box-shadow: 0 2px 6px rgba(0, 0, 0, 0.5); z-index: 6; cursor: grab; touch-action: none; }
+.arrow-knob.new { background: rgba(255, 211, 107, 0.85); animation: knobPulse 1.4s ease-in-out infinite; }
+@keyframes knobPulse { 50% { transform: scale(1.18); } }
+.arrow-board { cursor: crosshair; }
+.arrow-board .dot:not(:disabled) { cursor: grab; }
+.arrow-pad .row { gap: 8px; flex-wrap: wrap; }

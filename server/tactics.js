@@ -29,12 +29,16 @@ function setAdvanced(t, body) {
       const run = Math.max(-1, Math.min(1, Number(v.run) | 0)), shoot = Math.max(-1, Math.min(1, Number(v.shoot) | 0));
       const mark = !!v.mark && markers < 2, stay = !!v.stay;
       // V14.4: tactic-board arrows — where the player moves when the team has the ball (steps: forward/back, left/right)
-      const mx = Math.max(-2, Math.min(2, Math.round(Number(v.mx) || 0))), my = Math.max(-2, Math.min(2, Math.round(Number(v.my) || 0)));
+      // free arrow (board %, from the player's spot); older saves used steps (mx forward, my sideways)
+      const num = x => { const n = Number(x); return Number.isFinite(n) ? n : 0; };
+      let adx = num(v.adx), ady = num(v.ady);
+      if (!adx && !ady && (v.mx || v.my)) { adx = Math.max(-2, Math.min(2, Math.round(num(v.my)))) * 12; ady = -Math.max(-2, Math.min(2, Math.round(num(v.mx)))) * 8; }
+      adx = Math.round(Math.max(-45, Math.min(45, adx)) * 10) / 10; ady = Math.round(Math.max(-45, Math.min(45, ady)) * 10) / 10;
       // V14.4: own position on the tactic board (board %: px left→right, py top = attack → bottom = own goal)
       const hasPos = Number.isFinite(Number(v.px)) && Number.isFinite(Number(v.py)) && v.px !== null && v.py !== null && v.px !== '' && v.py !== '';
       const px = hasPos ? Math.round(Math.max(7, Math.min(93, Number(v.px))) * 10) / 10 : undefined, py = hasPos ? Math.round(Math.max(7, Math.min(84, Number(v.py))) * 10) / 10 : undefined;
       if (mark) markers++;
-      if (run || shoot || mark || stay || mx || my || hasPos) { ins[pid] = { run: stay ? Math.min(0, run) : run, shoot, mark, stay, mx, my }; if (hasPos) { ins[pid].px = px; ins[pid].py = py; } }
+      if (run || shoot || mark || stay || adx || ady || hasPos) { ins[pid] = { run: stay ? Math.min(0, run) : run, shoot, mark, stay }; if (adx || ady) { ins[pid].adx = adx; ins[pid].ady = ady; } if (hasPos) { ins[pid].px = px; ins[pid].py = py; } }
     }
     t.instructions = ins;
   }
