@@ -119,30 +119,46 @@ function tacDraft() {
   }
   return d;
 }
-// V14.4: tactic board with arrows (where each player moves when the team has the ball)
+// V14.4: tactic board — move each player to any spot of the pitch, and draw arrows for where he goes when the team has the ball
 const AR_X = 12, AR_Y = 8; // board % per arrow step (sideways, forward)
+const clampN = (v, a, b) => Math.max(a, Math.min(b, v));
+function boardPlayers(t, d) {
+  const ins = d.instructions;
+  return boardSpots(t, { lineup: t.lineup, formation: t.formation }).map(sp => {
+    const v = ins[sp.p.id];
+    return v && Number.isFinite(v.px) && Number.isFinite(v.py) && sp.p.pos !== 'G' ? { ...sp, x: v.px, y: v.py, moved: true } : sp;
+  });
+}
+function zoneName(p, x, y) {
+  if (p.pos === 'G') return 'Guarda-redes';
+  const side = x < 33 ? ' esquerdo' : x > 67 ? ' direito' : '';
+  const row = y > 64 ? (side ? 'Lateral' : 'Defesa central') : y > 54 ? 'Médio defensivo' : y > 38 ? (side ? 'Médio ala' : 'Médio centro') : y > 27 ? 'Médio ofensivo' : (side ? 'Extremo' : 'Ponta de lança');
+  return row + (row.startsWith('Defesa central') || row.startsWith('Ponta') || row === 'Médio centro' ? '' : side);
+}
 function arrowBoardHTML(t, d, lock) {
-  const spots = boardSpots(t, { lineup: t.lineup, formation: t.formation });
+  const spots = boardPlayers(t, d), mode = d.boardMode || 'move';
   const ins = d.instructions, selId = d.arrowSel;
   const lines = spots.filter(({ p }) => p.pos !== 'G').map(({ p, x, y }) => {
     const v = ins[p.id] || {}, mx = v.mx | 0, my = v.my | 0;
     if (!mx && !my) return '';
-    const x2 = x + my * AR_X, y2 = y - mx * AR_Y;
-    return `<line x1="${x}" y1="${y}" x2="${x2}" y2="${y2}" class="${selId === p.id ? 'sel' : ''}" marker-end="url(#arrHead)"/>`;
+    return `<line x1="${x}" y1="${y}" x2="${x + my * AR_X}" y2="${y - mx * AR_Y}" class="${selId === p.id ? 'sel' : ''}" marker-end="url(#arrHead)"/>`;
   }).join('');
-  const dots = spots.map(({ p, x, y }) => `<button class="dot ${p.pos} ${selId === p.id ? 'sel' : ''}" style="left:${x}%;top:${y}%" ${p.pos === 'G' || lock ? 'disabled' : ''} data-arrow-id="${p.id}" data-x="${x}" data-y="${y}" title="${esc(p.name)}: arrasta para desenhar a seta"><i>${(ins[p.id]?.mx | 0) || (ins[p.id]?.my | 0) ? '➚' : p.skill}</i><span>${esc(p.name.split(' ').slice(-1)[0])}</span></button>`).join('');
+  const dots = spots.map(({ p, x, y, moved }) => `<button class="dot ${p.pos} ${selId === p.id ? 'sel' : ''} ${moved ? 'moved' : ''}" style="left:${x}%;top:${y}%" ${p.pos === 'G' || lock ? 'disabled' : ''} data-arrow-id="${p.id}" data-x="${x}" data-y="${y}" title="${esc(p.name)} · ${zoneName(p, x, y)}"><i>${p.skill}</i><span>${esc(p.name.split(' ').slice(-1)[0])}</span></button>`).join('');
   const sp = spots.find(q => q.p.id === selId), v = (sp && ins[selId]) || {};
-  const pad = sp ? `<div class="arrow-pad"><b>${esc(sp.p.name)}</b><div class="pad">
+  const modeSeg = `<div class="seg board-mode">${[['move', 'Mover jogadores'], ['arrows', 'Setas']].map(([k, l]) => `<button class="${mode === k ? 'on' : ''}" data-act="board-mode" data-mode="${k}">${l}</button>`).join('')}</div>`;
+  const help = mode === 'move' ? 'Arrasta cada jogador para o sítio do campo onde queres que ele jogue.' : 'Arrasta a partir de um jogador para desenhar a seta, ou toca nele e usa os botões.';
+  const pad = sp ? `<div><b>${esc(sp.p.name)}</b><div class="muted">${zoneName(sp.p, sp.x, sp.y)}</div></div>` + (mode === 'arrows' ? `<div class="pad">
       <span></span><button class="btn small" data-act="arrow-step" data-dx="1" data-dy="0" aria-label="Subir">↑</button><span></span>
       <button class="btn small" data-act="arrow-step" data-dx="0" data-dy="-1" aria-label="Para a esquerda">←</button><button class="btn small ghost" data-act="arrow-step" data-reset="1" aria-label="Sem seta">•</button><button class="btn small" data-act="arrow-step" data-dx="0" data-dy="1" aria-label="Para a direita">→</button>
       <span></span><button class="btn small" data-act="arrow-step" data-dx="-1" data-dy="0" aria-label="Recuar">↓</button><span></span></div>
-      <small class="muted">${arrowText(v.mx | 0, v.my | 0)}</small></div>` : '<p class="muted">Arrasta a partir de um jogador para desenhar a seta, ou toca num jogador e usa as setas.</p>';
-  return `<div class="arrow-wrap"><div class="pitch-board arrow-board" id="arrowBoard" role="group" aria-label="Movimentos dos jogadores"><div class="box top"></div><div class="box bottom"></div><div class="circle"></div>
+      <small class="muted">${arrowText(v.mx | 0, v.my | 0)}</small>` : `${sp.moved ? `<button class="btn small ghost" data-act="board-reset-one">Voltar à posição da formação</button>` : ''}`) : '';
+  const anyMoved = spots.some(q => q.moved);
+  return `<div class="arrow-wrap"><div class="pitch-board arrow-board mode-${mode}" id="arrowBoard" role="group" aria-label="Posições e movimentos dos jogadores"><div class="box top"></div><div class="box bottom"></div><div class="circle"></div>
     <svg class="arrows" viewBox="0 0 100 100" preserveAspectRatio="none" aria-hidden="true"><defs><marker id="arrHead" viewBox="0 0 10 10" refX="7" refY="5" markerWidth="5" markerHeight="5" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z"/></marker></defs>${lines}<line id="arrowPreview" x1="0" y1="0" x2="0" y2="0" marker-end="url(#arrHead)" style="display:none"/></svg>
-    ${dots}</div>${pad}</div>`;
+    ${dots}</div><div class="arrow-pad">${modeSeg}<p class="muted">${help}</p>${pad}${anyMoved && !lock ? '<button class="btn small ghost" data-act="board-reset-all">Repor todas as posições</button>' : ''}</div></div>`;
 }
 function arrowText(mx, my) {
-  if (!mx && !my) return 'Sem seta: fica na posição da formação.';
+  if (!mx && !my) return 'Sem seta: fica na sua posição.';
   const f = mx > 0 ? (mx > 1 ? 'sobe muito' : 'sobe') : mx < 0 ? (mx < -1 ? 'recua muito' : 'recua') : '';
   const l = my > 0 ? (my > 1 ? 'abre muito para a direita' : 'vai para a direita') : my < 0 ? (my < -1 ? 'abre muito para a esquerda' : 'vai para a esquerda') : '';
   return 'Com bola: ' + [f, l].filter(Boolean).join(' e ') + '.';
@@ -151,37 +167,50 @@ function redrawArrows() {
   const box = document.getElementById('arrowBoard')?.parentElement; if (!box) return;
   const t = myClub(); box.outerHTML = arrowBoardHTML(t, tacDraft(), locked());
 }
+actions['board-mode'] = el => { tacDraft().boardMode = el.dataset.mode; redrawArrows(); };
+actions['board-reset-one'] = () => { const d = tacDraft(), v = d.instructions[d.arrowSel]; if (v) { delete v.px; delete v.py; } redrawArrows(); };
+actions['board-reset-all'] = () => { for (const v of Object.values(tacDraft().instructions)) { delete v.px; delete v.py; } redrawArrows(); };
 actions['arrow-step'] = el => {
   const d = tacDraft(); if (!d.arrowSel) return;
   const v = (d.instructions[d.arrowSel] ||= {});
   if (el.dataset.reset) { v.mx = 0; v.my = 0; }
-  else { v.mx = Math.max(-2, Math.min(2, (v.mx | 0) + Number(el.dataset.dx))); v.my = Math.max(-2, Math.min(2, (v.my | 0) + Number(el.dataset.dy))); }
+  else { v.mx = clampN((v.mx | 0) + Number(el.dataset.dx), -2, 2); v.my = clampN((v.my | 0) + Number(el.dataset.dy), -2, 2); }
   redrawArrows();
 };
-// drag from a player to draw his arrow (snaps to steps); a tap selects him
+// drag on the board: in "move" mode the player goes where you drop him; in "arrows" mode you draw his arrow. A tap selects him.
 let arrowDrag = null;
 document.addEventListener('pointerdown', e => {
   const dot = e.target.closest('#arrowBoard .dot[data-arrow-id]'); if (!dot || dot.disabled) return;
   e.preventDefault();
-  const r = document.getElementById('arrowBoard').getBoundingClientRect();
-  arrowDrag = { id: dot.dataset.arrowId, x: Number(dot.dataset.x), y: Number(dot.dataset.y), r, moved: false, mx: 0, my: 0 };
+  const board = document.getElementById('arrowBoard');
+  arrowDrag = { id: dot.dataset.arrowId, x: Number(dot.dataset.x), y: Number(dot.dataset.y), r: board.getBoundingClientRect(), moved: false, mx: 0, my: 0, nx: 0, ny: 0, dot, mode: tacDraft().boardMode || 'move' };
 });
 document.addEventListener('pointermove', e => {
   if (!arrowDrag) return;
-  const { r, x, y } = arrowDrag;
+  const a = arrowDrag, { r, x, y } = a;
   const px = (e.clientX - r.left) / r.width * 100, py = (e.clientY - r.top) / r.height * 100;
-  if (Math.hypot(px - x, py - y) > 3) arrowDrag.moved = true;
-  if (!arrowDrag.moved) return;
-  arrowDrag.my = Math.max(-2, Math.min(2, Math.round((px - x) / AR_X)));
-  arrowDrag.mx = Math.max(-2, Math.min(2, Math.round((y - py) / AR_Y)));
+  if (Math.hypot(px - x, py - y) > 3) a.moved = true;
+  if (!a.moved) return;
+  if (a.mode === 'move') {
+    // inside the pitch, never in the own goal area (that is the goalkeeper's)
+    a.nx = clampN(px, 7, 93); a.ny = clampN(py, 7, 84);
+    a.dot.style.left = a.nx + '%'; a.dot.style.top = a.ny + '%'; a.dot.classList.add('dragging');
+    return;
+  }
+  a.my = clampN(Math.round((px - x) / AR_X), -2, 2);
+  a.mx = clampN(Math.round((y - py) / AR_Y), -2, 2);
   const ln = document.getElementById('arrowPreview');
-  if (ln) { ln.setAttribute('x1', x); ln.setAttribute('y1', y); ln.setAttribute('x2', x + arrowDrag.my * AR_X); ln.setAttribute('y2', y - arrowDrag.mx * AR_Y); ln.style.display = arrowDrag.mx || arrowDrag.my ? '' : 'none'; }
+  if (ln) { ln.setAttribute('x1', x); ln.setAttribute('y1', y); ln.setAttribute('x2', x + a.my * AR_X); ln.setAttribute('y2', y - a.mx * AR_Y); ln.style.display = a.mx || a.my ? '' : 'none'; }
 });
 document.addEventListener('pointerup', () => {
   if (!arrowDrag) return;
   const a = arrowDrag; arrowDrag = null;
   const d = tacDraft(); d.arrowSel = a.id;
-  if (a.moved) { const v = (d.instructions[a.id] ||= {}); v.mx = a.mx; v.my = a.my; }
+  if (a.moved) {
+    const v = (d.instructions[a.id] ||= {});
+    if (a.mode === 'move') { v.px = Math.round(a.nx * 10) / 10; v.py = Math.round(a.ny * 10) / 10; }
+    else { v.mx = a.mx; v.my = a.my; }
+  }
   redrawArrows();
 });
 const sel = (key, list, val, dis, labels) => `<select data-change="tac" data-key="${key}" ${dis ? 'disabled' : ''}>${list.map((v, i) => `<option value="${v}" ${v === val ? 'selected' : ''}>${labels ? labels[i] : v}</option>`).join('')}</select>`;
@@ -203,7 +232,7 @@ register('tatica', {
     const rowSel = (pid, key, list, val) => `<select data-change="ins" data-id="${pid}" data-key="${key}" ${lock ? 'disabled' : ''}>${list.map(([v, l]) => `<option value="${v}" ${String(val) === String(v) ? 'selected' : ''}>${l}</option>`).join('')}</select>`;
     const players = `<div class="table-wrap"><table><thead><tr><th>Jogador</th><th>Pos.</th><th>Subir no ataque</th><th>Rematar</th><th>Fica atrás</th><th>Homem a homem</th></tr></thead><tbody>${xi.filter(p => p.pos !== 'G').map(p => { const v = ins[p.id] || {}; return `<tr><td>${esc(p.name)}</td><td>${posChip(p)}</td><td>${rowSel(p.id, 'run', [[-1, 'Menos'], [0, 'Normal'], [1, 'Mais']], v.run || 0)}</td><td>${rowSel(p.id, 'shoot', [[-1, 'Menos'], [0, 'Normal'], [1, 'Mais']], v.shoot || 0)}</td><td><input type="checkbox" data-change="ins" data-id="${p.id}" data-key="stay" ${v.stay ? 'checked' : ''} ${lock ? 'disabled' : ''}></td><td><input type="checkbox" data-change="ins" data-id="${p.id}" data-key="mark" ${v.mark ? 'checked' : ''} ${lock ? 'disabled' : ''}></td></tr>`; }).join('')}</tbody></table></div>`;
     return head('Tática', 'Instruções de equipa, por jogador, bolas paradas e plano B. A formação e a mentalidade estão no Plantel.', `<button class="btn primary" data-act="save-tactics" ${lock ? 'disabled' : ''}>Guardar tática</button>`) +
-      panel('Movimentos no ataque (setas)', arrowBoardHTML(t, d, lock) + '<p class="muted" style="padding:0 14px 12px">A seta mostra para onde o jogador vai quando a tua equipa tem a bola. Para cima sobe, para baixo recua, para os lados abre. Carrega em Guardar tática no fim.</p>') +
+      panel('Quadro tático', arrowBoardHTML(t, d, lock) + '<p class="muted" style="padding:0 14px 12px">Em <b>Mover jogadores</b> pões cada jogador onde quiseres no campo. Em <b>Setas</b> dizes para onde ele vai quando a tua equipa tem a bola: para cima sobe, para baixo recua, para os lados abre. Carrega em Guardar tática no fim.</p>') +
       `<div class="cols">${panel('Instruções de equipa', `<div class="stack">${team}</div>`)}<div>${panel('Bolas paradas', setp)}${panel('Plano B', plan)}</div></div>` + panel('Instruções por jogador', players + '<p class="muted" style="padding:10px 14px">Homem a homem: segue o avançado mais perigoso do adversário (máximo de 2 jogadores).</p>', '', true);
   }
 });

@@ -30,8 +30,11 @@ function setAdvanced(t, body) {
       const mark = !!v.mark && markers < 2, stay = !!v.stay;
       // V14.4: tactic-board arrows — where the player moves when the team has the ball (steps: forward/back, left/right)
       const mx = Math.max(-2, Math.min(2, Math.round(Number(v.mx) || 0))), my = Math.max(-2, Math.min(2, Math.round(Number(v.my) || 0)));
+      // V14.4: own position on the tactic board (board %: px left→right, py top = attack → bottom = own goal)
+      const hasPos = Number.isFinite(Number(v.px)) && Number.isFinite(Number(v.py)) && v.px !== null && v.py !== null && v.px !== '' && v.py !== '';
+      const px = hasPos ? Math.round(Math.max(7, Math.min(93, Number(v.px))) * 10) / 10 : undefined, py = hasPos ? Math.round(Math.max(7, Math.min(84, Number(v.py))) * 10) / 10 : undefined;
       if (mark) markers++;
-      if (run || shoot || mark || stay || mx || my) ins[pid] = { run: stay ? Math.min(0, run) : run, shoot, mark, stay, mx, my };
+      if (run || shoot || mark || stay || mx || my || hasPos) { ins[pid] = { run: stay ? Math.min(0, run) : run, shoot, mark, stay, mx, my }; if (hasPos) { ins[pid].px = px; ins[pid].py = py; } }
     }
     t.instructions = ins;
   }

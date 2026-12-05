@@ -78,7 +78,10 @@ function makeTac(t) {
   const x = t.tactics || {};
   return { ...TAC_DEFAULT, m: t.mentality || 'Normal', i: t.intensity || 'Normal', line: x.line || 'Normal', trap: !!x.trap, tempo: x.tempo || 'Normal', width: x.width || 'Normal', pass: x.pass || 'Misto', cornerCB: !!x.cornerCB, setp: { ...(x.setp || {}) } };
 }
+// tactic-board position (board %) → engine shape fractions: the board's defence row (72%) is 0.2, attack row (20%) is 0.65
+function boardToShape(px, py) { return { x: clamp(0.2 + (72 - py) * 0.00865, 0.08, 0.8), y: clamp((px - 4) / 92, 0.05, 0.95) }; }
 function makePlayer(e, side, slot, pl, num, ins) {
+  if (slot.pos !== 'G' && Number.isFinite(ins?.px) && Number.isFinite(ins?.py)) { const b = boardToShape(ins.px, ins.py); slot = { ...slot, x: b.x, y: b.y }; }
   return {
     ins: { run: ins?.run | 0, mark: !!ins?.mark, shoot: ins?.shoot | 0, stay: !!ins?.stay, mx: clamp(ins?.mx | 0, -2, 2), my: clamp(ins?.my | 0, -2, 2) },
     id: pl.id, nm: shortName(pl.name), s: side, k: slot.k, pos: slot.pos, role: slot.role, sx: slot.x, sy: slot.y,

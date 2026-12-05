@@ -897,7 +897,10 @@ function makeTac(t) {
   const x = t.tactics || {};
   return { ...TAC_DEFAULT, m: t.mentality || 'Normal', i: t.intensity || 'Normal', line: x.line || 'Normal', trap: !!x.trap, tempo: x.tempo || 'Normal', width: x.width || 'Normal', pass: x.pass || 'Misto', cornerCB: !!x.cornerCB, setp: { ...(x.setp || {}) } };
 }
+// tactic-board position (board %) → engine shape fractions: the board's defence row (72%) is 0.2, attack row (20%) is 0.65
+function boardToShape(px, py) { return { x: clamp(0.2 + (72 - py) * 0.00865, 0.08, 0.8), y: clamp((px - 4) / 92, 0.05, 0.95) }; }
 function makePlayer(e, side, slot, pl, num, ins) {
+  if (slot.pos !== 'G' && Number.isFinite(ins?.px) && Number.isFinite(ins?.py)) { const b = boardToShape(ins.px, ins.py); slot = { ...slot, x: b.x, y: b.y }; }
   return {
     ins: { run: ins?.run | 0, mark: !!ins?.mark, shoot: ins?.shoot | 0, stay: !!ins?.stay, mx: clamp(ins?.mx | 0, -2, 2), my: clamp(ins?.my | 0, -2, 2) },
     id: pl.id, nm: shortName(pl.name), s: side, k: slot.k, pos: slot.pos, role: slot.role, sx: slot.x, sy: slot.y,
@@ -3684,8 +3687,11 @@ function setAdvanced(t, body) {
       const mark = !!v.mark && markers < 2, stay = !!v.stay;
       // V14.4: tactic-board arrows — where the player moves when the team has the ball (steps: forward/back, left/right)
       const mx = Math.max(-2, Math.min(2, Math.round(Number(v.mx) || 0))), my = Math.max(-2, Math.min(2, Math.round(Number(v.my) || 0)));
+      // V14.4: own position on the tactic board (board %: px left→right, py top = attack → bottom = own goal)
+      const hasPos = Number.isFinite(Number(v.px)) && Number.isFinite(Number(v.py)) && v.px !== null && v.py !== null && v.px !== '' && v.py !== '';
+      const px = hasPos ? Math.round(Math.max(7, Math.min(93, Number(v.px))) * 10) / 10 : undefined, py = hasPos ? Math.round(Math.max(7, Math.min(84, Number(v.py))) * 10) / 10 : undefined;
       if (mark) markers++;
-      if (run || shoot || mark || stay || mx || my) ins[pid] = { run: stay ? Math.min(0, run) : run, shoot, mark, stay, mx, my };
+      if (run || shoot || mark || stay || mx || my || hasPos) { ins[pid] = { run: stay ? Math.min(0, run) : run, shoot, mark, stay, mx, my }; if (hasPos) { ins[pid].px = px; ins[pid].py = py; } }
     }
     t.instructions = ins;
   }

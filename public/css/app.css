@@ -461,3 +461,10 @@ table.lp .cards { white-space: nowrap; } table.lp .cards i { margin-right: 3px; 
 .moment-card .cards2 { width: 1em; height: 0.9em; }
 .moment-card .cards2 .card-y, .moment-card .cards2 .card-r { width: 0.55em; height: 0.78em; }
 .moment-card .cards2 .card-r { left: 0.35em; }
+.arrow-pad .board-mode { justify-self: start; }
+.arrow-pad .board-mode button.on { color: var(--chalk); background: rgba(255, 255, 255, 0.06); box-shadow: inset 0 -2px 0 var(--amber); }
+.arrow-pad > p { margin: 0; }
+.arrow-board .dot.moved i { box-shadow: 0 0 0 2px #7fd1ff, 0 2px 4px rgba(0, 0, 0, 0.4); }
+.arrow-board .dot.dragging { z-index: 5; transition: none; }
+.arrow-board.mode-move .dot:not(:disabled) { cursor: grab; }
+.arrow-pad > .btn { justify-self: start; }
