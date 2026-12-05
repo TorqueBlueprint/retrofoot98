@@ -478,9 +478,9 @@ function buildStadium(scene, renderer, opts) {
   const flagU = { uTime: crowdU.uTime };
   const flagTex = (a, b) => { const c = document.createElement('canvas'); c.width = 128; c.height = 80; const g = c.getContext('2d'); g.fillStyle = a; g.fillRect(0, 0, 128, 80); g.fillStyle = b; for (let k = 0; k < 3; k++) g.fillRect(0, 10 + k * 26, 128, 10); const t = new THREE.CanvasTexture(c); t.colorSpace = THREE.SRGBColorSpace; return t; };
   const flagGeo = new THREE.PlaneGeometry(3.6, 2.3, 14, 6); flagGeo.translate(1.8, 0, 0);
-  const flagMat = (a, b) => { const m = new THREE.MeshLambertMaterial({ map: flagTex(a, b), side: THREE.DoubleSide }); m.onBeforeCompile = sh => { sh.uniforms.uTime = flagU.uTime; sh.vertexShader = 'uniform float uTime;\n' + sh.vertexShader.replace('#include <begin_vertex>', `#include <begin_vertex>
+  const bannerMat = (a, b) => { const m = new THREE.MeshLambertMaterial({ map: flagTex(a, b), side: THREE.DoubleSide }); m.onBeforeCompile = sh => { sh.uniforms.uTime = flagU.uTime; sh.vertexShader = 'uniform float uTime;\n' + sh.vertexShader.replace('#include <begin_vertex>', `#include <begin_vertex>
       float k = position.x / 3.6; transformed.z += sin(position.x * 2.2 - uTime * 5.0 + modelMatrix[3][0] * 0.3) * 0.35 * k; transformed.y += sin(position.x * 1.7 - uTime * 3.7) * 0.12 * k;`); }; return m; };
-  const homeFlag = flagMat(opts.homeKit || '#d93a2f', '#f4f4f4'), awayFlag = flagMat(opts.awayKit || '#2f6fd9', '#f4f4f4');
+  const homeFlag = bannerMat(opts.homeKit || '#d93a2f', '#f4f4f4'), awayFlag = bannerMat(opts.awayKit || '#2f6fd9', '#f4f4f4');
   const pole = new THREE.CylinderGeometry(0.03, 0.03, 3.4, 5), poleMat = new THREE.MeshLambertMaterial({ color: 0x777777 });
   const fx = [-40, -22, 6, 28, 44];
   for (const [g, list, mat] of [[stands.main, fx, homeFlag], [stands.opp, fx.map(x => -x * 0.9), homeFlag], [standsRef.away, [8, 20], awayFlag]]) {
