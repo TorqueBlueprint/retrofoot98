@@ -30,7 +30,7 @@ register('clubes', {
     const w = S.world;
     const pool = w.clubs.filter(c => w.startingDivision === 'all' || c.div === 4);
     const byDiv = [1, 2, 3, 4].filter(d => pool.some(c => c.div === d));
-    return head('Escolhe o teu clube', w.startingDivision === '4' ? 'Neste mundo todos começam na 4.ª Divisão.' : 'Mais abaixo há menos dinheiro e mais caminho para subir. Lá em cima ganha-se mais, mas exige-se títulos.') +
+    return head('Escolhe o teu clube', w.mode === 'career' ? 'Ninguém te conhece ainda, por isso só os clubes da 4.ª Divisão te querem. Faz bons resultados e os maiores vêm buscar-te.' : w.startingDivision === '4' ? 'Neste mundo todos começam na 4.ª Divisão.' : 'Mais abaixo há menos dinheiro e mais caminho para subir. Lá em cima ganha-se mais, mas exige-se títulos.') +
       byDiv.map(d => panel(`${d}.ª Divisão`, `<div class="table-wrap"><table><thead><tr><th>Clube</th><th class="num">Saldo</th><th class="num">Média do onze</th><th class="num">Melhor jogador</th><th></th></tr></thead><tbody>${pool.filter(c => c.div === d).map(c => {
         const taken = ownerOf(c.id);
         const xi = c.lineup.map(id => c.players.find(p => p.id === id)).filter(Boolean);

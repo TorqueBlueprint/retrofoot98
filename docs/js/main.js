@@ -1,4 +1,5 @@
 /* RetroFoot '98 V14 · arranque, menu principal (um jogador / online), entrada no mundo e a moldura do jogo. */
+import { tutorialCheck } from './tutorial.js';
 import { S, api, on, emit, esc, num, money, season, COUNTRIES, FLAGS, toast, modal, closeModal, confirmBox, actions, forms, changes, me, myClub, crest, isLocal, timeAgo, run, post } from './core.js';
 import { loadWorlds, watchLobby, stopLobby, openWorld, closeWorld, refresh, setCoach } from './data.js';
 import { SCREENS, NAV } from './screens/registry.js';
@@ -95,7 +96,7 @@ function authForm(reason) {
 }
 const countrySelect = () => `<label class="field"><span>País</span><select name="country">${Object.entries(COUNTRIES).map(([k, v]) => `<option value="${k}">${FLAGS[k]} ${v}</option>`).join('')}</select></label>`;
 function saveRow(w) {
-  return `<div class="save"><span class="tag ${w.stage === 'live' ? 'amber' : ''}">${w.stage === 'live' ? 'A jogar' : season(w)}</span><div><b>${esc(w.name)}</b><small>${FLAGS[w.country] || ''} ${COUNTRIES[w.country] || ''} · jornada ${w.round + 1} de 24 · ${w.players} treinador${w.players === 1 ? '' : 'es'}${w.quick ? ' · modo rápido' : ''}</small></div><div class="row"><button class="btn primary small" data-act="enter" data-id="${w.id}">Jogar</button>${w.host ? `<button class="btn ghost small" data-act="delete-world" data-id="${w.id}" title="Apagar">Apagar</button>` : ''}</div></div>`;
+  return `<div class="save"><span class="tag ${w.stage === 'live' ? 'amber' : ''}">${w.stage === 'live' ? 'A jogar' : season(w)}</span><div><b>${esc(w.name)}</b><small>${FLAGS[w.country] || ''} ${COUNTRIES[w.country] || ''} · jornada ${w.round + 1} de 24 · ${w.players} treinador${w.players === 1 ? '' : 'es'}${w.mode === 'career' ? ' · carreira' : w.mode === 'free' ? ' · equipa à escolha' : ''}${w.quick ? ' · modo rápido' : ''}</small></div><div class="row"><button class="btn primary small" data-act="enter" data-id="${w.id}">Jogar</button>${w.host ? `<button class="btn ghost small" data-act="delete-world" data-id="${w.id}" title="Apagar">Apagar</button>` : ''}</div></div>`;
 }
 function soloPane() {
   if (!S.user) {
@@ -105,16 +106,20 @@ function soloPane() {
   const saves = S.worlds.filter(w => w.type === 'local');
   return `<div class="sheet"><h2>Um jogador</h2><p class="lead">A tua carreira, guardada neste servidor. Os amigos que estão contigo jogam à vez: cada um escolhe o clube e passa a vez quando acabar.</p>
     ${saves.length ? `<h3>As tuas carreiras</h3><div class="save-list">${saves.map(saveRow).join('')}</div>` : ''}
-    <h3 style="margin-top:18px">Nova carreira</h3>
+    <h3 style="margin-top:18px">Novo jogo</h3>
     <form class="stack" data-form="new-solo">
-      <div class="fields"><label class="field"><span>Nome da carreira</span><input name="name" required minlength="3" maxlength="55" value="Carreira ${new Date().getFullYear()}"></label>${countrySelect()}</div>
+      <fieldset class="modes"><legend class="sr">Modo de jogo</legend>
+        <label class="mode-card"><input type="radio" name="mode" value="career" checked><span><b>Carreira</b><small>Começas como treinador desconhecido num clube da 4.ª Divisão. Ganha, sobe de divisão e recebe convites de clubes maiores. Com maus resultados a direção despede-te.</small></span></label>
+        <label class="mode-card"><input type="radio" name="mode" value="free"><span><b>Escolhe a equipa</b><small>Treinas o clube que quiseres, de qualquer divisão, dos grandes aos mais pequenos. Ninguém te despede.</small></span></label>
+      </fieldset>
+      <div class="fields"><label class="field"><span>Nome do jogo gravado</span><input name="name" required minlength="3" maxlength="55" value="Jogo ${new Date().getFullYear()}"></label>${countrySelect()}</div>
       <div class="coach-rows" id="coachRows">
         <label class="field"><span>O teu nome de treinador</span><input name="coachName" required minlength="3" maxlength="24" value="${esc(S.user.local ? '' : S.user.name)}" placeholder="Ex.: Pedro"></label>
       </div>
       <div><button type="button" class="btn small" data-act="add-friend">+ Juntar um amigo neste PC</button></div>
       <div class="fields"><label class="field"><span>Mercado de transferências</span><select name="windows"><option value="true">Com janelas (jornadas 1–5 e 12–15)</option><option value="false">Sempre aberto</option></select></label></div>
       <label class="check"><input type="checkbox" name="quick"> Modo rápido estilo Elifoot: os resultados caem em segundos, sem ver o jogo</label>
-      <div class="row end"><button class="btn primary big">Criar e escolher clube</button></div>
+      <div class="row end"><button class="btn primary big">Começar e escolher clube</button></div>
     </form></div>`;
 }
 function onlinePane() {
@@ -141,7 +146,7 @@ function onlinePane() {
 function helpPane() {
   return `<div class="sheet"><h2>Como jogar</h2><p class="lead">Cada jornada tem duas partes: preparar a equipa e ver o jogo.</p>
     <ol class="stack" style="padding-left:20px">
-      <li><b>Escolhe um clube.</b> Começar na 4.ª Divisão é o desafio clássico: pouco dinheiro, muito para subir.</li>
+      <li><b>Escolhe o modo.</b> Na <b>Carreira</b> começas na 4.ª Divisão e sobes com convites; em <b>Escolhe a equipa</b> treinas o clube que quiseres. No início há um tutorial que podes saltar todo ou por partes.</li>
       <li><b>Prepara a equipa</b> em Plantel e Tática: o onze, a formação, a mentalidade e as instruções.</li>
       <li><b>Gere o clube</b>: treino, staff, finanças, estádio, contratos, formação e olheiros.</li>
       <li><b>Mercado</b>: os clubes da IA pedem caro pelos titulares e perdem a paciência. Há janelas de transferências, agentes livres, leilões e cláusulas.</li>
@@ -183,7 +188,7 @@ forms.auth = async (f, data, ev) => {
 };
 forms['new-solo'] = async (f) => {
   const fd = new FormData(f);
-  const body = { name: fd.get('name'), country: fd.get('country'), type: 'local', coachName: fd.get('coachName'), coaches: fd.getAll('coach').filter(Boolean), windows: fd.get('windows') === 'true', quick: !!fd.get('quick') };
+  const body = { name: fd.get('name'), country: fd.get('country'), type: 'local', mode: fd.get('mode') === 'free' ? 'free' : 'career', coachName: fd.get('coachName'), coaches: fd.getAll('coach').filter(Boolean), windows: fd.get('windows') === 'true', quick: !!fd.get('quick') };
   try { const r = await api('/worlds', 'POST', body); await loadWorlds(); enterWorld(r.id); } catch (e) { toast(e.message, 'err'); }
 };
 forms['new-online'] = async (f, d) => {
@@ -251,6 +256,7 @@ export function renderScreen(keepScroll = false) {
   const y = window.scrollY;
   box.innerHTML = s.render();
   s.mounted?.(box);
+  tutorialCheck();
   if (keepScroll) window.scrollTo(0, y); else window.scrollTo(0, 0);
   document.title = `${s.title || s.label} · RetroFoot '98`;
 }

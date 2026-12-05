@@ -753,6 +753,7 @@ function snapshot(w, uid, account) {
     inviteCode: w.type === "private" ? w.code : null,
     country: w.country,
     startingDivision: w.startingDivision,
+    mode: w.mode,
     season: w.season,
     round: w.round,
     roundsPlayed: w.roundsPlayed,
@@ -2007,7 +2008,7 @@ function afterLeagueRound(w, results, pre) {
     m.rep = clamp(m.rep + d, 0, 100);
     if (m.offer && m.offer.expires <= w.roundsPlayed) { careerEvent(w, m, `A proposta do ${core.club(w, m.offer.clubId)?.name} expirou`); m.offer = null; }
     // dismissal
-    if (m.played >= 6 && m.rep <= 18 && m.firedSeason !== w.season) {
+    if (w.mode !== 'free' && m.played >= 6 && m.rep <= 18 && m.firedSeason !== w.season) {
       const options = w.clubs.filter(c => c.div === 4 && !w.members.some(x => x.clubId === c.id)).sort((a, b) => teamStrength(a) - teamStrength(b));
       if (options.length) {
         const next = options[0];
@@ -2358,7 +2359,7 @@ const capacityOf = w => w.type === 'local' ? 8 : w.startingDivision === '4' ? 8 
 function worldSummary(w, user) {
   const mine = !!game.member(w, user.id) || w.members.some(m => m.owner === user.id);
   if (!mine && w.type !== 'public') return null;
-  return { id: w.id, name: w.name, country: w.country, type: w.type, season: w.season, round: w.round, startingDivision: w.startingDivision, players: w.members.length, ready: w.members.filter(x => x.ready).length, capacity: capacityOf(w), mine, quick: !!w.quick, stage: w.stage, host: w.hostId === user.id, createdAt: w.createdAt };
+  return { id: w.id, name: w.name, country: w.country, type: w.type, season: w.season, round: w.round, startingDivision: w.startingDivision, mode: w.mode, players: w.members.length, ready: w.members.filter(x => x.ready).length, capacity: capacityOf(w), mine, quick: !!w.quick, stage: w.stage, host: w.hostId === user.id, createdAt: w.createdAt };
 }
 const sameOrigin = req => { const o = req.headers.origin; if (!o) return true; try { return new URL(o).host === req.headers.host; } catch { return false; } };
 
@@ -2483,7 +2484,8 @@ async function api(req, res, url) {
     const type = ['public', 'private', 'local'].includes(b.type) ? b.type : 'private';
     if (account.local && type !== 'local') fail(403, 'Para jogar online cria uma conta (o jogador local só joga no modo um jogador).');
     let world;
-    try { world = game.createWorld({ name: b.name, type, country: b.country || 'PT', startingDivision: type === 'local' ? 'all' : (b.startingDivision || '4'), readyTimeoutMinutes: b.readyTimeoutMinutes || 0 }, account.id); } catch (e) { fail(400, e.message); }
+    try { world = game.createWorld({ name: b.name, type, country: b.country || 'PT', startingDivision: type === 'local' ? (b.mode === 'career' ? '4' : 'all') : (b.startingDivision || '4'), readyTimeoutMinutes: b.readyTimeoutMinutes || 0 }, account.id); } catch (e) { fail(400, e.message); }
+    if (type === 'local') world.mode = b.mode === 'career' ? 'career' : 'free';
     world.options = { speedX: 2, windows: b.windows !== false && b.windows !== 'false' };
     if (b.quick === true || b.quick === 'on' || b.quick === 'true') world.quick = true;
     if (type === 'local') {
@@ -4132,6 +4134,7 @@ const JSONS = {
   "private": true,
   "description": "RetroFoot 98: gestão de futebol retro com jogo em 3D, um jogador (com amigos no mesmo PC) e online",
   "scripts": {
+    "build:web": "node tools/build-web.js",
     "start": "node server/index.js",
     "test": "node --test tests/*.test.js"
   },

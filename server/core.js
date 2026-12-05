@@ -579,6 +579,7 @@ function snapshot(w, uid, account) {
     inviteCode: w.type === "private" ? w.code : null,
     country: w.country,
     startingDivision: w.startingDivision,
+    mode: w.mode,
     season: w.season,
     round: w.round,
     roundsPlayed: w.roundsPlayed,

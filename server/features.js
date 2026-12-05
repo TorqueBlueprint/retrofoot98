@@ -131,7 +131,7 @@ function afterLeagueRound(w, results, pre) {
     m.rep = clamp(m.rep + d, 0, 100);
     if (m.offer && m.offer.expires <= w.roundsPlayed) { careerEvent(w, m, `A proposta do ${core.club(w, m.offer.clubId)?.name} expirou`); m.offer = null; }
     // dismissal
-    if (m.played >= 6 && m.rep <= 18 && m.firedSeason !== w.season) {
+    if (w.mode !== 'free' && m.played >= 6 && m.rep <= 18 && m.firedSeason !== w.season) {
       const options = w.clubs.filter(c => c.div === 4 && !w.members.some(x => x.clubId === c.id)).sort((a, b) => teamStrength(a) - teamStrength(b));
       if (options.length) {
         const next = options[0];

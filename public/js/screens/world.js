@@ -33,6 +33,7 @@ register('opcoes', {
       ${host ? `<form class="row" data-form="coach-add" style="margin-top:12px"><input name="name" required minlength="3" maxlength="24" placeholder="Nome do amigo" class="grow"><button class="btn" ${live || coaches.length >= 8 ? 'disabled' : ''}>Juntar amigo</button></form>` : ''}`) : '';
     return head('Opções', esc(w.name)) +
       `<div class="cols">${panel('Visualização dos jogos', `<div class="stack"><div class="seg">${[['3d', 'Estádio 3D'], ['2d', 'Campo 2D (mais leve)']].map(([k, l]) => `<button class="${view === k ? 'on' : ''}" data-act="view-mode" data-v="${k}">${l}</button>`).join('')}</div><p class="muted">O 3D precisa de uma placa gráfica razoável. Em computadores antigos ou telemóveis o 2D é mais fluido. Esta opção fica guardada neste navegador.</p>
+         <button class="btn small" data-act="tutorial-restart">Repetir o tutorial</button>
         <label class="check"><input type="checkbox" data-change="menu3d" ${localStorage.getItem('rf14-no3d') === '1' ? '' : 'checked'}> Estádio 3D no fundo do menu principal</label></div>`)}
       ${panel('Regras deste mundo', `<div class="stack">
         ${speedSlider()}<p class="muted">Também se muda durante o jogo, na barra por cima do campo. 1x é o tempo real dos jogadores; 2x a 3x é o normal.</p>
