@@ -34,7 +34,7 @@ Não precisa de instalar mais nada (o jogo não tem dependências externas; o mo
 - Bancadas com público (que salta nos golos), placard, publicidade fictícia e torres de iluminação.
 - Câmaras: **TV** (como nas transmissões), **Alto**, **Baliza** e **Perto**. O nome de quem tem a bola aparece por cima dele.
 - **Barra de velocidade** por cima do campo: arrasta para os lados (0,5x a 6x). Só o criador do mundo a mexe.
-- **Câmara lenta automática nos remates**: o remate, a defesa ou o golo são mostrados quase em tempo real, mesmo com o jogo rápido. A bola deixa um rasto quando viaja e aparece maior quando a câmara está longe.
+- **Câmara lenta automática nos remates**: o remate, a defesa ou o golo são mostrados quase em tempo real, mesmo com o jogo rápido. A bola aparece maior quando a câmara está longe.
 - Quando a bola sai, entra na baliza ou é defendida para canto, faz o trajeto completo antes da reposição.
 - O público mexe-se: braços, saltos e acenos, e explode nos golos.
 - O servidor continua a mandar em tudo: o 3D desenha exatamente as posições do motor de jogo, por isso todos os treinadores veem o mesmo lance.

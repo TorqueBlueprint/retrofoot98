@@ -291,22 +291,6 @@ export function createStadium3D(container, opts = {}) {
   // amber ring under the player with the ball (helps to follow the play from the TV camera)
   const ring = new THREE.Mesh(new THREE.RingGeometry(0.55, 0.75, 28), new THREE.MeshBasicMaterial({ color: 0xffb400, transparent: true, opacity: 0.85, depthWrite: false }));
   ring.rotation.x = -Math.PI / 2; ring.position.y = 0.02; ring.visible = false; scene.add(ring);
-  // ball trail: a fading line of dots behind the ball when it travels (passes, crosses and shots)
-  const TRAIL = 18, trailPts = [];
-  const trail = new THREE.InstancedMesh(new THREE.SphereGeometry(0.09, 8, 6), new THREE.MeshBasicMaterial({ color: 0xfff6d8, transparent: true, opacity: 0.55, depthWrite: false }), TRAIL);
-  trail.frustumCulled = false; scene.add(trail);
-  const tm = new THREE.Matrix4(), tq = new THREE.Quaternion(), ts = new THREE.Vector3();
-  function updateTrail(pos, free) {
-    if (free) trailPts.unshift(pos.clone()); else trailPts.length = 0;
-    if (trailPts.length > TRAIL) trailPts.length = TRAIL;
-    const k = ball.scale.x;
-    for (let i = 0; i < TRAIL; i++) {
-      const p = trailPts[i];
-      if (!p || i === 0) { tm.makeScale(0, 0, 0); trail.setMatrixAt(i, tm); continue; }
-      ts.setScalar(k * (1 - i / TRAIL)); tm.compose(p, tq, ts); trail.setMatrixAt(i, tm);
-    }
-    trail.instanceMatrix.needsUpdate = true;
-  }
 
   // players
   const playersReady = loadPlayer().then(asset => {
@@ -437,7 +421,6 @@ export function createStadium3D(container, opts = {}) {
     if (st.prevBall) { ballV.copy(newPos).sub(st.prevBall).divideScalar(Math.max(dt, 0.001)); }
     const ballSpeed = ballV.length();
     ball.position.copy(newPos); ball.rotation.z -= ballV.x * dt * 3; ball.rotation.x += ballV.z * dt * 3;
-    updateTrail(newPos, owner < 0);
     blob.position.set(newPos.x, 0.012, newPos.z); blob.scale.setScalar(1 + bz * 0.25); blob.material.opacity = clamp(0.38 - bz * 0.05, 0.1, 0.38);
     st.prevBall = (st.prevBall || new THREE.Vector3()).copy(newPos);
     // players
