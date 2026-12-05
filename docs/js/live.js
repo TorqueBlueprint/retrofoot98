@@ -335,14 +335,15 @@ function onFrame(f) {
     if (L.kind === '3d' && f.owner && L.view?.project) {
       const p = L.view.project(f.bx, f.by, 2.5);
       lab.hidden = !p.visible; lab.style.left = p.x + 'px'; lab.style.top = p.y + 'px';
-      const txt = `${f.owner.n}. ${f.owner.nm}`; if (lab.textContent !== txt) lab.textContent = txt;
+      // the yellow card shows next to the name (only here or on a clicked player, not floating all the time)
+      const html = `${(f.owner.yc | 0) > 0 ? '<i class="card-y" title="Cartão amarelo"></i> ' : ''}${esc(`${f.owner.n}. ${f.owner.nm}`)}`; if (lab.dataset.html !== html) { lab.innerHTML = html; lab.dataset.html = html; }
     } else lab.hidden = true;
   }
   if (L.kind === '3d') drawMarks(); else { const pm = document.getElementById('pMarks'); if (pm && pm.innerHTML) pm.innerHTML = ''; }
   if (running) refreshEvents(m);
   if (L.kind === '3d' && (L.radarTick = (L.radarTick || 0) + 1) % 2 === 0) drawRadar();
 }
-// V14.4: over the 3D players — a yellow card above booked players, and the name of the players you click
+// V14.4: over the 3D players — the name (and yellow card, if booked) of the players you click
 L.pinned = L.pinned || new Set();
 function drawMarks() {
   const box = document.getElementById('pMarks'); const v = L.view;
@@ -352,7 +353,7 @@ function drawMarks() {
   snap.players.forEach((q, i) => {
     const r = ros[i]; if (!q || !r || r.off) return;
     const yc = (r.yc | 0) > 0, pin = L.pinned.has(r.id);
-    if (!yc && !pin) return;
+    if (!pin) return; // only players you clicked (the ball carrier already has his own label)
     const p = v.project(q[0], q[1], 2.35); if (!p.visible) return;
     want.set(r.id, { x: p.x, y: p.y, yc, pin, txt: `${r.n}. ${r.nm}` });
   });

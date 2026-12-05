@@ -263,7 +263,7 @@ tr.sel td { background: rgba(255, 180, 0, 0.16); }
 .stage-tools { display: flex; gap: 6px; flex-wrap: wrap; align-items: center; justify-content: flex-end; margin-top: 8px; }
 .stage-tools .speed.compact { margin-right: auto; }
 .stage-tools .seg { background: rgba(9, 16, 28, 0.85); }
-.owner-label { position: absolute; z-index: 2; transform: translate(-50%, -100%); background: rgba(9, 16, 28, 0.85); border-left: 3px solid var(--amber); padding: 1px 7px; font-size: 0.8rem; font-weight: 600; white-space: nowrap; pointer-events: none; }
+.owner-label { position: absolute; z-index: 2; display: flex; align-items: center; gap: 4px; transform: translate(-50%, -100%); background: rgba(9, 16, 28, 0.85); border-left: 3px solid var(--amber); padding: 1px 7px; font-size: 0.8rem; font-weight: 600; white-space: nowrap; pointer-events: none; }
 .moment { position: absolute; left: 50%; top: 9%; transform: translateX(-50%) scale(0.9); font-family: var(--head); font-weight: 800; font-size: clamp(1.6rem, 4.2vw, 3.2rem); color: var(--chalk); text-shadow: 0 4px 0 rgba(0, 0, 0, 0.45); opacity: 0; pointer-events: none; z-index: 4; text-align: center; line-height: 0.95; }
 .moment small { display: block; font-size: 0.35em; font-weight: 600; color: var(--amber); }
 .moment.show { animation: momentIn 2.6s ease forwards; }
