@@ -33,7 +33,19 @@ function loadPlayer() {
     const clips = {}; for (const a of g.animations) clips[a.name] = a;
     // extra Mixamo moves (pass, strike, strafes, jog backwards, fall, keeper kicks and throws, celebrations)
     for (const c of extra) { try { clips[c.name] = THREE.AnimationClip.parse(c); } catch (e) { console.warn('animação', c.name, e); } }
-    let base = null; g.scene.traverse(o => { if (o.isMesh && !base) base = o.material; });
+    let base = null; g.scene.traverse(o => {
+      if (!o.isMesh) return;
+      if (!base) base = o.material;
+      // V14.4: bind-pose height of each vertex (0 = feet, 1 = top of the head) — tells socks, shorts, shirt and head apart
+      const pos = o.geometry.attributes.position; let y0 = Infinity, y1 = -Infinity;
+      for (let k = 0; k < pos.count; k++) { const y = pos.getY(k); if (y < y0) y0 = y; if (y > y1) y1 = y; }
+      const h = new Float32Array(pos.count); for (let k = 0; k < pos.count; k++) h[k] = (pos.getY(k) - y0) / (y1 - y0);
+      o.geometry.setAttribute('aH', new THREE.BufferAttribute(h, 1));
+      // distance from the body's centre line, sideways (hands are at the ends of the T-pose arms: gloves)
+      let xm = 0; for (let k = 0; k < pos.count; k++) xm = Math.max(xm, Math.abs(pos.getX(k)));
+      const ax = new Float32Array(pos.count); for (let k = 0; k < pos.count; k++) ax[k] = Math.abs(pos.getX(k)) / xm;
+      o.geometry.setAttribute('aX', new THREE.BufferAttribute(ax, 1));
+    });
     const box = new THREE.Box3().setFromObject(g.scene);
     return { scene: g.scene, clips, base, scale: 1.8 / (box.max.y - box.min.y) };
   });
@@ -56,6 +68,82 @@ function kitMaterial(base, hex) {
   m.customProgramCacheKey = () => 'kit' + hex;
   kitCache.set(key, m);
   return m;
+}
+
+// V14.4: each player is unique — real shirt number on the back, shirt/shorts/socks colours, skin tone, hair colour.
+// The model's texture atlas: the "7" on the back sits in NUM_RECT; the right half of the atlas is hair.
+const NUM_RECT = new THREE.Vector4(250 / 1024, 700 / 1024, 66 / 1024, 132 / 1024); // name on top, number below
+const SKIN = [1.0, 0.93, 0.84, 0.74, 0.62, 0.5, 0.4];          // multipliers of the texture's skin
+const SKIN_W = [22, 20, 18, 14, 11, 9, 6];                        // how common each tone is
+const HAIR = ['#1b1512', '#2c1d14', '#4a3020', '#6b4a2e', '#a07a4a', '#c9a45f', '#7a3a1f', '#9a9590'];
+const HAIR_W = [26, 24, 16, 10, 6, 5, 3, 0];
+const BOOTS = ['#151515', '#151515', '#f2f2f2', '#d42a2a', '#1f5fd1', '#ff7a1a', '#c7c9cc', '#e7e23a', '#1d1d1d'];
+const hash32 = str => { let h = 2166136261; for (const ch of String(str)) { h ^= ch.charCodeAt(0); h = Math.imul(h, 16777619); } return h >>> 0; };
+const pickW = (r, w) => { const t = w.reduce((a, b) => a + b, 0); let x = r * t; for (let i = 0; i < w.length; i++) { x -= w[i]; if (x < 0) return i; } return 0; };
+const luma = hex => { const v = parseInt(String(hex).replace('#', '').padEnd(6, '0').slice(0, 6), 16); return (0.3 * (v >> 16 & 255) + 0.59 * (v >> 8 & 255) + 0.11 * (v & 255)) / 255; }; // perceived (sRGB) brightness
+function numberTexture(n, name) {
+  const cv = document.createElement('canvas'); cv.width = 128; cv.height = 256;
+  const g = cv.getContext('2d'); g.fillStyle = '#000'; g.fillRect(0, 0, 128, 256);
+  g.fillStyle = '#fff'; g.textAlign = 'center'; g.textBaseline = 'middle';
+  const FONT = '"Barlow Condensed", "Arial Narrow", "Roboto Condensed", Arial, sans-serif';
+  // surname above the number, squeezed to fit the shoulders
+  const nm = String(name || '').toUpperCase().slice(0, 14);
+  if (nm) { g.font = `700 30px ${FONT}`; const w = g.measureText(nm).width, k = Math.min(1, 116 / Math.max(1, w)); g.save(); g.translate(64, 30); g.scale(k, 1); g.fillText(nm, 0, 0); g.restore(); }
+  const txt = String(n ?? '');
+  g.font = `800 ${txt.length > 1 ? 150 : 168}px ${FONT}`;
+  if (txt.length > 1) { g.save(); g.scale(0.78, 1); g.fillText(txt, 64 / 0.78, 158); g.restore(); } else g.fillText(txt, 64, 158);
+  const t = new THREE.CanvasTexture(cv); t.flipY = false; t.anisotropy = 4; return t;
+}
+function playerMaterial(base, kit) {
+  const m = base.clone();
+  const U = {
+    shirtC: { value: new THREE.Color(kit.shirt) }, shortsC: { value: new THREE.Color(kit.shorts) }, socksC: { value: new THREE.Color(kit.socks) },
+    numC: { value: new THREE.Color(luma(kit.shirt) > 0.5 ? '#141414' : '#f5f5f5') }, numOn: { value: kit.numbers === false ? 0 : 1 },
+    numTex: { value: null }, numRect: { value: NUM_RECT }, skinMul: { value: 1 }, hairC: { value: new THREE.Color(HAIR[1]) },
+    bootC: { value: new THREE.Color(BOOTS[0]) }, gloveC: { value: new THREE.Color(kit.gloves || '#000') }, gloves: { value: kit.gloves ? 1 : 0 }
+  };
+  m.userData.look = U;
+  m.onBeforeCompile = sh => {
+    Object.assign(sh.uniforms, U);
+    sh.vertexShader = 'attribute float aH, aX;\nvarying float vH, vX;\n' + sh.vertexShader.replace('#include <begin_vertex>', '#include <begin_vertex>\n  vH = aH; vX = aX;');
+    sh.fragmentShader = 'uniform vec3 shirtC, shortsC, socksC, numC, hairC, bootC, gloveC;\nuniform float skinMul, numOn, gloves;\nuniform vec4 numRect;\nuniform sampler2D numTex;\nvarying float vH, vX;\n' +
+      sh.fragmentShader.replace('#include <map_fragment>', `#include <map_fragment>
+      {
+        vec3 cc = diffuseColor.rgb; vec2 uv = vMapUv;
+        float mx = max(cc.r, max(cc.g, cc.b)), mn = min(cc.r, min(cc.g, cc.b));
+        if (uv.x > 0.5) {
+          // hair: keep the strands' light and dark, change the colour
+          float L = dot(cc, vec3(.3, .59, .11));
+          diffuseColor.rgb = hairC * clamp(L * 3.4, 0.25, 1.5);
+        } else {
+          // kit: white, unsaturated texels below the neck (never the eyes)
+          float kit = smoothstep(.14, .04, mx - mn) * smoothstep(.22, .45, mx) * (1. - step(.845, vH));
+          vec3 kc = vH < .30 ? socksC : (vH < .535 ? shortsC : shirtC);
+          vec2 nuv = (uv - numRect.xy) / numRect.zw;
+          float inNum = step(0., nuv.x) * step(nuv.x, 1.) * step(0., nuv.y) * step(nuv.y, 1.) * step(.6, vH);
+          kit = max(kit, inNum); mx = mix(mx, .82, inNum);             // erase the model's own "7"
+          vec3 col = mix(cc, kc * min(1., mx * 1.3), kit);
+          if (numOn > .5) col = mix(col, numC, inNum * texture2D(numTex, nuv).r);
+          // skin: warm, saturated texels that are not kit
+          float skin = step(cc.b + .015, cc.g) * step(cc.g, cc.r + .01) * smoothstep(.05, .14, mx - mn) * (1. - kit);
+          col = mix(col, col * vec3(skinMul, skinMul * .965, skinMul * .93), skin);
+          // goalkeeper gloves: the hands at the end of the arms
+          float hand = smoothstep(.775, .80, vX) * step(.7, vH) * gloves;
+          col = mix(col, gloveC * (.55 + .6 * mx), hand);
+          // boots: the feet keep their shading, in each player's boot colour
+          float foot = (1. - smoothstep(.045, .06, vH)) * (1. - kit);
+          col = mix(col, bootC * clamp(.35 + mx * 1.1, .2, 1.3), foot * .9);
+          diffuseColor.rgb = col;
+        }
+      }`);
+  };
+  m.customProgramCacheKey = () => 'player-look-v1';
+  return m;
+}
+/** Stable look of a player from his id: skin tone, hair colour, height and build. */
+function lookOf(id) {
+  const h = hash32(id || 'x'), r = k => ((h >>> (k * 5)) & 1023) / 1024;
+  return { skin: SKIN[pickW(r(0), SKIN_W)], hair: HAIR[pickW(r(1), HAIR_W)], height: 0.965 + r(2) * 0.1, build: 0.96 + r(3) * 0.09, boots: BOOTS[Math.floor(r(4) * BOOTS.length) % BOOTS.length] };
 }
 
 // ---------------------------------------------------------------- textures drawn on canvas
@@ -336,16 +424,16 @@ export function createStadium3D(container, opts = {}) {
   // players
   const playersReady = loadPlayer().then(asset => {
     if (!st.alive) return;
-    const mats = {
-      home: kitMaterial(asset.base, colors.home[0]), away: kitMaterial(asset.base, colors.away[0]),
-      gkHome: kitMaterial(asset.base, '#e9d23a'), gkAway: kitMaterial(asset.base, '#2bb673')
-    };
+    // shorts: the club's second colour when it reads well against the shirt, otherwise a darker shirt colour
+    const kitOf = c => { const a = new THREE.Color(c[0]), b = new THREE.Color(c[1] || c[0]); const far = Math.abs(luma(c[0]) - luma(c[1] || c[0])) > 0.18 || a.distanceTo?.(b) > 0.5;
+      return { shirt: c[0], shorts: far ? (c[1] || c[0]) : '#' + a.clone().multiplyScalar(0.55).getHexString(), socks: c[0] }; };
+    const kits = [kitOf(colors.home), kitOf(colors.away)], gkKits = [{ shirt: '#e9d23a', shorts: '#1d1d1d', socks: '#e9d23a', gloves: '#f4f4f4' }, { shirt: '#2bb673', shorts: '#1d1d1d', socks: '#2bb673', gloves: '#f4f4f4' }];
     for (let i = 0; i < 22; i++) {
       const side = i < 11 ? 0 : 1;
       const model = cloneSkinned(asset.scene);
       model.scale.setScalar(asset.scale);
       const gk = i === 0 || i === 11;
-      const mat = gk ? (side ? mats.gkAway : mats.gkHome) : side ? mats.away : mats.home;
+      const mat = playerMaterial(asset.base, gk ? gkKits[side] : kits[side]);
       model.traverse(o => { if (o.isMesh) { o.material = mat; o.castShadow = true; o.frustumCulled = false; } });
       const holder = new THREE.Group(); holder.add(model); scene.add(holder);
       const mixer = new THREE.AnimationMixer(model);
@@ -353,17 +441,20 @@ export function createStadium3D(container, opts = {}) {
       for (const n of ONE_SHOTS) if (A[n]) { A[n].setLoop(THREE.LoopOnce, 1); A[n].clampWhenFinished = true; }
       const idle = gk ? 'Goalkeeper_Idle' : 'Breathing_Idle';
       A[idle].play(); mixer.update(Math.random() * 3);
-      st.players.push({ i, side, gk, holder, mixer, A, cur: idle, busy: 0, pos: new THREE.Vector3(), vel: new THREE.Vector3(), seen: false, yaw: side ? -Math.PI / 2 : Math.PI / 2, demo: null });
+      st.players.push({ i, side, gk, holder, model, mat, baseScale: asset.scale, lookKey: '', mixer, A, cur: idle, busy: 0, pos: new THREE.Vector3(), vel: new THREE.Vector3(), seen: false, yaw: side ? -Math.PI / 2 : Math.PI / 2, demo: null });
     }
     // officials: referee and two assistant referees (black kit, yellow if a team already plays in a dark kit)
     if (!opts.demo) {
       const lum = h => { const c = new THREE.Color(h); return 0.3 * c.r + 0.59 * c.g + 0.11 * c.b; };
       const refHex = Math.min(lum(colors.home[0]), lum(colors.away[0])) < 0.18 ? '#f0c419' : '#161616';
-      const refMat = kitMaterial(asset.base, refHex);
+      const refKit = { shirt: refHex, shorts: '#141414', socks: refHex, numbers: false };
       const flagMats = [new THREE.MeshBasicMaterial({ color: 0xffd400, side: THREE.DoubleSide }), new THREE.MeshBasicMaterial({ color: 0xe02020, side: THREE.DoubleSide })];
       ['ref', 'ar1', 'ar2'].forEach((role, k) => {
         const model = cloneSkinned(asset.scene);
         model.scale.setScalar(asset.scale);
+        const refMat = playerMaterial(asset.base, refKit), lk = lookOf(role + (opts.names || []).join());
+        refMat.userData.look.skinMul.value = lk.skin; refMat.userData.look.hairC.value.set(lk.hair); refMat.userData.look.bootC.value.set('#151515');
+        model.scale.set(asset.scale * lk.build, asset.scale * lk.height, asset.scale * lk.build);
         model.traverse(o => { if (o.isMesh) { o.material = refMat; o.castShadow = true; o.frustumCulled = false; } });
         const holder = new THREE.Group(); holder.add(model); scene.add(holder);
         if (role !== 'ref') { // the flag, held at the side
@@ -386,6 +477,7 @@ export function createStadium3D(container, opts = {}) {
       });
     }
     st.ready = true;
+    applyLooks();
     if (opts.demo) setupDemo();
   }).catch(e => { console.warn('3D: modelo dos jogadores indisponível', e); st.failed = true; opts.onError?.(e); });
 
@@ -405,10 +497,23 @@ export function createStadium3D(container, opts = {}) {
     return true;
   }
 
+  // each player gets his own number, skin, hair and size (re-applied when a substitute comes on)
+  function applyLooks() {
+    st.players.forEach((p, i) => {
+      const r = st.roster?.[i], key = r ? `${r.id}:${r.n}:${r.nm}` : `i${i}`;
+      if (!p.mat || p.lookKey === key) return;
+      p.lookKey = key;
+      const lk = lookOf(r?.id || `${opts.names?.[p.side] || ''}#${i}`), U = p.mat.userData.look;
+      U.numTex.value?.dispose(); U.numTex.value = numberTexture(r?.n ?? (p.gk ? 1 : (i % 11) + 1), r?.nm);
+      U.skinMul.value = lk.skin; U.hairC.value.set(lk.hair); U.bootC.value.set(lk.boots);
+      p.model.scale.set(p.baseScale * lk.build, p.baseScale * lk.height, p.baseScale * lk.build);
+    });
+  }
+
   // ---------------------------------------------------------------- frames from the server
   function push(data) {
     if (!data) return;
-    if (data.roster?.length) st.roster = data.roster;
+    if (data.roster?.length) { st.roster = data.roster; applyLooks(); }
     if (data.hz) st.hz = data.hz;
     if (data.phase) st.phase = data.phase;
     for (const mo of data.moments || []) if (!st.moments.some(x => x.tick === mo.tick && x.text === mo.text)) st.moments.push(mo);
