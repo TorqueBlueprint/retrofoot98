@@ -411,7 +411,7 @@ tr.sel td { background: rgba(255, 180, 0, 0.16); }
 .mini-table .up { color: var(--turf); font-size: .8em; }
 .mini-table .down { color: var(--red); font-size: .8em; }
 .round-summary .final-score { margin: 10px 0 4px; }
-/* V14.4 · tactic board arrows (CM 03/04) */
+/* V14.4 · tactic board arrows */
 .arrow-wrap { display: grid; grid-template-columns: minmax(220px, 340px) 1fr; gap: 18px; align-items: start; padding: 12px 14px; }
 .arrow-board { touch-action: none; user-select: none; }
 .arrow-board .dot { touch-action: none; }

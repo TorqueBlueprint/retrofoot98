@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 'use strict';
-// Ferramenta de patches RetroFoot (estilo editor do Elifoot).
+// Ferramenta de patches RetroFoot.
 //   node tools/patch.js modelo [PT|BR|EN|ES|IT|DE|FR]   → cria patches/modelo-PT.json com todos os clubes e plantéis fictícios
 //   node tools/patch.js validar                           → verifica data/patch.json
 //   node tools/patch.js aplicar "Nome do mundo"           → aplica data/patch.json a um mundo já existente (com o servidor PARADO)

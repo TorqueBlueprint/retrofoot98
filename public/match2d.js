@@ -1,4 +1,4 @@
-/* RetroFoot '98 · Ecrã de jogo 2D estilo CM 03/04 (V13)
+/* RetroFoot '98 · Ecrã de jogo 2D (V13)
  * Desenha exatamente as posições calculadas pelo motor do servidor.
  * Recebe "frames" compactos e reproduz com um pequeno atraso (buffer)
  * para que a imagem seja fluida mesmo com uma ligação instável.
@@ -59,7 +59,7 @@
       const w = canvas.width, h = canvas.height;
       S = w / (W + 2 * M); OX = 0; OY = 0;
       ctx.fillStyle = '#2f6b2f'; ctx.fillRect(0, 0, w, h);
-      // mowing stripes, CM 03/04 style
+      // mowing stripes
       const stripes = 14;
       for (let i = 0; i < stripes; i++) { ctx.fillStyle = i % 2 ? '#3a7d37' : '#367534'; ctx.fillRect(px(i * W / stripes), py(0), W / stripes * S + 1, H * S); }
       ctx.strokeStyle = 'rgba(255,255,255,.9)'; ctx.lineWidth = Math.max(1.2, S * 0.14);

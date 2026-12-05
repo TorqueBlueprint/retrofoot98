@@ -8,8 +8,8 @@
  * instruções da equipa. Os golos nascem do que acontece no campo.
  *
  * Tempo: 1 tick = 0,1 s de jogo simulado. O relógio do jogo corre
- * CLOCK vezes mais depressa do que a simulação (como no CM 03/04,
- * um jogo de 90 minutos vê-se em poucos minutos).
+ * CLOCK vezes mais depressa do que a simulação (um jogo de
+ * 90 minutos vê-se em poucos minutos).
  *
  * O estado é 100% serializável (JSON) e usa um gerador aleatório
  * com semente, para que uma partida possa ser retomada após reiniciar
@@ -162,7 +162,7 @@ function shapeTarget(e, p, ballF, ballFY, inPoss, offLine) {
     if (p.ins?.run > 0 && p.pos !== 'D') tx += 0.04;
     const spread = t.width === 'Largo' ? 1.38 : t.width === 'Estreito' ? 0.95 : 1.2;
     ty = 0.5 + (p.sy - 0.5) * spread + (ballFY - 0.5) * 0.18;
-    // tactic-board arrows (CM 03/04): forward/back and to the sides when the team has the ball
+    // tactic-board arrows: forward/back and to the sides when the team has the ball
     if (p.ins?.mx) tx += p.ins.mx * 0.07;
     if (p.ins?.my) ty += p.ins.my * 0.1;
     tx = Math.min(tx, Math.max(offLine - 0.01, ballF - 0.02));

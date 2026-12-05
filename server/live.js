@@ -15,7 +15,7 @@ const memberTeam = (w, tid) => w.members.some(m => m.clubId === tid);
 // Playback speed: 1 = one simulated second per real second. 90 minutes = 270 simulated seconds.
 const speed = () => clamp(Number(process.env.MATCH_SPEED || 3), 0.25, 100);
 const TICK_HZ = 1 / engine.DT; // 10 engine ticks per simulated second
-// Quick mode (Elifoot style): the whole round is played in ~15 s, without half-time or injury pauses.
+// Quick mode: the whole round is played in ~15 s, without half-time or injury pauses.
 const QUICK_SPEED = 26;
 // V14: each world chooses how fast the matches are shown (cinema is best to enjoy the 3D view).
 const SPEEDS = { cinema: 1.5, rapido: 5 };

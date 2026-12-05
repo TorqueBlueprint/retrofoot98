@@ -119,7 +119,7 @@ function tacDraft() {
   }
   return d;
 }
-// V14.4: tactic board with CM 03/04 style arrows (where each player moves when the team has the ball)
+// V14.4: tactic board with arrows (where each player moves when the team has the ball)
 const AR_X = 12, AR_Y = 8; // board % per arrow step (sideways, forward)
 function arrowBoardHTML(t, d, lock) {
   const spots = boardSpots(t, { lineup: t.lineup, formation: t.formation });
@@ -203,7 +203,7 @@ register('tatica', {
     const rowSel = (pid, key, list, val) => `<select data-change="ins" data-id="${pid}" data-key="${key}" ${lock ? 'disabled' : ''}>${list.map(([v, l]) => `<option value="${v}" ${String(val) === String(v) ? 'selected' : ''}>${l}</option>`).join('')}</select>`;
     const players = `<div class="table-wrap"><table><thead><tr><th>Jogador</th><th>Pos.</th><th>Subir no ataque</th><th>Rematar</th><th>Fica atrás</th><th>Homem a homem</th></tr></thead><tbody>${xi.filter(p => p.pos !== 'G').map(p => { const v = ins[p.id] || {}; return `<tr><td>${esc(p.name)}</td><td>${posChip(p)}</td><td>${rowSel(p.id, 'run', [[-1, 'Menos'], [0, 'Normal'], [1, 'Mais']], v.run || 0)}</td><td>${rowSel(p.id, 'shoot', [[-1, 'Menos'], [0, 'Normal'], [1, 'Mais']], v.shoot || 0)}</td><td><input type="checkbox" data-change="ins" data-id="${p.id}" data-key="stay" ${v.stay ? 'checked' : ''} ${lock ? 'disabled' : ''}></td><td><input type="checkbox" data-change="ins" data-id="${p.id}" data-key="mark" ${v.mark ? 'checked' : ''} ${lock ? 'disabled' : ''}></td></tr>`; }).join('')}</tbody></table></div>`;
     return head('Tática', 'Instruções de equipa, por jogador, bolas paradas e plano B. A formação e a mentalidade estão no Plantel.', `<button class="btn primary" data-act="save-tactics" ${lock ? 'disabled' : ''}>Guardar tática</button>`) +
-      panel('Movimentos no ataque (setas)', arrowBoardHTML(t, d, lock) + '<p class="muted" style="padding:0 14px 12px">Como no CM 03/04: a seta mostra para onde o jogador vai quando a tua equipa tem a bola. Para cima sobe, para baixo recua, para os lados abre. Carrega em Guardar tática no fim.</p>') +
+      panel('Movimentos no ataque (setas)', arrowBoardHTML(t, d, lock) + '<p class="muted" style="padding:0 14px 12px">A seta mostra para onde o jogador vai quando a tua equipa tem a bola. Para cima sobe, para baixo recua, para os lados abre. Carrega em Guardar tática no fim.</p>') +
       `<div class="cols">${panel('Instruções de equipa', `<div class="stack">${team}</div>`)}<div>${panel('Bolas paradas', setp)}${panel('Plano B', plan)}</div></div>` + panel('Instruções por jogador', players + '<p class="muted" style="padding:10px 14px">Homem a homem: segue o avançado mais perigoso do adversário (máximo de 2 jogadores).</p>', '', true);
   }
 });

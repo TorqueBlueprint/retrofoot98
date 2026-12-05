@@ -28,7 +28,7 @@ function setAdvanced(t, body) {
       if (!ids.has(pid) || !v) continue;
       const run = Math.max(-1, Math.min(1, Number(v.run) | 0)), shoot = Math.max(-1, Math.min(1, Number(v.shoot) | 0));
       const mark = !!v.mark && markers < 2, stay = !!v.stay;
-      // V14.4: CM 03/04 arrows — where the player moves when the team has the ball (steps: forward/back, left/right)
+      // V14.4: tactic-board arrows — where the player moves when the team has the ball (steps: forward/back, left/right)
       const mx = Math.max(-2, Math.min(2, Math.round(Number(v.mx) || 0))), my = Math.max(-2, Math.min(2, Math.round(Number(v.my) || 0)));
       if (mark) markers++;
       if (run || shoot || mark || stay || mx || my) ins[pid] = { run: stay ? Math.min(0, run) : run, shoot, mark, stay, mx, my };

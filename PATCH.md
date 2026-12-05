@@ -1,4 +1,4 @@
-# Patches de nomes (estilo editor do Elifoot)
+# Patches de nomes
 
 A base de dados do RetroFoot é **100% fictícia**: nenhum jogador tem o nome de um futebolista real.
 O gerador evita até coincidências com nomes de jogadores conhecidos (guarda apenas uma "impressão digital" desses nomes em `data/nomes-reservados.json`, não os nomes).
@@ -66,4 +66,4 @@ Mantém os jogadores (força, contratos, valores) e troca só os nomes, posiçã
 
 ## Nota legal
 
-O patch é teu e fica na tua instalação. Se partilhares o jogo, partilha-o **sem** o `data/patch.json` (a base fictícia não tem problemas de direitos). Os patches com nomes reais são da responsabilidade de quem os cria, tal como acontecia com os patches do Elifoot.
+O patch é teu e fica na tua instalação. Se partilhares o jogo, partilha-o **sem** o `data/patch.json` (a base fictícia não tem problemas de direitos). Os patches com nomes reais são da responsabilidade de quem os cria.

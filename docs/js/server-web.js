@@ -827,8 +827,8 @@ module.exports = {
  * instruções da equipa. Os golos nascem do que acontece no campo.
  *
  * Tempo: 1 tick = 0,1 s de jogo simulado. O relógio do jogo corre
- * CLOCK vezes mais depressa do que a simulação (como no CM 03/04,
- * um jogo de 90 minutos vê-se em poucos minutos).
+ * CLOCK vezes mais depressa do que a simulação (um jogo de
+ * 90 minutos vê-se em poucos minutos).
  *
  * O estado é 100% serializável (JSON) e usa um gerador aleatório
  * com semente, para que uma partida possa ser retomada após reiniciar
@@ -981,7 +981,7 @@ function shapeTarget(e, p, ballF, ballFY, inPoss, offLine) {
     if (p.ins?.run > 0 && p.pos !== 'D') tx += 0.04;
     const spread = t.width === 'Largo' ? 1.38 : t.width === 'Estreito' ? 0.95 : 1.2;
     ty = 0.5 + (p.sy - 0.5) * spread + (ballFY - 0.5) * 0.18;
-    // tactic-board arrows (CM 03/04): forward/back and to the sides when the team has the ball
+    // tactic-board arrows: forward/back and to the sides when the team has the ball
     if (p.ins?.mx) tx += p.ins.mx * 0.07;
     if (p.ins?.my) ty += p.ins.my * 0.1;
     tx = Math.min(tx, Math.max(offLine - 0.01, ballF - 0.02));
@@ -2920,7 +2920,7 @@ const memberTeam = (w, tid) => w.members.some(m => m.clubId === tid);
 // Playback speed: 1 = one simulated second per real second. 90 minutes = 270 simulated seconds.
 const speed = () => clamp(Number(process.env.MATCH_SPEED || 3), 0.25, 100);
 const TICK_HZ = 1 / engine.DT; // 10 engine ticks per simulated second
-// Quick mode (Elifoot style): the whole round is played in ~15 s, without half-time or injury pauses.
+// Quick mode: the whole round is played in ~15 s, without half-time or injury pauses.
 const QUICK_SPEED = 26;
 // V14: each world chooses how fast the matches are shown (cinema is best to enjoy the 3D view).
 const SPEEDS = { cinema: 1.5, rapido: 5 };
@@ -3430,7 +3430,7 @@ module.exports = { CLAUSE, clauseOf, setClause, payClause, createAuction, bid, s
 },
 "server/names.js": function (module, exports, require, __dirname, __filename) {
 'use strict';
-// Fictional names + editable patch (Elifoot-style).
+// Fictional names + editable patch.
 // The default database contains NO real players. A patch file (data/patch.json)
 // can rename clubs and list squads; it is the user's own responsibility.
 const fs = require('node:fs');
@@ -3682,7 +3682,7 @@ function setAdvanced(t, body) {
       if (!ids.has(pid) || !v) continue;
       const run = Math.max(-1, Math.min(1, Number(v.run) | 0)), shoot = Math.max(-1, Math.min(1, Number(v.shoot) | 0));
       const mark = !!v.mark && markers < 2, stay = !!v.stay;
-      // V14.4: CM 03/04 arrows — where the player moves when the team has the ball (steps: forward/back, left/right)
+      // V14.4: tactic-board arrows — where the player moves when the team has the ball (steps: forward/back, left/right)
       const mx = Math.max(-2, Math.min(2, Math.round(Number(v.mx) || 0))), my = Math.max(-2, Math.min(2, Math.round(Number(v.my) || 0)));
       if (mark) markers++;
       if (run || shoot || mark || stay || mx || my) ins[pid] = { run: stay ? Math.min(0, run) : run, shoot, mark, stay, mx, my };

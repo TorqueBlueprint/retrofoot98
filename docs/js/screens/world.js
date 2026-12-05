@@ -37,7 +37,7 @@ register('opcoes', {
         <label class="check"><input type="checkbox" data-change="menu3d" ${localStorage.getItem('rf14-no3d') === '1' ? '' : 'checked'}> Estádio 3D no fundo do menu principal</label></div>`)}
       ${panel('Regras deste mundo', `<div class="stack">
         ${speedSlider()}<p class="muted">Também se muda durante o jogo, na barra por cima do campo. 1x é o tempo real dos jogadores; 2x a 3x é o normal.</p>
-        <label class="check"><input type="checkbox" data-change="opt-quick" ${w.quick ? 'checked' : ''} ${!host || live ? 'disabled' : ''}> Modo rápido estilo Elifoot (só resultados, sem ver o jogo)</label>
+        <label class="check"><input type="checkbox" data-change="opt-quick" ${w.quick ? 'checked' : ''} ${!host || live ? 'disabled' : ''}> Modo rápido (só resultados, sem ver o jogo)</label>
         <label class="check"><input type="checkbox" data-change="opt-windows" ${o.windows !== false ? 'checked' : ''} ${!host || live ? 'disabled' : ''}> Janelas de transferências (jornadas 1–5 e 12–15)</label>
         ${host ? '' : '<p class="muted">Só o criador do mundo muda estas regras.</p>'}</div>`)}
       ${local}

@@ -101,7 +101,7 @@ function saveRow(w) {
 }
 function soloPane() {
   if (!S.user) {
-    if (S.config.localGuest) return `<div class="sheet"><h2>Um jogador</h2><p class="lead">Joga neste PC sem criar conta. Podes juntar amigos que jogam à vez no mesmo computador, como no Elifoot.</p><button class="btn primary big" data-act="guest">Começar</button><p class="muted" style="margin-top:14px">Também podes <button class="linkish" data-act="menu" data-pane="online">entrar com uma conta</button> para guardar as carreiras com o teu nome.</p></div>`;
+    if (S.config.localGuest) return `<div class="sheet"><h2>Um jogador</h2><p class="lead">Joga neste PC sem criar conta. Podes juntar amigos que jogam à vez no mesmo computador.</p><button class="btn primary big" data-act="guest">Começar</button><p class="muted" style="margin-top:14px">Também podes <button class="linkish" data-act="menu" data-pane="online">entrar com uma conta</button> para guardar as carreiras com o teu nome.</p></div>`;
     return authForm('Entra para jogar sozinho');
   }
   const saves = S.worlds.filter(w => w.type === 'local');
@@ -119,7 +119,7 @@ function soloPane() {
       </div>
       <div><button type="button" class="btn small" data-act="add-friend">+ Juntar um amigo neste PC</button></div>
       <div class="fields"><label class="field"><span>Mercado de transferências</span><select name="windows"><option value="true">Com janelas (jornadas 1–5 e 12–15)</option><option value="false">Sempre aberto</option></select></label></div>
-      <label class="check"><input type="checkbox" name="quick"> Modo rápido estilo Elifoot: os resultados caem em segundos, sem ver o jogo</label>
+      <label class="check"><input type="checkbox" name="quick"> Modo rápido: os resultados caem em segundos, sem ver o jogo</label>
       <div class="row end"><button class="btn primary big">Começar</button></div>
     </form></div>`;
 }
@@ -140,7 +140,7 @@ function onlinePane() {
       <p class="muted">A velocidade dos jogos escolhe-se durante o próprio jogo, com a barra por cima do campo.</p>
       <div class="fields"><label class="field"><span>Prazo para os mundos públicos</span><select name="readyTimeoutMinutes"><option value="0">Esperar por todos</option><option value="15">15 min depois do primeiro pronto</option><option value="60">1 hora</option><option value="1440">1 dia (liga diária)</option></select></label></div>
       <label class="field"><span>Mercado de transferências</span><select name="windows"><option value="true">Com janelas (jornadas 1–5 e 12–15)</option><option value="false">Sempre aberto</option></select></label>
-      <label class="check"><input type="checkbox" name="quick"> Modo rápido estilo Elifoot</label>
+      <label class="check"><input type="checkbox" name="quick"> Modo rápido</label>
       <div class="row end"><button class="btn primary big">Criar mundo</button></div>
     </form></div>`;
 }

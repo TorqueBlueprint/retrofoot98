@@ -1,5 +1,5 @@
 'use strict';
-// Fictional names + editable patch (Elifoot-style).
+// Fictional names + editable patch.
 // The default database contains NO real players. A patch file (data/patch.json)
 // can rename clubs and list squads; it is the user's own responsibility.
 const fs = require('node:fs');

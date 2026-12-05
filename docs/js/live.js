@@ -108,7 +108,7 @@ function drawRadar() {
 
 function quickBoard() {
   const w = S.world;
-  return `<div class="page-head"><div><h1>${w.live?.cupName ? `${esc(w.live.cupName)} · ${esc(w.live.cupStage || '')}` : `Jornada ${w.round + 1}`}</h1><p>Modo rápido: os resultados vão caindo como no Elifoot.</p></div><span class="tag amber" id="liveProgress">${progress()}</span></div>${panel('Resultados', `<div class="scores" id="liveScores">${scoresHTML(false)}</div>`)}`;
+  return `<div class="page-head"><div><h1>${w.live?.cupName ? `${esc(w.live.cupName)} · ${esc(w.live.cupStage || '')}` : `Jornada ${w.round + 1}`}</h1><p>Modo rápido: os resultados vão caindo em segundos.</p></div><span class="tag amber" id="liveProgress">${progress()}</span></div>${panel('Resultados', `<div class="scores" id="liveScores">${scoresHTML(false)}</div>`)}`;
 }
 function scoresHTML(withWatch) {
   const w = S.world, me = myClub()?.id, ms = w.live?.matches || [];

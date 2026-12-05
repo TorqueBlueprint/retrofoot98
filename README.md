@@ -1,6 +1,6 @@
 # RetroFoot '98 — V14
 
-Gestão de futebol à moda do Elifoot 98 e do CM 03/04, com o jogo em 3D, modo **um jogador** (com amigos no mesmo PC, à vez) e modo **online**.
+Gestão de futebol à moda antiga, com o jogo em 3D, modo **um jogador** (com amigos no mesmo PC, à vez) e modo **online**.
 
 ![Jogo em 3D](capturas/jogo-3d.png)
 
@@ -20,7 +20,7 @@ Não precisa de instalar mais nada (o jogo não tem dependências externas; o mo
 - No PC onde o jogo está instalado não precisas de conta: carregas em **Começar** e crias a carreira.
 - **Amigos no mesmo PC**: ao criar a carreira, ou mais tarde em *Opções*, juntas até 7 amigos. Cada um escolhe o seu clube. Quando um acaba, carrega em **Terminar a vez** e aparece o ecrã "Passa o rato a…" para o seguinte. Quando todos terminam, a jornada começa.
 - Durante a jornada, a caixa com o nome do treinador (em cima) escolhe de quem é o jogo que estás a ver.
-- Escolhes o modo rápido estilo Elifoot e se o mercado tem janelas. A velocidade dos jogos muda-se durante o próprio jogo, com a barra por cima do campo (0,5x a 6x).
+- Escolhes o modo rápido e se o mercado tem janelas. A velocidade dos jogos muda-se durante o próprio jogo, com a barra por cima do campo (0,5x a 6x).
 
 ### Online
 - Cada treinador joga no seu PC e precisa de uma conta (nome e palavra-passe).
