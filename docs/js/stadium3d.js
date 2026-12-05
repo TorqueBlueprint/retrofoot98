@@ -414,11 +414,23 @@ export function createStadium3D(container, opts = {}) {
     for (const mo of data.moments || []) if (!st.moments.some(x => x.tick === mo.tick && x.text === mo.text)) st.moments.push(mo);
     if (st.moments.length > 60) st.moments.splice(0, st.moments.length - 60);
     const lastTick = st.frames.length ? st.frames[st.frames.length - 1][0] : -1;
-    for (const f of data.frames || []) if (f[0] > lastTick) st.frames.push(f);
+    for (const f of data.frames || []) if (f[0] > lastTick) {
+      const prev = st.frames[st.frames.length - 1];
+      if (prev && f[1] < prev[1] - 30) st.secondFrom = f[0]; // the clock went back to 45:00: second half
+      st.frames.push(f);
+    }
     const keep = opts.keep || 1500;
     if (st.frames.length > keep) st.frames.splice(0, st.frames.length - keep);
   }
   const latestTick = () => st.frames.length ? st.frames[st.frames.length - 1][0] : 0;
+  // which half a frame belongs to (the clock passes 45:00 in first-half added time, so it is not enough)
+  function secondHalf(tick, clock) {
+    if (st.secondFrom != null) return tick >= st.secondFrom;
+    if (clock < 2700) return false;
+    if (clock > 2700 + 185) return true;
+    return st.phase === 'second' || st.phase === 'finished';
+  }
+  const clockText = (c, second) => { const end = second ? 90 : 45, min = Math.floor(c / 60) + 1; return min > end ? `${end}+${min - end}'` : `${min}'`; };
   function sample(tick) {
     const fs = st.frames; if (!fs.length) return null;
     if (tick <= fs[0][0]) return { a: fs[0], b: fs[0], t: 0 };
@@ -673,7 +685,7 @@ export function createStadium3D(container, opts = {}) {
     }
     st.lastScore = [hg, ag];
     st.cur = { bx, by, owner, players: st.players.map((p, i) => p.holder.visible ? [p.pos.x + W / 2, p.pos.z + H / 2, p.side, i] : null) };
-    return { clock: a[1], hg, ag, owner: owner >= 0 ? st.roster[owner] : null, playhead: st.playhead, bx, by, bz, ballSpeed };
+    return { clock: a[1], second: secondHalf(a[0], a[1]), hg, ag, owner: owner >= 0 ? st.roster[owner] : null, playhead: st.playhead, bx, by, bz, ballSpeed };
   }
 
   // ---------------------------------------------------------------- cameras
@@ -696,7 +708,7 @@ export function createStadium3D(container, opts = {}) {
       camera.fov = lerp(camera.fov, 40, dt * 2);
     } else if (st.cam === 'baliza') {
       // behind the goal the user's team attacks (changes at half-time)
-      const dir = (opts.side === 1 ? -1 : 1) * ((info.clock || 0) >= 2700 ? -1 : 1);
+      const dir = (opts.side === 1 ? -1 : 1) * (info.second ? -1 : 1);
       desired.set(-dir * (W / 2 + 18), 15, bp.z * 0.4);
       look.set(bp.x * 0.6 + dir * 8, 0, bp.z * 0.8);
       camera.fov = lerp(camera.fov, 42, dt * 2);
@@ -757,7 +769,7 @@ export function createStadium3D(container, opts = {}) {
     resize();
     if (st.ready) {
       if (opts.demo) stepDemo(dt, now);
-      else { info = stepMatch(dt, now); if (info) { opts.onFrame?.(info); if ((now | 0) % 4 === 0) stadium.drawBoard(st.short[0], st.short[1], info.hg, info.ag, `${Math.min(info.clock >= 2700 ? 90 : 45, Math.floor(info.clock / 60) + 1)}'`); } }
+      else { info = stepMatch(dt, now); if (info) { opts.onFrame?.(info); if ((now | 0) % 4 === 0) stadium.drawBoard(st.short[0], st.short[1], info.hg, info.ag, clockText(info.clock, info.second)); } }
     }
     animateCrowd(dt, now);
     animateNet(dt);

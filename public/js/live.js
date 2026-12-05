@@ -8,6 +8,8 @@ const L = window.__rfLive = { view: null, kind: null, matchId: null, since: 0, t
 const ICON = { goal: '⚽', penalty: '⚽', 'penalty-award': '🎯', 'penalty-miss': '✖', card: '🟨', red: '🟥', injury: '✚', sub: '⇄', subwait: '⏳', tactics: '♟', shot: '◎', whistle: '📣', offside: '⚑', play: '·', pass: '·' };
 const RES = { over: 'Por cima!', wide: 'Ao lado!', save: 'Defesa!', block: 'Bloqueado!', goal: 'Golo!' };
 const minuteOf = c => Math.min(c >= 2700 ? 90 : 45, Math.floor(c / 60) + 1);
+// scoreboard clock: added time shows as 45+1' / 90+2' (the referee waits for dangerous moves to finish)
+const clockLabel = (c, first) => { const end = first ? 45 : 90, min = Math.floor(c / 60) + 1; return min > end ? `${end}+${min - end}` : String(min); };
 const ownMatch = () => { const id = myClub()?.id; return S.world.live?.matches.find(m => m.home === id || m.away === id) || null; };
 const watched = () => { const own = ownMatch(); const id = L.pick || own?.id; return S.world.live?.matches.find(m => m.id === id) || own || null; };
 const sideOf = m => m.home === myClub()?.id ? 'home' : m.away === myClub()?.id ? 'away' : null;
@@ -270,7 +272,7 @@ function onFrame(f) {
   const m = watched(); if (!m) return;
   const running = m.phase === 'first' || m.phase === 'second';
   const set = (id, v) => { const el = document.getElementById(id); if (el && el.textContent !== v) el.textContent = v; };
-  set('sbClock', running ? `${minuteOf(f.clock)}'` : phaseLabel(m));
+  set('sbClock', running ? `${clockLabel(f.clock, f.second === undefined ? m.phase === 'first' : !f.second)}'` : phaseLabel(m));
   if (!L.shownScore || L.shownScore[0] !== f.hg || L.shownScore[1] !== f.ag) { L.shownScore = [f.hg, f.ag]; set('sbScore', `${f.hg} – ${f.ag}`); }
   set('ticker', f.owner ? `${f.owner.n}. ${f.owner.nm} (${f.owner.s === 0 ? club(m.home).name : club(m.away).name})` : running ? 'Bola dividida…' : phaseLabel(m));
   const lab = document.getElementById('ownerLabel');

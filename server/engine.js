@@ -205,6 +205,23 @@ function threat(e, s, x, y) {
   const ang = goalAngle(gx, x, y);
   return 0.3 * Math.exp(-d / 15) * (0.45 + 0.55 * clamp(ang / 0.5, 0, 1)) + 0.003;
 }
+/** V14.4: is a dangerous move under way? The referee does not blow for half-time or full-time during one
+ *  (shot in flight, ball still travelling into the goal, celebration, corner or free kick near the box,
+ *  or an attack within 30 m of goal). The live layer gives it at most MAX_EXTRA game seconds. */
+const MAX_EXTRA = 180;
+function dangerous(e) {
+  if (e.shot || e.ghost || e.celebrate > 0) return true;
+  const b = e.ball, r = e.restart;
+  if (r) {
+    if (r.type === 'corner' || r.type === 'penalty') return true;
+    if (r.type === 'freekick') return hyp(goalX(e, r.side) - r.x, r.y - CY) < 30;
+    return false;
+  }
+  const carrier = b.own >= 0 ? e.players[b.own] : null;
+  const side = carrier ? carrier.s : e.flight ? e.flight.side : null;
+  if (side === null || side === undefined) return Math.min(hyp(b.x, b.y - CY), hyp(W - b.x, b.y - CY)) < 20;
+  return hyp(goalX(e, side) - b.x, b.y - CY) < 30;
+}
 function goalAngle(gx, x, y) { // angle subtended by the goal mouth
   const a1 = Math.atan2(CY - GOAL_HALF - y, Math.abs(gx - x)), a2 = Math.atan2(CY + GOAL_HALF - y, Math.abs(gx - x));
   return Math.abs(a2 - a1);
@@ -1101,4 +1118,4 @@ function frame(e) {
 function roster(e) { return e.players.map(p => ({ id: p.id, s: p.s, n: p.num, pos: p.pos, nm: p.nm, off: p.off, inj: p.inj, yc: p.yc })); }
 function energies(e) { return Object.fromEntries(e.players.map(p => [p.id, Math.round(p.en * 100)])); }
 
-module.exports = { minuteLabel, create, tick, halfTime, substitute, setTactics, frame, roster, energies, TICKS_PER_MIN, DT, CLOCK, W, H, F, baseXG };
+module.exports = { dangerous, MAX_EXTRA, minuteLabel, create, tick, halfTime, substitute, setTactics, frame, roster, energies, TICKS_PER_MIN, DT, CLOCK, W, H, F, baseXG };

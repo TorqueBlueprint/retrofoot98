@@ -1024,6 +1024,23 @@ function threat(e, s, x, y) {
   const ang = goalAngle(gx, x, y);
   return 0.3 * Math.exp(-d / 15) * (0.45 + 0.55 * clamp(ang / 0.5, 0, 1)) + 0.003;
 }
+/** V14.4: is a dangerous move under way? The referee does not blow for half-time or full-time during one
+ *  (shot in flight, ball still travelling into the goal, celebration, corner or free kick near the box,
+ *  or an attack within 30 m of goal). The live layer gives it at most MAX_EXTRA game seconds. */
+const MAX_EXTRA = 180;
+function dangerous(e) {
+  if (e.shot || e.ghost || e.celebrate > 0) return true;
+  const b = e.ball, r = e.restart;
+  if (r) {
+    if (r.type === 'corner' || r.type === 'penalty') return true;
+    if (r.type === 'freekick') return hyp(goalX(e, r.side) - r.x, r.y - CY) < 30;
+    return false;
+  }
+  const carrier = b.own >= 0 ? e.players[b.own] : null;
+  const side = carrier ? carrier.s : e.flight ? e.flight.side : null;
+  if (side === null || side === undefined) return Math.min(hyp(b.x, b.y - CY), hyp(W - b.x, b.y - CY)) < 20;
+  return hyp(goalX(e, side) - b.x, b.y - CY) < 30;
+}
 function goalAngle(gx, x, y) { // angle subtended by the goal mouth
   const a1 = Math.atan2(CY - GOAL_HALF - y, Math.abs(gx - x)), a2 = Math.atan2(CY + GOAL_HALF - y, Math.abs(gx - x));
   return Math.abs(a2 - a1);
@@ -1920,7 +1937,7 @@ function frame(e) {
 function roster(e) { return e.players.map(p => ({ id: p.id, s: p.s, n: p.num, pos: p.pos, nm: p.nm, off: p.off, inj: p.inj, yc: p.yc })); }
 function energies(e) { return Object.fromEntries(e.players.map(p => [p.id, Math.round(p.en * 100)])); }
 
-module.exports = { minuteLabel, create, tick, halfTime, substitute, setTactics, frame, roster, energies, TICKS_PER_MIN, DT, CLOCK, W, H, F, baseXG };
+module.exports = { dangerous, MAX_EXTRA, minuteLabel, create, tick, halfTime, substitute, setTactics, frame, roster, energies, TICKS_PER_MIN, DT, CLOCK, W, H, F, baseXG };
 
 },
 "server/features.js": function (module, exports, require, __dirname, __filename) {
@@ -2974,7 +2991,7 @@ function ensureEliteState(w, m) {
   if (!m.lastAction) m.lastAction = 'pass';
   if (!m.eng || m.eng.v !== 13) {
     m.eng = newEngine(w, m);
-    if (m.minute >= 45) engine.halfTime(m.eng);
+    if (m.minute >= 45 && m.phase !== 'first') engine.halfTime(m.eng);
     m.eng.clock = Math.max(m.eng.clock, m.minute * 60);
   }
 }
@@ -3019,7 +3036,7 @@ function runTick(w, m, now) {
   }
   // AI coaching for clubs without a human coach
   if (m.minute !== Number(before.split(':')[3])) botCoach(w, m);
-  if (half === 1 && e.clock >= 2700 && m.phase === 'first') {
+  if (half === 1 && e.clock >= 2700 && m.phase === 'first' && (!engine.dangerous(e) || e.clock >= 2700 + engine.MAX_EXTRA)) {
     m.minute = 45; m.phase = 'halftime';
     m.halfReady = { home: !memberTeam(w, m.home), away: !memberTeam(w, m.away) };
     m.halfDeadline = now + Math.max(500, Number(process.env.MATCH_HALF_WAIT_MS || (w.type === 'local' ? 40000 : 60000)));
@@ -3029,7 +3046,7 @@ function runTick(w, m, now) {
     store(m.id).frames.push(engine.frame(e));
     if (humans(w, m).length === 0 || w.quick) { m.phase = 'second'; m.halfDeadline = null; add(m, 'whistle', 'Começou a segunda parte!'); }
   }
-  if (half === 2 && e.clock >= 5400 && m.phase !== 'finished') {
+  if (half === 2 && e.clock >= 5400 && m.phase !== 'finished' && (!engine.dangerous(e) || e.clock >= 5400 + engine.MAX_EXTRA)) {
     m.minute = 90; m.phase = 'finished'; m.lastAction = 'finished';
     add(m, 'whistle', `Final da partida — ${m.hg}–${m.ag}.`);
     if (m.cup && m.hg === m.ag) penaltyShootout(w, m);
@@ -3121,7 +3138,7 @@ function doSub(w, m, side, outId, inId) {
   (m.subbedOut ||= []).push(outId);
   if (m.eng) engine.substitute(m.eng, SIDE[side], outId, incoming);
   add(m, 'sub', `Substituição no ${t.name}: sai ${exiting.name}, entra ${incoming.name}.`, side, incoming);
-  if (m.phase === 'injury' && m.pausedSide === side && m.injured.includes(outId)) { m.phase = m.minute >= 45 ? 'second' : 'first'; m.pauseDeadline = null; m.pausedSide = null; if (m.eng) m.eng.wall = Date.now(); }
+  if (m.phase === 'injury' && m.pausedSide === side && m.injured.includes(outId)) { m.phase = m.eng?.half === 2 ? 'second' : 'first'; m.pauseDeadline = null; m.pausedSide = null; if (m.eng) m.eng.wall = Date.now(); }
   return true;
 }
 function flushSubs(w, m) {
@@ -3158,7 +3175,7 @@ function handlePauses(m, now) {
     return false;
   }
   if (m.phase === 'injury') {
-    if (m.pauseDeadline && now >= m.pauseDeadline) { m.phase = m.minute >= 45 ? 'second' : 'first'; m.pauseDeadline = null; m.pausedSide = null; if (m.eng) m.eng.wall = now; add(m, 'whistle', 'A partida recomeçou após a assistência médica.'); return true; }
+    if (m.pauseDeadline && now >= m.pauseDeadline) { m.phase = m.eng?.half === 2 ? 'second' : 'first'; m.pauseDeadline = null; m.pausedSide = null; if (m.eng) m.eng.wall = now; add(m, 'whistle', 'A partida recomeçou após a assistência médica.'); return true; }
     return false;
   }
   return null;
@@ -3172,10 +3189,12 @@ function stepMatch(w, m, now = Date.now()) {
   if (paused !== null) return paused;
   // allow external clock jumps (tests set m.minute directly)
   const e = m.eng;
-  if (m.minute >= 45 && e.half === 1) { engine.halfTime(e); }
+  if (m.minute >= 45 && e.half === 1 && m.phase !== 'first') { engine.halfTime(e); }
   if (m.minute * 60 > e.clock) e.clock = m.minute * 60;
   const start = m.minute;
-  for (let i = 0; i < engine.TICKS_PER_MIN * 2 && m.minute === start && (m.phase === 'first' || m.phase === 'second'); i++) runTick(w, m, now);
+  // past 45'/90' the referee may wait for a dangerous move to finish: keep playing until he blows
+  const overtime = () => (m.phase === 'first' && e.clock >= 2700) || (m.phase === 'second' && e.clock >= 5400);
+  for (let i = 0; i < engine.TICKS_PER_MIN * 8 && (m.minute === start || overtime()) && (m.phase === 'first' || m.phase === 'second'); i++) runTick(w, m, now);
   return true;
 }
 
