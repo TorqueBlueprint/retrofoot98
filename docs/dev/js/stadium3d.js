@@ -167,7 +167,7 @@ function playerMaterial(base, kit) {
 /** Stable look of a player from his id: skin tone, hair colour, height and build. */
 function lookOf(id) {
   const h = hash32(id || 'x'), r = k => ((h >>> (k * 5)) & 1023) / 1024;
-  return { skin: SKIN[pickW(r(0), SKIN_W)], hair: HAIR[pickW(r(1), HAIR_W)], height: 0.965 + r(2) * 0.1, build: 0.96 + r(3) * 0.09, boots: BOOTS[Math.floor(r(4) * BOOTS.length) % BOOTS.length], style: pickW(r(5), HAIR_STYLE_W), face: pickW(((h * 2654435761) >>> 0) % 1024 / 1024, FACE_W) };
+  return { skin: SKIN[pickW(r(0), SKIN_W)], hair: HAIR[pickW(r(1), HAIR_W)], height: 0.965 + r(2) * 0.1, build: 0.96 + r(3) * 0.09, boots: BOOTS[Math.floor(r(4) * BOOTS.length) % BOOTS.length], style: pickW((hash32(id + '#hair') & 1023) / 1024, HAIR_STYLE_W), face: pickW((hash32(id + '#face') & 1023) / 1024, FACE_W) };
 }
 /** Shows only this player's hair style (0 = buzz cut: no hair mesh, the scalp is tinted in the shader). */
 function setHair(model, lk, U) {
