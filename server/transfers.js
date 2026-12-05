@@ -68,6 +68,7 @@ function askingPrice(w, seller, p) {
   let k = im.best ? 1.6 : im.starter ? 1.3 : im.surplus ? 0.9 : 1.1;
   if (seller.budget < 0) k *= 0.85;
   if ((p.contract ?? 2) <= 1) k *= 0.88;
+  if (p.unhappy) k = Math.min(k, 0.85); // the player asked to leave
   return r50(v * k);
 }
 function aiSellBlock(w, seller, p) {
@@ -85,7 +86,7 @@ function settle(w, o) {
   else checkWages(w, buyer, Math.round((p.wage || 0) * (o.wageShare || 100) / 100));
   core.fulfill(w, o);
   if (o.kind === 'buy') { p.wage = newWage; p.baseWage = newWage; p.contract = Math.max(p.contract ?? 2, 3); p.clauseLevel = 'Normal'; }
-  p.listPrice = null;
+  p.listPrice = null; delete p.unhappy;
   o.status = 'completed'; o.turn = 'none';
   // anti-conluio: negócios entre treinadores muito abaixo do valor ficam registados nas notícias
   if (isHuman(w, buyer.id) && isHuman(w, seller.id) && o.kind === 'buy' && o.amount < core.valuation(p) * 0.8)

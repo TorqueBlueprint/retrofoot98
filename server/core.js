@@ -39,8 +39,11 @@ function randomName(nat, used) {
   return names.randomName(s, used);
 }
 function seedClub(name, nat, idx, patch = null) {
-  const div = Math.floor(idx / 8) + 1,
-    c = DIV[div];
+  const div = Math.floor(idx / 8) + 1;
+  // every new game is a different season: the traditional clubs are a little stronger and richer,
+  // but each club's squad strength and money vary at random, so the favourites change from game to game
+  const tradition = (3.5 - (idx % 8)) * 0.6;
+  const c = { power: Math.round(DIV[div].power + tradition + (Math.random() - 0.5) * 9), budget: Math.round(DIV[div].budget * (0.7 + Math.random() * 0.65 + tradition * 0.04) / 50) * 50 };
   let players = [];
   const used = new Set();
   // Optional user patch (data/patch.json): club rename and squad list. Default database is 100% fictional.
@@ -146,8 +149,10 @@ function fixtures(ids) {
   const mir = (s) => s.map((round) => round.map((g) => ({ home: g.away, away: g.home })));
   return [...seven, ...mir(seven), ...seven.slice(0, 5).map((x) => x.map((y) => ({ ...y }))), ...mir(seven.slice(0, 5))];
 }
+const shuffle = (a) => { for (let i = a.length - 1; i > 0; i--) { const j = Math.floor(Math.random() * (i + 1)); [a[i], a[j]] = [a[j], a[i]]; } return a; };
 function makeFixtures(w) {
-  return [1, 2, 3, 4].map((d) => fixtures(w.clubs.filter((c) => c.div === d).map((c) => c.id)));
+  // a new draw every season: the calendar (who plays whom and when) changes from game to game
+  return [1, 2, 3, 4].map((d) => fixtures(shuffle(w.clubs.filter((c) => c.div === d).map((c) => c.id))));
 }
 function createWorld({ name, type, country, startingDivision, readyTimeoutMinutes }, hostId) {
   if (!seed.RETRO_DB[country]) throw Error("País inválido.");

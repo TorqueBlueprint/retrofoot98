@@ -144,9 +144,9 @@ function offsideLine(e, s) { // frame x of the second-last defender of the oppon
 
 function shapeTarget(e, p, ballF, ballFY, inPoss, offLine) {
   const t = e.tac[p.s];
-  const ms = t.m === 'Atacar' ? 0.06 : t.m === 'Defender' ? -0.07 : 0;
+  const ms = t.m === 'Atacar' ? 0.09 : t.m === 'Defender' ? -0.1 : 0;
   const press = t.i === 'Alta' ? 0.04 : t.i === 'Baixa' ? -0.03 : 0;
-  const line = (t.line === 'Subida' ? 0.055 : t.line === 'Recuada' ? -0.05 : 0) + (t.trap ? 0.02 : 0);
+  const line = (t.line === 'Subida' ? 0.075 : t.line === 'Recuada' ? -0.065 : 0) + (t.trap ? 0.025 : 0);
   let tx, ty;
   if (p.pos === 'G') {
     return null;
@@ -302,10 +302,15 @@ function decide(e, p) {
   const s = p.s, b = e.ball, t = e.tac[s];
   const att = t.m === 'Atacar' ? 1.08 : t.m === 'Defender' ? 0.9 : 1;
   const risk = t.m === 'Atacar' ? 1.0 : t.m === 'Defender' ? 0.85 : 1;
-  const shootBias = (t.m === 'Atacar' ? 1.18 : t.m === 'Defender' ? 0.88 : 1) * (p.ins?.shoot > 0 ? 1.3 : p.ins?.shoot < 0 ? 0.65 : 1);
+  const shootBias = (t.m === 'Atacar' ? 1.7 : t.m === 'Defender' ? 0.72 : 1) * (p.ins?.shoot > 0 ? 1.3 : p.ins?.shoot < 0 ? 0.65 : 1);
   const direct = t.pass === 'Direto', short = t.pass === 'Curto';
-  const noise = 0.18 + 0.4 * (1 - (p.a.pas + p.a.sk) / 2) + (t.tempo === 'Rápido' ? 0.07 : t.tempo === 'Lento' ? -0.04 : 0);
+  const ot = e.tac[other(s)];
+  // a deep, compact block (Defender) closes shooting lanes; an opponent pushed up (Atacar) leaves space behind
+  const block = ot.m === 'Defender' ? 0.74 : ot.m === 'Atacar' ? 1.14 : 1;
+  const behind = (ot.m === 'Atacar' ? 1.2 : ot.m === 'Defender' ? 0.8 : 1) * (ot.line === 'Subida' ? 1.12 : ot.line === 'Recuada' ? 0.88 : 1);
   const pres = pressureOn(e, p);
+  const pressK = ot.i === 'Alta' ? 1.5 : ot.i === 'Baixa' ? 0.55 : 1;
+  const noise = 0.18 + 0.4 * (1 - (p.a.pas + p.a.sk) / 2) + (t.tempo === 'Rápido' ? 0.12 : t.tempo === 'Lento' ? -0.05 : 0) + pres * 0.22 * pressK - (short ? 0.04 : 0) + (direct ? 0.05 : 0);
   const opts = [];
   const lossCost = (x, y) => threat(e, other(s), x, y) * 0.85;
   const curF = fx(e, s, p.x);
@@ -314,10 +319,10 @@ function decide(e, p) {
   if (p.pos !== 'G') {
     let xg = baseXG(e, s, b.x, b.y);
     if (p.headerChance) xg *= 0.75;
-    if (xg > 0.012) {
+    if (xg > (t.m === 'Atacar' ? 0.008 : t.m === 'Defender' ? 0.02 : 0.012)) {
       const crowd = laneCrowd(e, s, b.x, b.y);
       const adj = xg * (0.8 + 0.6 * p.a.sho) * (1 - pres * 0.3) * Math.max(0.45, 1 - 0.09 * crowd);
-      opts.push({ k: 'shoot', ev: adj * (1.3 + 0.35 * p.a.sho) * (xg > 0.06 ? shootBias : Math.min(1, shootBias)) + (p.headerChance ? 0.2 : 0) });
+      opts.push({ k: 'shoot', ev: adj * block * (1.3 + 0.35 * p.a.sho) * (xg > 0.06 ? shootBias : Math.pow(shootBias, 0.8)) + (p.headerChance ? 0.2 : 0) });
     }
   }
   p.headerChance = false;
@@ -340,8 +345,8 @@ function decide(e, p) {
     const recvPress = clamp(1 - (nearestOpp(e, q, rx, ry).d - 1) / 6, 0, 1);
     const gain = threat(e, s, rx, ry) * (1 - recvPress * 0.4);
     let style = 1;
-    if (direct) style = qF > curF + 0.08 ? 1.15 : qF < curF ? 0.85 : 1;
-    if (short) style = dist > 28 ? 0.6 : dist < 16 ? 1.08 : 1;
+    if (direct) style = qF > curF + 0.08 ? 1.3 : qF < curF ? 0.7 : 1;
+    if (short) style = dist > 26 ? 0.45 : dist < 16 ? 1.15 : 1;
     const ev0 = safe * gain * (qF > curF ? att : 1) - (1 - safe) * lossCost((b.x + rx) / 2, (b.y + ry) / 2) * (1 / risk);
     const ev = ev0 >= 0 ? ev0 * style : ev0 / style;
     opts.push({ k: 'pass', q, rx, ry, ev, offside, lofted });
@@ -358,7 +363,7 @@ function decide(e, p) {
         const dd = hyp(tx - b.x, ty - b.y);
         let s2 = laneSafety(e, s, b.x, b.y, tx, ty, clamp(8 + dd * 0.3, 9, 24), false) * clamp(1.05 - dd / (70 + 70 * p.a.pas), 0.25, 1) * (0.55 + 0.4 * p.a.pas);
         const g2 = threat(e, s, tx, ty);
-        opts.push({ k: 'through', q, rx: tx, ry: ty, ev: (s2 * g2 * att * 1.05 - (1 - s2) * lossCost(tx, ty) * 0.6 / risk) * (direct ? 1.2 : short ? 0.85 : 1), offside });
+        opts.push({ k: 'through', q, rx: tx, ry: ty, ev: (s2 * g2 * att * 1.05 * behind - (1 - s2) * lossCost(tx, ty) * 0.6 / risk) * (direct ? 1.3 : short ? 0.8 : 1), offside });
       }
     }
     // cross from wide areas into the box
@@ -699,7 +704,7 @@ function takeRestart(e, p) {
 
 function offsideCall(e, passer, receiver) {
   e.m.offsides[sideKey(passer.s)]++;
-  event(e, 'offside', `Fora de jogo de ${receiver.nm}.`, passer.s, receiver, true);
+  event(e, 'offside', `Fora de jogo de ${receiver.nm}.`, passer.s, receiver, true, 'offside');
   setRestart(e, 'freekick', other(passer.s), receiver.x, receiver.y);
 }
 
@@ -822,7 +827,8 @@ function tick(e, m) {
   const pressers = new Set();
   if (carrier && !e.restart) {
     const ds = other(carrier.s), t = e.tac[ds];
-    const n = t.i === 'Alta' ? 2 : t.i === 'Baixa' ? 1 : (fx(e, ds, carrier.x) < 0.45 ? 2 : 1);
+    const cf = fx(e, ds, carrier.x); // carrier position in the defending side's frame (0 = own goal)
+    const n = t.i === 'Alta' ? (cf > 0.45 ? 3 : 2) : t.i === 'Baixa' ? (cf < 0.4 ? 1 : 0) : (cf < 0.45 ? 2 : 1);
     const cand = e.players.map((p, i) => ({ p, i })).filter(o => o.p.s === ds && !o.p.off && o.p.pos !== 'G')
       .sort((a, c) => hyp(a.p.x - carrier.x, a.p.y - carrier.y) - hyp(c.p.x - carrier.x, c.p.y - carrier.y));
     cand.slice(0, n).forEach(o => pressers.add(o.i));
@@ -874,7 +880,7 @@ function tick(e, m) {
     } else if (pressers.has(i) && carrier) {
       const gx = ownGoalX(e, p.s), dx = gx - carrier.x, dy = CY - carrier.y, d = hyp(dx, dy) || 1;
       moveTo(e, p, carrier.x + dx / d * 0.7, carrier.y + dy / d * 0.7, 1);
-      if (!p.tk && !carrier.tk && hyp(p.x - carrier.x, p.y - carrier.y) < 1.9 && rnd(e) < (e.tac[p.s].i === 'Alta' ? 0.5 : e.tac[p.s].i === 'Baixa' ? 0.25 : 0.36) * (inOwnBox(e, p) ? 0.55 : 1)) tackle(e, p, carrier);
+      if (!p.tk && !carrier.tk && hyp(p.x - carrier.x, p.y - carrier.y) < 1.9 && rnd(e) < (e.tac[p.s].i === 'Alta' ? 0.56 : e.tac[p.s].i === 'Baixa' ? 0.22 : 0.36) * (inOwnBox(e, p) ? 0.55 : 1)) tackle(e, p, carrier);
     } else {
       const inPoss = possSide === p.s;
       let st = shapeTarget(e, p, ballF[p.s], ballFY[p.s], inPoss, offL[p.s]);
@@ -930,7 +936,7 @@ function tick(e, m) {
     if (p.off) continue;
     p.x = clamp(p.x + p.vx * DT, -2, W + 2); p.y = clamp(p.y + p.vy * DT, -2, H + 2);
     const sp = hyp(p.vx, p.vy);
-    const ti = e.tac[p.s].i === 'Alta' ? 1.55 : e.tac[p.s].i === 'Baixa' ? 0.7 : 1;
+    const ti = (e.tac[p.s].i === 'Alta' ? 1.8 : e.tac[p.s].i === 'Baixa' ? 0.65 : 1) * (e.tac[p.s].tempo === 'Rápido' ? 1.12 : e.tac[p.s].tempo === 'Lento' ? 0.92 : 1);
     p.en = clamp(p.en - DT * (0.00022 + 0.00112 * (sp / 8) * (sp / 8)) * ti * (1.25 - 0.45 * p.a.sk), 0.25, 1);
   }
 

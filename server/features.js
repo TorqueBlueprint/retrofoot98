@@ -166,9 +166,38 @@ function afterLeagueRound(w, results, pre) {
     }
     ensureCups(w);
   }
+  randomWorldEvents(w);
   // sale listings: AI clubs may buy listed players
   aiBuyListed(w);
   queueCups(w);
+}
+// Things that happen around the league, different in every game: investors, revelations, serious injuries, star wanting to leave.
+function randomWorldEvents(w) {
+  if (Math.random() > 0.45) return;
+  const ai = w.clubs.filter(c => !w.members.some(m => m.clubId === c.id));
+  if (!ai.length) return;
+  const anyOf = a => a[Math.floor(Math.random() * a.length)];
+  const t = anyOf(ai), r = Math.random();
+  if (r < 0.25) {
+    const cash = Math.round((t.div === 1 ? 30000 : t.div === 2 ? 12000 : t.div === 3 ? 5000 : 2000) * (0.6 + Math.random()) / 50) * 50;
+    t.budget += cash;
+    core.log(w, `💰 Um investidor entrou no ${t.name} e meteu ${cash.toLocaleString('pt-PT')} contos no clube. Vai ao mercado.`);
+  } else if (r < 0.5) {
+    const young = t.players.filter(p => p.age <= 21 && p.skill < 48);
+    const p = anyOf(young.length ? young : t.players); if (!p) return;
+    const jump = 3 + Math.floor(Math.random() * 4);
+    p.skill = clamp(p.skill + jump, 1, 50);
+    if (p.stats) for (const k of Object.keys(p.stats)) p.stats[k] = clamp(p.stats[k] + Math.round(jump * 0.8), 1, 50);
+    core.log(w, `⭐ ${p.name} (${p.age} anos), do ${t.name}, está a ser a revelação da época. Os grandes já perguntam por ele.`);
+  } else if (r < 0.72) {
+    const p = [...t.players].sort((a, b) => b.skill - a.skill)[Math.floor(Math.random() * 3)]; if (!p || p.injury > 0) return;
+    p.injury = 3 + Math.floor(Math.random() * 5);
+    core.log(w, `🚑 ${p.name}, uma das figuras do ${t.name}, lesionou-se com gravidade e fica ${p.injury} jornadas de fora.`);
+  } else {
+    const p = [...t.players].sort((a, b) => b.skill - a.skill)[0]; if (!p || p.unhappy) return;
+    p.unhappy = true;
+    core.log(w, `📢 ${p.name} quer sair do ${t.name} e o clube aceita negociar abaixo do valor.`);
+  }
 }
 function preRoundSnapshot(w) {
   const champions = [1, 2, 3, 4].map(d => w.clubs.filter(c => c.div === d).sort((a, b) => { const x = w.standings[a.id], y = w.standings[b.id]; return y.pts - x.pts || (y.gf - y.ga) - (x.gf - x.ga); })[0]?.id);

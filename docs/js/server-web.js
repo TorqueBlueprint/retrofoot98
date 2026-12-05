@@ -213,8 +213,11 @@ function randomName(nat, used) {
   return names.randomName(s, used);
 }
 function seedClub(name, nat, idx, patch = null) {
-  const div = Math.floor(idx / 8) + 1,
-    c = DIV[div];
+  const div = Math.floor(idx / 8) + 1;
+  // every new game is a different season: the traditional clubs are a little stronger and richer,
+  // but each club's squad strength and money vary at random, so the favourites change from game to game
+  const tradition = (3.5 - (idx % 8)) * 0.6;
+  const c = { power: Math.round(DIV[div].power + tradition + (Math.random() - 0.5) * 9), budget: Math.round(DIV[div].budget * (0.7 + Math.random() * 0.65 + tradition * 0.04) / 50) * 50 };
   let players = [];
   const used = new Set();
   // Optional user patch (data/patch.json): club rename and squad list. Default database is 100% fictional.
@@ -320,8 +323,10 @@ function fixtures(ids) {
   const mir = (s) => s.map((round) => round.map((g) => ({ home: g.away, away: g.home })));
   return [...seven, ...mir(seven), ...seven.slice(0, 5).map((x) => x.map((y) => ({ ...y }))), ...mir(seven.slice(0, 5))];
 }
+const shuffle = (a) => { for (let i = a.length - 1; i > 0; i--) { const j = Math.floor(Math.random() * (i + 1)); [a[i], a[j]] = [a[j], a[i]]; } return a; };
 function makeFixtures(w) {
-  return [1, 2, 3, 4].map((d) => fixtures(w.clubs.filter((c) => c.div === d).map((c) => c.id)));
+  // a new draw every season: the calendar (who plays whom and when) changes from game to game
+  return [1, 2, 3, 4].map((d) => fixtures(shuffle(w.clubs.filter((c) => c.div === d).map((c) => c.id))));
 }
 function createWorld({ name, type, country, startingDivision, readyTimeoutMinutes }, hostId) {
   if (!seed.RETRO_DB[country]) throw Error("País inválido.");
@@ -958,9 +963,9 @@ function offsideLine(e, s) { // frame x of the second-last defender of the oppon
 
 function shapeTarget(e, p, ballF, ballFY, inPoss, offLine) {
   const t = e.tac[p.s];
-  const ms = t.m === 'Atacar' ? 0.06 : t.m === 'Defender' ? -0.07 : 0;
+  const ms = t.m === 'Atacar' ? 0.09 : t.m === 'Defender' ? -0.1 : 0;
   const press = t.i === 'Alta' ? 0.04 : t.i === 'Baixa' ? -0.03 : 0;
-  const line = (t.line === 'Subida' ? 0.055 : t.line === 'Recuada' ? -0.05 : 0) + (t.trap ? 0.02 : 0);
+  const line = (t.line === 'Subida' ? 0.075 : t.line === 'Recuada' ? -0.065 : 0) + (t.trap ? 0.025 : 0);
   let tx, ty;
   if (p.pos === 'G') {
     return null;
@@ -1116,10 +1121,15 @@ function decide(e, p) {
   const s = p.s, b = e.ball, t = e.tac[s];
   const att = t.m === 'Atacar' ? 1.08 : t.m === 'Defender' ? 0.9 : 1;
   const risk = t.m === 'Atacar' ? 1.0 : t.m === 'Defender' ? 0.85 : 1;
-  const shootBias = (t.m === 'Atacar' ? 1.18 : t.m === 'Defender' ? 0.88 : 1) * (p.ins?.shoot > 0 ? 1.3 : p.ins?.shoot < 0 ? 0.65 : 1);
+  const shootBias = (t.m === 'Atacar' ? 1.7 : t.m === 'Defender' ? 0.72 : 1) * (p.ins?.shoot > 0 ? 1.3 : p.ins?.shoot < 0 ? 0.65 : 1);
   const direct = t.pass === 'Direto', short = t.pass === 'Curto';
-  const noise = 0.18 + 0.4 * (1 - (p.a.pas + p.a.sk) / 2) + (t.tempo === 'Rápido' ? 0.07 : t.tempo === 'Lento' ? -0.04 : 0);
+  const ot = e.tac[other(s)];
+  // a deep, compact block (Defender) closes shooting lanes; an opponent pushed up (Atacar) leaves space behind
+  const block = ot.m === 'Defender' ? 0.74 : ot.m === 'Atacar' ? 1.14 : 1;
+  const behind = (ot.m === 'Atacar' ? 1.2 : ot.m === 'Defender' ? 0.8 : 1) * (ot.line === 'Subida' ? 1.12 : ot.line === 'Recuada' ? 0.88 : 1);
   const pres = pressureOn(e, p);
+  const pressK = ot.i === 'Alta' ? 1.5 : ot.i === 'Baixa' ? 0.55 : 1;
+  const noise = 0.18 + 0.4 * (1 - (p.a.pas + p.a.sk) / 2) + (t.tempo === 'Rápido' ? 0.12 : t.tempo === 'Lento' ? -0.05 : 0) + pres * 0.22 * pressK - (short ? 0.04 : 0) + (direct ? 0.05 : 0);
   const opts = [];
   const lossCost = (x, y) => threat(e, other(s), x, y) * 0.85;
   const curF = fx(e, s, p.x);
@@ -1128,10 +1138,10 @@ function decide(e, p) {
   if (p.pos !== 'G') {
     let xg = baseXG(e, s, b.x, b.y);
     if (p.headerChance) xg *= 0.75;
-    if (xg > 0.012) {
+    if (xg > (t.m === 'Atacar' ? 0.008 : t.m === 'Defender' ? 0.02 : 0.012)) {
       const crowd = laneCrowd(e, s, b.x, b.y);
       const adj = xg * (0.8 + 0.6 * p.a.sho) * (1 - pres * 0.3) * Math.max(0.45, 1 - 0.09 * crowd);
-      opts.push({ k: 'shoot', ev: adj * (1.3 + 0.35 * p.a.sho) * (xg > 0.06 ? shootBias : Math.min(1, shootBias)) + (p.headerChance ? 0.2 : 0) });
+      opts.push({ k: 'shoot', ev: adj * block * (1.3 + 0.35 * p.a.sho) * (xg > 0.06 ? shootBias : Math.pow(shootBias, 0.8)) + (p.headerChance ? 0.2 : 0) });
     }
   }
   p.headerChance = false;
@@ -1154,8 +1164,8 @@ function decide(e, p) {
     const recvPress = clamp(1 - (nearestOpp(e, q, rx, ry).d - 1) / 6, 0, 1);
     const gain = threat(e, s, rx, ry) * (1 - recvPress * 0.4);
     let style = 1;
-    if (direct) style = qF > curF + 0.08 ? 1.15 : qF < curF ? 0.85 : 1;
-    if (short) style = dist > 28 ? 0.6 : dist < 16 ? 1.08 : 1;
+    if (direct) style = qF > curF + 0.08 ? 1.3 : qF < curF ? 0.7 : 1;
+    if (short) style = dist > 26 ? 0.45 : dist < 16 ? 1.15 : 1;
     const ev0 = safe * gain * (qF > curF ? att : 1) - (1 - safe) * lossCost((b.x + rx) / 2, (b.y + ry) / 2) * (1 / risk);
     const ev = ev0 >= 0 ? ev0 * style : ev0 / style;
     opts.push({ k: 'pass', q, rx, ry, ev, offside, lofted });
@@ -1172,7 +1182,7 @@ function decide(e, p) {
         const dd = hyp(tx - b.x, ty - b.y);
         let s2 = laneSafety(e, s, b.x, b.y, tx, ty, clamp(8 + dd * 0.3, 9, 24), false) * clamp(1.05 - dd / (70 + 70 * p.a.pas), 0.25, 1) * (0.55 + 0.4 * p.a.pas);
         const g2 = threat(e, s, tx, ty);
-        opts.push({ k: 'through', q, rx: tx, ry: ty, ev: (s2 * g2 * att * 1.05 - (1 - s2) * lossCost(tx, ty) * 0.6 / risk) * (direct ? 1.2 : short ? 0.85 : 1), offside });
+        opts.push({ k: 'through', q, rx: tx, ry: ty, ev: (s2 * g2 * att * 1.05 * behind - (1 - s2) * lossCost(tx, ty) * 0.6 / risk) * (direct ? 1.3 : short ? 0.8 : 1), offside });
       }
     }
     // cross from wide areas into the box
@@ -1513,7 +1523,7 @@ function takeRestart(e, p) {
 
 function offsideCall(e, passer, receiver) {
   e.m.offsides[sideKey(passer.s)]++;
-  event(e, 'offside', `Fora de jogo de ${receiver.nm}.`, passer.s, receiver, true);
+  event(e, 'offside', `Fora de jogo de ${receiver.nm}.`, passer.s, receiver, true, 'offside');
   setRestart(e, 'freekick', other(passer.s), receiver.x, receiver.y);
 }
 
@@ -1636,7 +1646,8 @@ function tick(e, m) {
   const pressers = new Set();
   if (carrier && !e.restart) {
     const ds = other(carrier.s), t = e.tac[ds];
-    const n = t.i === 'Alta' ? 2 : t.i === 'Baixa' ? 1 : (fx(e, ds, carrier.x) < 0.45 ? 2 : 1);
+    const cf = fx(e, ds, carrier.x); // carrier position in the defending side's frame (0 = own goal)
+    const n = t.i === 'Alta' ? (cf > 0.45 ? 3 : 2) : t.i === 'Baixa' ? (cf < 0.4 ? 1 : 0) : (cf < 0.45 ? 2 : 1);
     const cand = e.players.map((p, i) => ({ p, i })).filter(o => o.p.s === ds && !o.p.off && o.p.pos !== 'G')
       .sort((a, c) => hyp(a.p.x - carrier.x, a.p.y - carrier.y) - hyp(c.p.x - carrier.x, c.p.y - carrier.y));
     cand.slice(0, n).forEach(o => pressers.add(o.i));
@@ -1688,7 +1699,7 @@ function tick(e, m) {
     } else if (pressers.has(i) && carrier) {
       const gx = ownGoalX(e, p.s), dx = gx - carrier.x, dy = CY - carrier.y, d = hyp(dx, dy) || 1;
       moveTo(e, p, carrier.x + dx / d * 0.7, carrier.y + dy / d * 0.7, 1);
-      if (!p.tk && !carrier.tk && hyp(p.x - carrier.x, p.y - carrier.y) < 1.9 && rnd(e) < (e.tac[p.s].i === 'Alta' ? 0.5 : e.tac[p.s].i === 'Baixa' ? 0.25 : 0.36) * (inOwnBox(e, p) ? 0.55 : 1)) tackle(e, p, carrier);
+      if (!p.tk && !carrier.tk && hyp(p.x - carrier.x, p.y - carrier.y) < 1.9 && rnd(e) < (e.tac[p.s].i === 'Alta' ? 0.56 : e.tac[p.s].i === 'Baixa' ? 0.22 : 0.36) * (inOwnBox(e, p) ? 0.55 : 1)) tackle(e, p, carrier);
     } else {
       const inPoss = possSide === p.s;
       let st = shapeTarget(e, p, ballF[p.s], ballFY[p.s], inPoss, offL[p.s]);
@@ -1744,7 +1755,7 @@ function tick(e, m) {
     if (p.off) continue;
     p.x = clamp(p.x + p.vx * DT, -2, W + 2); p.y = clamp(p.y + p.vy * DT, -2, H + 2);
     const sp = hyp(p.vx, p.vy);
-    const ti = e.tac[p.s].i === 'Alta' ? 1.55 : e.tac[p.s].i === 'Baixa' ? 0.7 : 1;
+    const ti = (e.tac[p.s].i === 'Alta' ? 1.8 : e.tac[p.s].i === 'Baixa' ? 0.65 : 1) * (e.tac[p.s].tempo === 'Rápido' ? 1.12 : e.tac[p.s].tempo === 'Lento' ? 0.92 : 1);
     p.en = clamp(p.en - DT * (0.00022 + 0.00112 * (sp / 8) * (sp / 8)) * ti * (1.25 - 0.45 * p.a.sk), 0.25, 1);
   }
 
@@ -2043,9 +2054,38 @@ function afterLeagueRound(w, results, pre) {
     }
     ensureCups(w);
   }
+  randomWorldEvents(w);
   // sale listings: AI clubs may buy listed players
   aiBuyListed(w);
   queueCups(w);
+}
+// Things that happen around the league, different in every game: investors, revelations, serious injuries, star wanting to leave.
+function randomWorldEvents(w) {
+  if (Math.random() > 0.45) return;
+  const ai = w.clubs.filter(c => !w.members.some(m => m.clubId === c.id));
+  if (!ai.length) return;
+  const anyOf = a => a[Math.floor(Math.random() * a.length)];
+  const t = anyOf(ai), r = Math.random();
+  if (r < 0.25) {
+    const cash = Math.round((t.div === 1 ? 30000 : t.div === 2 ? 12000 : t.div === 3 ? 5000 : 2000) * (0.6 + Math.random()) / 50) * 50;
+    t.budget += cash;
+    core.log(w, `💰 Um investidor entrou no ${t.name} e meteu ${cash.toLocaleString('pt-PT')} contos no clube. Vai ao mercado.`);
+  } else if (r < 0.5) {
+    const young = t.players.filter(p => p.age <= 21 && p.skill < 48);
+    const p = anyOf(young.length ? young : t.players); if (!p) return;
+    const jump = 3 + Math.floor(Math.random() * 4);
+    p.skill = clamp(p.skill + jump, 1, 50);
+    if (p.stats) for (const k of Object.keys(p.stats)) p.stats[k] = clamp(p.stats[k] + Math.round(jump * 0.8), 1, 50);
+    core.log(w, `⭐ ${p.name} (${p.age} anos), do ${t.name}, está a ser a revelação da época. Os grandes já perguntam por ele.`);
+  } else if (r < 0.72) {
+    const p = [...t.players].sort((a, b) => b.skill - a.skill)[Math.floor(Math.random() * 3)]; if (!p || p.injury > 0) return;
+    p.injury = 3 + Math.floor(Math.random() * 5);
+    core.log(w, `🚑 ${p.name}, uma das figuras do ${t.name}, lesionou-se com gravidade e fica ${p.injury} jornadas de fora.`);
+  } else {
+    const p = [...t.players].sort((a, b) => b.skill - a.skill)[0]; if (!p || p.unhappy) return;
+    p.unhappy = true;
+    core.log(w, `📢 ${p.name} quer sair do ${t.name} e o clube aceita negociar abaixo do valor.`);
+  }
 }
 function preRoundSnapshot(w) {
   const champions = [1, 2, 3, 4].map(d => w.clubs.filter(c => c.div === d).sort((a, b) => { const x = w.standings[a.id], y = w.standings[b.id]; return y.pts - x.pts || (y.gf - y.ga) - (x.gf - x.ga); })[0]?.id);
@@ -2590,12 +2630,13 @@ async function api(req, res, url) {
     const mm = game.member(w, u.id), match = mm?.clubId ? live.ownMatch(w, mm.clubId) : null;
     if (!match) fail(403, 'Não tens um encontro ativo.');
     const side = live.ownSide(match, mm.clubId);
+    let result;
     try {
       if (act === 'live-continue') live.halfContinue(w, match, side);
-      if (act === 'live-sub') { if (!['first', 'second', 'halftime', 'injury'].includes(match.phase)) fail(409, 'Não podes substituir nesta fase.'); live.applySub(w, match, side, String(b.outId || ''), String(b.inId || '')); }
+      if (act === 'live-sub') { if (!['first', 'second', 'halftime', 'injury'].includes(match.phase)) fail(409, 'Não podes substituir nesta fase.'); result = live.applySub(w, match, side, String(b.outId || ''), String(b.inId || '')); }
       if (act === 'live-tactics') live.tacticalChange(w, match, side, b);
     } catch (e) { if (e.code) throw e; fail(409, e.message); }
-    return ok();
+    return ok(result ? { result } : {});
   }
 
   // ---- planning
@@ -2909,6 +2950,7 @@ function runTick(w, m, now) {
   const before = m.events.length + ':' + m.hg + ':' + m.ag + ':' + m.minute;
   const lastEv = m.events[m.events.length - 1];
   engine.tick(e, m);
+  if (e.restart && m.pendingSubs?.length) flushSubs(w, m); // ball out of play: make the changes now
   const fr = engine.frame(e);
   store(m.id).frames.push(fr);
   social.feed(w, m, fr);
@@ -2933,7 +2975,7 @@ function runTick(w, m, now) {
       m.injured.push(pid);
       add(m, 'injury', `Lesão de ${hurt.name}. É possível substituí-lo.`, side, hurt);
       if (memberTeam(w, m[side]) && m.substitutions[side] < 3 && !w.quick) {
-        m.phase = 'injury'; m.pausedSide = side; m.pauseDeadline = now + Math.max(500, Number(process.env.MATCH_INJURY_WAIT_MS || 30000));
+        m.phase = 'injury'; m.pausedSide = side; m.pauseDeadline = now + Math.max(500, Number(process.env.MATCH_INJURY_WAIT_MS || 30000)); flushSubs(w, m);
       } else if (!memberTeam(w, m[side]) || w.quick) botReplace(w, m, side, pid);
     }
   }
@@ -2945,6 +2987,7 @@ function runTick(w, m, now) {
     m.halfDeadline = now + Math.max(500, Number(process.env.MATCH_HALF_WAIT_MS || (w.type === 'local' ? 40000 : 60000)));
     m.lastAction = 'halftime'; add(m, 'whistle', `INTERVALO — ${m.hg}–${m.ag}.`);
     engine.halfTime(e);
+    flushSubs(w, m);
     store(m.id).frames.push(engine.frame(e));
     if (humans(w, m).length === 0 || w.quick) { m.phase = 'second'; m.halfDeadline = null; add(m, 'whistle', 'Começou a segunda parte!'); }
   }
@@ -3009,9 +3052,12 @@ function botCoach(w, m) {
   }
 }
 
+// Substitutions wait for the ball to go out of play (or a stoppage) before the change happens on the pitch.
 function applySub(w, m, side, outId, inId) {
   const t = clubForSide(w, m, side);
-  if (m.substitutions[side] >= 3) throw Error('Só são permitidas três substituições por equipa.');
+  const pend = (m.pendingSubs ||= []);
+  if (m.substitutions[side] + pend.filter(x => x.side === side).length >= 3) throw Error('Só são permitidas três substituições por equipa.');
+  if (pend.some(x => x.outId === outId || x.inId === inId)) throw Error('Esse jogador já está numa substituição à espera.');
   if (!m.lineups[side].includes(outId)) throw Error('O jogador a sair não está em campo.');
   const exiting = t.players.find(p => p.id === outId), incoming = t.players.find(p => p.id === inId);
   if (!incoming || m.lineups[side].includes(inId) || !exiting) throw Error('Suplente inválido.');
@@ -3020,11 +3066,30 @@ function applySub(w, m, side, outId, inId) {
   if ((m.subbedOut || []).includes(inId)) throw Error('Esse jogador já foi substituído neste jogo.');
   const ep = m.eng?.players.find(p => p.id === outId);
   if (ep?.off) throw Error('Um jogador expulso não pode ser substituído.');
+  const ballLive = m.eng && (m.phase === 'first' || m.phase === 'second') && !m.eng.restart;
+  if (ballLive) {
+    pend.push({ side, outId, inId });
+    add(m, 'subwait', `${t.name}: ${incoming.name} está pronto para entrar para o lugar de ${exiting.name}. A troca faz-se quando a bola sair.`, side, incoming);
+    return { pending: true };
+  }
+  doSub(w, m, side, outId, inId);
+  return { pending: false };
+}
+function doSub(w, m, side, outId, inId) {
+  const t = clubForSide(w, m, side);
+  const exiting = t.players.find(p => p.id === outId), incoming = t.players.find(p => p.id === inId);
+  if (!exiting || !incoming || !m.lineups[side].includes(outId) || m.eng?.players.find(p => p.id === outId)?.off) return false;
   m.lineups[side][m.lineups[side].indexOf(outId)] = inId; m.substitutions[side]++;
   (m.subbedOut ||= []).push(outId);
   if (m.eng) engine.substitute(m.eng, SIDE[side], outId, incoming);
-  add(m, 'sub', `${exiting.name} sai, entra ${incoming.name}.`, side, incoming);
+  add(m, 'sub', `Substituição no ${t.name}: sai ${exiting.name}, entra ${incoming.name}.`, side, incoming);
   if (m.phase === 'injury' && m.pausedSide === side && m.injured.includes(outId)) { m.phase = m.minute >= 45 ? 'second' : 'first'; m.pauseDeadline = null; m.pausedSide = null; if (m.eng) m.eng.wall = Date.now(); }
+  return true;
+}
+function flushSubs(w, m) {
+  if (!m.pendingSubs?.length) return;
+  const list = m.pendingSubs; m.pendingSubs = [];
+  for (const x of list) doSub(w, m, x.side, x.outId, x.inId);
 }
 
 function halfContinue(w, m, side) {
@@ -3646,6 +3711,7 @@ function askingPrice(w, seller, p) {
   let k = im.best ? 1.6 : im.starter ? 1.3 : im.surplus ? 0.9 : 1.1;
   if (seller.budget < 0) k *= 0.85;
   if ((p.contract ?? 2) <= 1) k *= 0.88;
+  if (p.unhappy) k = Math.min(k, 0.85); // the player asked to leave
   return r50(v * k);
 }
 function aiSellBlock(w, seller, p) {
@@ -3663,7 +3729,7 @@ function settle(w, o) {
   else checkWages(w, buyer, Math.round((p.wage || 0) * (o.wageShare || 100) / 100));
   core.fulfill(w, o);
   if (o.kind === 'buy') { p.wage = newWage; p.baseWage = newWage; p.contract = Math.max(p.contract ?? 2, 3); p.clauseLevel = 'Normal'; }
-  p.listPrice = null;
+  p.listPrice = null; delete p.unhappy;
   o.status = 'completed'; o.turn = 'none';
   // anti-conluio: negócios entre treinadores muito abaixo do valor ficam registados nas notícias
   if (isHuman(w, buyer.id) && isHuman(w, seller.id) && o.kind === 'buy' && o.amount < core.valuation(p) * 0.8)

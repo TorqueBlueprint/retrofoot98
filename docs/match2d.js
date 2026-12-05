@@ -104,7 +104,7 @@
     }
 
     function drawBall(x, y, z) {
-      const dpr = Math.min(2, global.devicePixelRatio || 1), X = px(x), Y = py(y), lift = z * S * 0.8, r = Math.max(S * 0.5, 3.6 * dpr) * (1 + Math.min(1.2, z * 0.16));
+      const dpr = Math.min(2, global.devicePixelRatio || 1), X = px(x), Y = py(y), lift = z * S * 0.8, r = Math.max(S * 0.5, 3.6 * dpr); // same size at any height, like the 3D ball (the shadow shows the height)
       ctx.fillStyle = `rgba(0,0,0,${Math.max(0.12, 0.38 - z * 0.05)})`; ctx.beginPath(); ctx.ellipse(X, Y + S * 0.15, S * 0.55, S * 0.32, 0, 0, Math.PI * 2); ctx.fill();
       if (z > 0.6) { ctx.strokeStyle = 'rgba(255,255,255,.35)'; ctx.setLineDash([2, 3]); ctx.beginPath(); ctx.moveTo(X, Y); ctx.lineTo(X, Y - lift + r); ctx.stroke(); ctx.setLineDash([]); }
       for (let i = 0; i < st.trail.length; i++) { const t = st.trail[i]; ctx.fillStyle = `rgba(255,255,255,${0.05 + i / st.trail.length * 0.18})`; ctx.beginPath(); ctx.arc(px(t[0]), py(t[1]) - t[2] * S * 0.8, r * 0.7, 0, Math.PI * 2); ctx.fill(); }
@@ -196,7 +196,7 @@
           if (!st.cam || now - st.cam.at > 2500) st.cam = { right: nearR, pts: [], at: now, label: '' };
           st.cam.at = now; st.cam.pts.push([by, bz]); if (st.cam.pts.length > 14) st.cam.pts.shift();
         }
-        const mo = st.moments.find(x => x.res && x.res !== 'foul' && x.tick <= st.playhead && x.tick > st.playhead - 25 && !x.shown);
+        const mo = st.moments.find(x => x.res && x.res !== 'foul' && x.res !== 'offside' && x.tick <= st.playhead && x.tick > st.playhead - 25 && !x.shown);
         if (mo) { mo.shown = true; if (st.cam && now - st.cam.at < 1500) { st.cam.label = RES_LABEL[mo.res] || ''; st.cam.at = now; } st.caption = { text: RES_LABEL[mo.res], at: now }; }
         if (st.cam && now - st.cam.at < 1600) drawGoalCam(st.cam, now); else if (st.cam && now - st.cam.at >= 1600) st.cam = null;
         if (st.caption && st.caption.text && st.caption.text !== 'GOLO!' && now - st.caption.at < 1400) {

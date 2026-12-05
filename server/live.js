@@ -119,6 +119,7 @@ function runTick(w, m, now) {
   const before = m.events.length + ':' + m.hg + ':' + m.ag + ':' + m.minute;
   const lastEv = m.events[m.events.length - 1];
   engine.tick(e, m);
+  if (e.restart && m.pendingSubs?.length) flushSubs(w, m); // ball out of play: make the changes now
   const fr = engine.frame(e);
   store(m.id).frames.push(fr);
   social.feed(w, m, fr);
@@ -143,7 +144,7 @@ function runTick(w, m, now) {
       m.injured.push(pid);
       add(m, 'injury', `Lesão de ${hurt.name}. É possível substituí-lo.`, side, hurt);
       if (memberTeam(w, m[side]) && m.substitutions[side] < 3 && !w.quick) {
-        m.phase = 'injury'; m.pausedSide = side; m.pauseDeadline = now + Math.max(500, Number(process.env.MATCH_INJURY_WAIT_MS || 30000));
+        m.phase = 'injury'; m.pausedSide = side; m.pauseDeadline = now + Math.max(500, Number(process.env.MATCH_INJURY_WAIT_MS || 30000)); flushSubs(w, m);
       } else if (!memberTeam(w, m[side]) || w.quick) botReplace(w, m, side, pid);
     }
   }
@@ -155,6 +156,7 @@ function runTick(w, m, now) {
     m.halfDeadline = now + Math.max(500, Number(process.env.MATCH_HALF_WAIT_MS || (w.type === 'local' ? 40000 : 60000)));
     m.lastAction = 'halftime'; add(m, 'whistle', `INTERVALO — ${m.hg}–${m.ag}.`);
     engine.halfTime(e);
+    flushSubs(w, m);
     store(m.id).frames.push(engine.frame(e));
     if (humans(w, m).length === 0 || w.quick) { m.phase = 'second'; m.halfDeadline = null; add(m, 'whistle', 'Começou a segunda parte!'); }
   }
@@ -219,9 +221,12 @@ function botCoach(w, m) {
   }
 }
 
+// Substitutions wait for the ball to go out of play (or a stoppage) before the change happens on the pitch.
 function applySub(w, m, side, outId, inId) {
   const t = clubForSide(w, m, side);
-  if (m.substitutions[side] >= 3) throw Error('Só são permitidas três substituições por equipa.');
+  const pend = (m.pendingSubs ||= []);
+  if (m.substitutions[side] + pend.filter(x => x.side === side).length >= 3) throw Error('Só são permitidas três substituições por equipa.');
+  if (pend.some(x => x.outId === outId || x.inId === inId)) throw Error('Esse jogador já está numa substituição à espera.');
   if (!m.lineups[side].includes(outId)) throw Error('O jogador a sair não está em campo.');
   const exiting = t.players.find(p => p.id === outId), incoming = t.players.find(p => p.id === inId);
   if (!incoming || m.lineups[side].includes(inId) || !exiting) throw Error('Suplente inválido.');
@@ -230,11 +235,30 @@ function applySub(w, m, side, outId, inId) {
   if ((m.subbedOut || []).includes(inId)) throw Error('Esse jogador já foi substituído neste jogo.');
   const ep = m.eng?.players.find(p => p.id === outId);
   if (ep?.off) throw Error('Um jogador expulso não pode ser substituído.');
+  const ballLive = m.eng && (m.phase === 'first' || m.phase === 'second') && !m.eng.restart;
+  if (ballLive) {
+    pend.push({ side, outId, inId });
+    add(m, 'subwait', `${t.name}: ${incoming.name} está pronto para entrar para o lugar de ${exiting.name}. A troca faz-se quando a bola sair.`, side, incoming);
+    return { pending: true };
+  }
+  doSub(w, m, side, outId, inId);
+  return { pending: false };
+}
+function doSub(w, m, side, outId, inId) {
+  const t = clubForSide(w, m, side);
+  const exiting = t.players.find(p => p.id === outId), incoming = t.players.find(p => p.id === inId);
+  if (!exiting || !incoming || !m.lineups[side].includes(outId) || m.eng?.players.find(p => p.id === outId)?.off) return false;
   m.lineups[side][m.lineups[side].indexOf(outId)] = inId; m.substitutions[side]++;
   (m.subbedOut ||= []).push(outId);
   if (m.eng) engine.substitute(m.eng, SIDE[side], outId, incoming);
-  add(m, 'sub', `${exiting.name} sai, entra ${incoming.name}.`, side, incoming);
+  add(m, 'sub', `Substituição no ${t.name}: sai ${exiting.name}, entra ${incoming.name}.`, side, incoming);
   if (m.phase === 'injury' && m.pausedSide === side && m.injured.includes(outId)) { m.phase = m.minute >= 45 ? 'second' : 'first'; m.pauseDeadline = null; m.pausedSide = null; if (m.eng) m.eng.wall = Date.now(); }
+  return true;
+}
+function flushSubs(w, m) {
+  if (!m.pendingSubs?.length) return;
+  const list = m.pendingSubs; m.pendingSubs = [];
+  for (const x of list) doSub(w, m, x.side, x.outId, x.inId);
 }
 
 function halfContinue(w, m, side) {

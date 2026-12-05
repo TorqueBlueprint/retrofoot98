@@ -1,11 +1,11 @@
 /* RetroFoot '98 V14 · jogo ao vivo.
  * O servidor simula; aqui mostra-se o jogo em 3D (ou 2D), o relato sincronizado com a imagem, as estatísticas,
  * os comandos do treinador (tática, substituições, intervalo) e os resultados dos outros jogos. */
-import { S, esc, num, speedSlider, actions, changes, on, emit, myClub, club, clubName, crest, matchKits, shortName, run, post, toast, isLocal } from './core.js';
+import { S, esc, num, speedSlider, actions, changes, on, emit, myClub, club, clubName, crest, matchKits, shortName, run, post, toast, isLocal, standingsOf, ext } from './core.js';
 import { register, panel, empty } from './screens/registry.js';
 
-const L = { view: null, kind: null, matchId: null, since: 0, timer: null, inflight: false, shownTick: 0, shownClock: 0, shownScore: null, struct: '', evKey: '', pick: null, seen: {}, lastFetch: 0 };
-const ICON = { goal: '⚽', penalty: '⚽', 'penalty-award': '🎯', 'penalty-miss': '✖', card: '🟨', red: '🟥', injury: '✚', sub: '⇄', tactics: '♟', shot: '◎', whistle: '📣', offside: '⚑', play: '·', pass: '·' };
+const L = window.__rfLive = { view: null, kind: null, matchId: null, since: 0, timer: null, inflight: false, shownTick: 0, shownClock: 0, shownScore: null, struct: '', evKey: '', pick: null, seen: {}, lastFetch: 0 };
+const ICON = { goal: '⚽', penalty: '⚽', 'penalty-award': '🎯', 'penalty-miss': '✖', card: '🟨', red: '🟥', injury: '✚', sub: '⇄', subwait: '⏳', tactics: '♟', shot: '◎', whistle: '📣', offside: '⚑', play: '·', pass: '·' };
 const RES = { over: 'Por cima!', wide: 'Ao lado!', save: 'Defesa!', block: 'Bloqueado!', goal: 'Golo!' };
 const minuteOf = c => Math.min(c >= 2700 ? 90 : 45, Math.floor(c / 60) + 1);
 const ownMatch = () => { const id = myClub()?.id; return S.world.live?.matches.find(m => m.home === id || m.away === id) || null; };
@@ -65,16 +65,22 @@ const PRESETS = [
   ['Contra-ataque', { mentality: 'Defender', intensity: 'Normal', tempo: 'Rápido', line: 'Recuada', pass: 'Direto', width: 'Largo', trap: false }],
   ['Segurar o resultado', { mentality: 'Defender', intensity: 'Baixa', tempo: 'Lento', line: 'Recuada', pass: 'Curto', width: 'Estreito', trap: false }]
 ];
+function curTac() {
+  const t = myClub() || {}, x = t.tactics || {};
+  const srv = { mentality: t.mentality || 'Normal', intensity: t.intensity || 'Normal', tempo: x.tempo || 'Normal', line: x.line || 'Normal', pass: x.pass || 'Misto', width: x.width || 'Normal', trap: !!x.trap };
+  if (L.tac && Object.keys(L.tac).every(k => srv[k] === L.tac[k])) L.tac = null; // server caught up
+  return { ...srv, ...(L.tac || {}) };
+}
 function tacPanelHTML() {
-  const t = myClub(), x = t?.tactics || {};
-  const o = (id, list, v) => `<select id="${id}">${list.map(k => `<option ${k === v ? 'selected' : ''}>${k}</option>`).join('')}</select>`;
+  const c = curTac();
+  const o = (id, list, v) => `<select id="${id}" data-change="live-tac">${list.map(k => `<option ${k === v ? 'selected' : ''}>${k}</option>`).join('')}</select>`;
   return `<div class="row between"><b>Tática ao vivo</b><button class="linkish" data-act="tac-panel">Fechar</button></div>
     <div class="presets">${PRESETS.map(([l], i) => `<button class="btn small" data-act="tac-preset" data-i="${i}">${l}</button>`).join('')}</div>
-    <div class="fields"><label class="field"><span>Mentalidade</span>${o('tpM', ['Defender', 'Normal', 'Atacar'], t?.mentality)}</label><label class="field"><span>Intensidade</span>${o('tpI', ['Baixa', 'Normal', 'Alta'], t?.intensity)}</label>
-    <label class="field"><span>Ritmo</span>${o('tpT', ['Lento', 'Normal', 'Rápido'], x.tempo || 'Normal')}</label><label class="field"><span>Linha</span>${o('tpL', ['Recuada', 'Normal', 'Subida'], x.line || 'Normal')}</label>
-    <label class="field"><span>Passe</span>${o('tpP', ['Curto', 'Misto', 'Direto'], x.pass || 'Misto')}</label><label class="field"><span>Largura</span>${o('tpW', ['Estreito', 'Normal', 'Largo'], x.width || 'Normal')}</label></div>
-    <label class="check"><input type="checkbox" id="tpX" ${x.trap ? 'checked' : ''}> Armadilha de fora de jogo</label>
-    <button class="btn primary block" data-act="tac-apply">Aplicar já</button>`;
+    <div class="fields"><label class="field"><span>Mentalidade</span>${o('tpM', ['Defender', 'Normal', 'Atacar'], c.mentality)}</label><label class="field"><span>Intensidade</span>${o('tpI', ['Baixa', 'Normal', 'Alta'], c.intensity)}</label>
+    <label class="field"><span>Ritmo</span>${o('tpT', ['Lento', 'Normal', 'Rápido'], c.tempo)}</label><label class="field"><span>Linha</span>${o('tpL', ['Recuada', 'Normal', 'Subida'], c.line)}</label>
+    <label class="field"><span>Passe</span>${o('tpP', ['Curto', 'Misto', 'Direto'], c.pass)}</label><label class="field"><span>Largura</span>${o('tpW', ['Estreito', 'Normal', 'Largo'], c.width)}</label></div>
+    <label class="check"><input type="checkbox" id="tpX" data-change="live-tac" ${c.trap ? 'checked' : ''}> Armadilha de fora de jogo</label>
+    <p class="muted" style="margin:6px 0 0">Cada mudança entra logo em campo e fica até a mudares outra vez.</p>`;
 }
 function drawRadar() {
   const cv = document.getElementById('radar'); if (!cv || !L.view?.snapshot) return;
@@ -82,6 +88,8 @@ function drawRadar() {
   const m = watched(); if (!m) return;
   const k = matchKits(club(m.home), club(m.away));
   const g = cv.getContext('2d'), Wc = cv.width, Hc = cv.height, sx = Wc / 105, sy = Hc / 68;
+  // the 3D cameras look at the pitch from the main stand, so the radar is turned the same way as the picture
+  const X = x => (105 - x) * sx, Y = y => (68 - y) * sy;
   g.fillStyle = 'rgba(18,64,30,.82)'; g.fillRect(0, 0, Wc, Hc);
   g.strokeStyle = 'rgba(255,255,255,.55)'; g.lineWidth = 1;
   g.strokeRect(1, 1, Wc - 2, Hc - 2); g.beginPath(); g.moveTo(Wc / 2, 0); g.lineTo(Wc / 2, Hc); g.stroke();
@@ -91,9 +99,9 @@ function drawRadar() {
     if (!p) continue;
     g.fillStyle = p[3] === 0 || p[3] === 11 ? (p[2] ? '#2bb673' : '#e9d23a') : k[p[2] ? 'away' : 'home'][0];
     g.strokeStyle = 'rgba(0,0,0,.6)';
-    g.beginPath(); g.arc(p[0] * sx, p[1] * sy, p[3] === s.owner ? 5 : 3.6, 0, Math.PI * 2); g.fill(); g.stroke();
+    g.beginPath(); g.arc(X(p[0]), Y(p[1]), p[3] === s.owner ? 5 : 3.6, 0, Math.PI * 2); g.fill(); g.stroke();
   }
-  g.fillStyle = '#fff'; g.beginPath(); g.arc(s.bx * sx, s.by * sy, 2.4, 0, Math.PI * 2); g.fill();
+  g.fillStyle = '#fff'; g.strokeStyle = '#000'; g.lineWidth = 1.2; g.beginPath(); g.arc(X(s.bx), Y(s.by), 3, 0, Math.PI * 2); g.fill(); g.stroke();
 }
 
 function quickBoard() {
@@ -118,16 +126,17 @@ function statsHTML(m) {
 function visibleEvents(m) {
   const ev = m.events || [];
   if (m.phase === 'finished' || !L.view || L.matchId !== m.id) return ev;
-  return ev.filter(e => e.tick === undefined ? e.minute <= minuteOf(L.shownClock) : e.tick <= L.shownTick || e.type === 'sub' || e.type === 'tactics');
+  return ev.filter(e => e.tick === undefined ? e.minute <= minuteOf(L.shownClock) : e.tick <= L.shownTick || e.type === 'subwait' || e.type === 'tactics');
 }
 function eventsHTML(m) {
   const list = visibleEvents(m).filter(e => !e.quiet || e.type === 'offside').slice(-40).reverse();
   return list.length ? list.map(e => `<div class="ev ${e.type === 'goal' || e.type === 'penalty' ? 'goal' : ''}"><b>${e.minute}'</b><span>${ICON[e.type] || '·'}</span><span>${esc(e.text)}</span></div>`).join('') : '<p class="muted">À espera do pontapé de saída.</p>';
 }
 function controlsHTML(m, side) {
-  const t = myClub(), x = t.tactics || {};
+  const c = curTac();
   if (m.phase === 'finished') return `<p><b>Fim do teu jogo: ${m.hg} – ${m.ag}.</b></p><p class="muted">Quando os outros jogos acabarem, voltas à preparação da próxima jornada. <span id="liveWait">${progress()}</span></p>`;
   const o = (list, v) => list.map(k => `<option ${k === v ? 'selected' : ''}>${k}</option>`).join('');
+  const sel = (id, list, v) => `<select id="${id}" data-change="live-tac">${o(list, v)}</select>`;
   const club_ = club(m[side]), ids = m.lineups[side], off = new Set(m.sentOff || []), used = new Set(m.subbedOut || []);
   const playing = ids.map(id => club_.players.find(p => p.id === id)).filter(p => p && !off.has(p.id));
   const urgent = playing.find(p => m.phase === 'injury' && m.injured.includes(p.id));
@@ -137,16 +146,17 @@ function controlsHTML(m, side) {
   const canSub = m.substitutions[side] < 3;
   return `${m.phase === 'halftime' ? `<div class="notice"><b>Intervalo.</b> Ajusta a equipa e começa a 2.ª parte (há um limite de tempo).</div><button class="btn primary block" data-act="half-go" ${m.halfReady?.[side] ? 'disabled' : ''}>${m.halfReady?.[side] ? 'À espera do adversário…' : 'Começar a 2.ª parte'}</button><hr style="border:0;border-top:1px solid var(--line-soft);margin:14px 0">` : ''}
     ${m.phase === 'injury' ? `<div class="notice red">${m.pausedSide === side ? '<b>Jogador lesionado.</b> Podes substituí-lo agora (30 segundos).' : 'O adversário está a receber assistência.'}</div>` : ''}
-    <div class="fields"><label class="field"><span>Mentalidade</span><select id="lvM">${o(['Defender', 'Normal', 'Atacar'], t.mentality)}</select></label><label class="field"><span>Intensidade</span><select id="lvI">${o(['Baixa', 'Normal', 'Alta'], t.intensity)}</select></label>
-    <label class="field"><span>Ritmo</span><select id="lvT">${o(['Lento', 'Normal', 'Rápido'], x.tempo || 'Normal')}</select></label><label class="field"><span>Linha</span><select id="lvL">${o(['Recuada', 'Normal', 'Subida'], x.line || 'Normal')}</select></label>
-    <label class="field"><span>Passe</span><select id="lvP">${o(['Curto', 'Misto', 'Direto'], x.pass || 'Misto')}</select></label><label class="field"><span>Largura</span><select id="lvW">${o(['Estreito', 'Normal', 'Largo'], x.width || 'Normal')}</select></label></div>
-    <button class="btn block" style="margin-top:10px" data-act="live-tactics">Aplicar tática</button>
+    <div class="fields"><label class="field"><span>Mentalidade</span>${sel('lvM', ['Defender', 'Normal', 'Atacar'], c.mentality)}</label><label class="field"><span>Intensidade</span>${sel('lvI', ['Baixa', 'Normal', 'Alta'], c.intensity)}</label>
+    <label class="field"><span>Ritmo</span>${sel('lvT', ['Lento', 'Normal', 'Rápido'], c.tempo)}</label><label class="field"><span>Linha</span>${sel('lvL', ['Recuada', 'Normal', 'Subida'], c.line)}</label>
+    <label class="field"><span>Passe</span>${sel('lvP', ['Curto', 'Misto', 'Direto'], c.pass)}</label><label class="field"><span>Largura</span>${sel('lvW', ['Estreito', 'Normal', 'Largo'], c.width)}</label></div>
+    <p class="muted" style="margin:8px 0 0">As mudanças entram logo em campo e mantêm-se na 2.ª parte.</p>
     <h3 style="margin:16px 0 8px">Substituições <small class="muted">${m.substitutions[side]} de 3</small></h3>
+    ${(m.pendingSubs || []).filter(x => x.side === side).map(x => `<div class="notice">⏳ <b>${esc(club_.players.find(p => p.id === x.inId)?.name || '')}</b> entra para o lugar de <b>${esc(club_.players.find(p => p.id === x.outId)?.name || '')}</b> quando a bola sair.</div>`).join('')}
     ${canSub ? `<div class="stack"><label class="field"><span>Sai (condição física)</span><select id="lvOut" data-change="sub-out">${playing.map(p => `<option value="${p.id}" ${chosen?.id === p.id ? 'selected' : ''}>${esc(p.name)} · ${p.pos} · ${m.condition?.[p.id] ?? 100}%${m.injured.includes(p.id) ? ' · lesionado' : ''}</option>`).join('')}</select></label>
       <label class="field"><span>Entra</span><select id="lvIn">${bench.map(p => `<option value="${p.id}">${esc(p.name)} · ${p.pos} · força ${p.skill}</option>`).join('') || '<option value="">Sem suplentes desta posição</option>'}</select></label>
       <button class="btn" data-act="live-sub" ${bench.length ? '' : 'disabled'}>Fazer substituição</button></div>` : '<p class="muted">Já fizeste as três substituições.</p>'}`;
 }
-const structOf = (m, side) => [m.id, m.phase, m.substitutions?.[side], (m.lineups?.[side] || []).join(','), m.halfReady?.[side], (m.injured || []).join(','), (m.sentOff || []).join(','), L.subOut].join('|');
+const structOf = (m, side) => [m.id, m.phase, m.substitutions?.[side], (m.pendingSubs || []).length, (m.lineups?.[side] || []).join(','), m.halfReady?.[side], (m.injured || []).join(','), (m.sentOff || []).join(','), L.subOut].join('|');
 
 // ---------------------------------------------------------------- mount and patch
 let mountSeq = 0;
@@ -204,7 +214,7 @@ async function poll() {
     if (S.world?.id !== wid || L.matchId !== mid || d.matchId !== mid) return;
     L.view?.push(d);
     if (d.frames?.length) L.since = d.frames[d.frames.length - 1][0];
-    if (L.kind === '3d') overlay(d.phase);
+    overlay(d.phase);
   } catch { /* next poll retries */ } finally { L.inflight = false; }
 }
 function overlay(phase) {
@@ -212,9 +222,49 @@ function overlay(phase) {
   const m = watched(); if (!m) return;
   const caught = !L.view || L.shownTick >= (L.view.latestTick?.() || 0) - 2;
   const show = caught && (phase === 'halftime' || phase === 'finished');
-  const html = show ? `<div class="overlay-msg"><div><h2>${phase === 'halftime' ? 'Intervalo' : 'Fim do jogo'}</h2><p style="font-family:var(--head);font-size:2rem;font-weight:700">${esc(club(m.home).name)} ${m.hg} – ${m.ag} ${esc(club(m.away).name)}</p></div></div>` : '';
+  const closed = L.finalClosed === m.id;
+  const html = !show ? '' : phase === 'halftime'
+    ? `<div class="overlay-msg"><div><h2>Intervalo</h2><p style="font-family:var(--head);font-size:2rem;font-weight:700">${esc(club(m.home).name)} ${m.hg} – ${m.ag} ${esc(club(m.away).name)}</p></div></div>`
+    : closed ? '' : finalCardHTML(m);
   if (el.dataset.html !== html) { el.innerHTML = html; el.dataset.html = html; }
 }
+// live league table: standings before the round + the scores being played now
+export function liveTable(div) {
+  const w = S.world, rows = w.clubs.filter(c => c.div === div).map(c => ({ c, ...w.standings[c.id] }));
+  const by = Object.fromEntries(rows.map(r => [r.c.id, { ...r, pts0: r.pts }]));
+  if (w.stage === 'live' && !w.live?.cup) for (const m of w.live?.matches || []) {
+    if (m.division !== div || !by[m.home] || !by[m.away]) continue;
+    const h = by[m.home], a = by[m.away];
+    h.played++; a.played++; h.gf += m.hg; h.ga += m.ag; a.gf += m.ag; a.ga += m.hg;
+    if (m.hg > m.ag) h.pts += 3; else if (m.hg < m.ag) a.pts += 3; else { h.pts++; a.pts++; }
+  }
+  const order = list => [...list].sort((x, y) => y.pts - x.pts || (y.gf - y.ga) - (x.gf - x.ga) || y.gf - x.gf);
+  const before = order(Object.values(by).map(r => ({ ...r, pts: r.pts0, gf: w.standings[r.c.id].gf, ga: w.standings[r.c.id].ga })));
+  const pos0 = Object.fromEntries(before.map((r, i) => [r.c.id, i]));
+  return order(Object.values(by)).map((r, i) => ({ ...r, pos: i, move: pos0[r.c.id] - i }));
+}
+export function tableHTML(rows, me, div) {
+  const arrow = mv => mv > 0 ? `<span class="up">▲${mv}</span>` : mv < 0 ? `<span class="down">▼${-mv}</span>` : '<span class="dim">–</span>';
+  return `<table class="mini-table"><thead><tr><th>#</th><th></th><th>Clube</th><th class="num">J</th><th class="num">DG</th><th class="num">Pts</th></tr></thead><tbody>${rows.map((r, i) => `<tr class="${r.c.id === me ? 'mine' : i === 0 && div > 1 ? 'promo' : i === rows.length - 1 && div < 4 ? 'releg' : ''}"><td>${i + 1}</td><td>${arrow(r.move)}</td><td><span class="row">${crest(r.c, 's')}${esc(r.c.name)}</span></td><td class="num">${r.played}</td><td class="num">${r.gf - r.ga > 0 ? '+' : ''}${r.gf - r.ga}</td><td class="num"><b>${r.pts}</b></td></tr>`).join('')}</tbody></table>`;
+}
+function scorersOf(m, side) {
+  return (m.events || []).filter(e => e.type === 'goal' && e.side === side).map(e => { const g = e.text.match(/(Autogolo|GOLO) de ([^!]+)!/); return `<li>⚽ ${esc(g ? g[2] + (g[1] === 'Autogolo' ? ' (p.b.)' : '') : e.text)} <span class="muted">${e.minute}'</span></li>`; }).join('');
+}
+function finalCardHTML(m) {
+  const home = club(m.home), away = club(m.away), me = myClub()?.id;
+  const mine = [m.home, m.away].includes(me), side = m.home === me ? 'home' : 'away';
+  const gf = side === 'home' ? m.hg : m.ag, ga = side === 'home' ? m.ag : m.hg;
+  const verdict = !mine ? 'Fim do jogo' : m.pens ? (m.pens[side] > m.pens[side === 'home' ? 'away' : 'home'] ? 'Vitória nos penáltis!' : 'Derrota nos penáltis') : gf > ga ? 'Vitória!' : gf < ga ? 'Derrota' : 'Empate';
+  const table = !m.cup && m.division ? `<div class="final-table"><h3>Classificação ao vivo · ${m.division}.ª Divisão</h3>${tableHTML(liveTable(m.division), me, m.division)}<p class="muted">Ainda há jogos a decorrer: a tabela mexe até ao último apito.</p></div>` : '';
+  return `<div class="final-card"><div class="final-head"><small>${esc(verdict)}</small>
+      <div class="final-score"><span>${crest(home, 'l')}<b>${esc(home.name)}</b></span><strong>${m.hg} – ${m.ag}</strong><span>${crest(away, 'l')}<b>${esc(away.name)}</b></span></div>
+      ${m.pens ? `<p class="muted">Penáltis: ${m.pens.home} – ${m.pens.away}</p>` : ''}
+      <div class="final-scorers"><ul>${scorersOf(m, 'home')}</ul><ul>${scorersOf(m, 'away')}</ul></div>
+      <div class="final-stats"><span>Remates <b>${m.shots?.home ?? 0} – ${m.shots?.away ?? 0}</b></span><span>Posse <b>${m.possession?.home ?? 50}% – ${m.possession?.away ?? 50}%</b></span><span>Cantos <b>${m.corners?.home ?? 0} – ${m.corners?.away ?? 0}</b></span></div></div>
+    ${table}
+    <div class="row end"><button class="btn small ghost" data-act="final-close">Fechar e ver os outros jogos</button></div></div>`;
+}
+actions['final-close'] = () => { const m = watched(); L.finalClosed = m?.id; const el = document.getElementById('stageOverlay'); if (el) { el.innerHTML = ''; el.dataset.html = ''; } };
 function onFrame(f) {
   L.shownClock = f.clock; L.shownTick = f.playhead;
   const m = watched(); if (!m) return;
@@ -246,6 +296,13 @@ function refreshEvents(m) {
   const vis = visibleEvents(m); const key = vis.length + ':' + (vis.at(-1)?.text || '');
   if (key === L.evKey) return; L.evKey = key;
   box.innerHTML = eventsHTML(m);
+  // a substitution reaches the pitch: say who goes off and who comes on
+  L.subsShown ||= new Set();
+  for (const e of vis) if (e.type === 'sub' && e.tick !== undefined && !L.subsShown.has(m.id + e.tick + e.text)) {
+    const fresh = L.subsShown.size > 0 || e.tick > L.shownTick - 60;
+    L.subsShown.add(m.id + e.tick + e.text);
+    if (fresh) { const mm = e.text.match(/sai (.+), entra (.+)\.$/); showMoment('Substituição', mm ? `Sai ${mm[1]} · entra ${mm[2]}` : e.text); }
+  }
 }
 function patch() {
   const w = S.world; if (!w?.live) return;
@@ -270,26 +327,60 @@ actions['live-view'] = el => { localStorage.setItem('rf14-view', el.dataset.v); 
 actions.watch = el => { L.pick = el.dataset.id || null; destroyView(); L.matchId = null; emit('rerender'); };
 actions['tac-panel'] = () => { const p = document.getElementById('tacPanel'); if (p) { p.hidden = !p.hidden; if (!p.hidden) p.innerHTML = tacPanelHTML(); } };
 actions.radar = () => { const on = localStorage.getItem('rf14-radar') !== '0'; localStorage.setItem('rf14-radar', on ? '0' : '1'); const cv = document.getElementById('radar'); if (cv) cv.remove(); else { const c = document.createElement('canvas'); c.className = 'radar'; c.id = 'radar'; c.width = 210; c.height = 136; document.getElementById('stage')?.appendChild(c); } };
-actions['tac-preset'] = el => {
-  const v = PRESETS[Number(el.dataset.i)][1];
-  const set = (id, val) => { const e = document.getElementById(id); if (e) e.value = val; };
-  set('tpM', v.mentality); set('tpI', v.intensity); set('tpT', v.tempo); set('tpL', v.line); set('tpP', v.pass); set('tpW', v.width);
-  const c = document.getElementById('tpX'); if (c) c.checked = v.trap;
-  actions['tac-apply']();
-};
-actions['tac-apply'] = () => {
-  const v = id => document.getElementById(id)?.value;
-  run(() => post('live-tactics', { mentality: v('tpM'), intensity: v('tpI'), tempo: v('tpT'), line: v('tpL'), pass: v('tpP'), width: v('tpW'), trap: !!document.getElementById('tpX')?.checked }), 'Tática aplicada.').then(() => { const p = document.getElementById('tacPanel'); if (p) p.hidden = true; });
+// tactics: every change is sent at once (debounced) and both panels show the same choice
+const TAC_IDS = { mentality: ['tpM', 'lvM'], intensity: ['tpI', 'lvI'], tempo: ['tpT', 'lvT'], line: ['tpL', 'lvL'], pass: ['tpP', 'lvP'], width: ['tpW', 'lvW'] };
+let tacTimer = null;
+function sendTac(next, label) {
+  L.tac = { ...curTac(), ...next };
+  for (const [k, ids] of Object.entries(TAC_IDS)) for (const id of ids) { const e = document.getElementById(id); if (e && e.value !== L.tac[k]) e.value = L.tac[k]; }
+  const x = document.getElementById('tpX'); if (x) x.checked = !!L.tac.trap;
+  clearTimeout(tacTimer);
+  tacTimer = setTimeout(() => { const v = { ...L.tac }; run(() => post('live-tactics', v), label || 'Tática aplicada.'); }, 350);
+}
+actions['tac-preset'] = el => { const [name, v] = PRESETS[Number(el.dataset.i)]; sendTac(v, `Tática: ${name.toLowerCase()}.`); };
+changes['live-tac'] = el => {
+  if (el.id === 'tpX') return sendTac({ trap: el.checked });
+  const key = Object.keys(TAC_IDS).find(k => TAC_IDS[k].includes(el.id));
+  if (key) sendTac({ [key]: el.value });
 };
 actions['half-go'] = () => run(() => post('live-continue', {}), 'Pronto para a 2.ª parte.');
-actions['live-tactics'] = () => {
-  const v = id => document.getElementById(id)?.value;
-  run(() => post('live-tactics', { mentality: v('lvM'), intensity: v('lvI'), tempo: v('lvT'), line: v('lvL'), pass: v('lvP'), width: v('lvW') }), 'Tática aplicada.');
-};
 changes['sub-out'] = el => { L.subOut = el.value; const m = watched(), side = m && sideOf(m); if (side) { L.struct = structOf(m, side); document.getElementById('controls').innerHTML = controlsHTML(m, side); } };
 actions['live-sub'] = () => {
   const outId = document.getElementById('lvOut')?.value, inId = document.getElementById('lvIn')?.value;
   if (!outId || !inId) return toast('Escolhe quem sai e quem entra.');
   L.subOut = null;
-  run(() => post('live-sub', { outId, inId }), 'Substituição feita.');
+  run(() => post('live-sub', { outId, inId }), r => r?.result?.pending ? 'Substituição pronta: entra quando a bola sair.' : 'Substituição feita.');
 };
+
+// ---------------------------------------------------------------- round summary (after every game of the round has finished)
+const PRE_KEY = 'rf14-pre-round';
+on('stage', ({ to, next }) => {
+  if (to !== 'live' || !S.world) return;
+  const pos = {};
+  for (const d of [1, 2, 3, 4]) standingsOf(d).forEach((c, i) => { pos[c.id] = i; });
+  try { sessionStorage.setItem(PRE_KEY, JSON.stringify({ world: S.world.id, season: next.season, roundsPlayed: next.roundsPlayed, cup: !!next.live?.cup, cupName: next.live?.cupName || '', cupStage: next.live?.cupStage || '', pos })); } catch { /* ignore */ }
+});
+function preRound() { try { const p = JSON.parse(sessionStorage.getItem(PRE_KEY)); return p && p.world === S.world?.id ? p : null; } catch { return null; } }
+register('resumo', {
+  label: 'Resumo da jornada', title: 'Resumo da jornada', when: () => S.world?.stage !== 'live' && !!myClub(),
+  render() {
+    const w = S.world, t = myClub(), pre = preRound(), e = ext();
+    const cup = pre?.cup && e.lastCupResults;
+    const games = cup ? e.lastCupResults.games : (w.results || []).filter(g => club(g.home)?.div === t.div || club(g.away)?.div === t.div);
+    const own = games.find(g => g.home === t.id || g.away === t.id);
+    let headline = '<p class="muted">O teu clube não jogou nesta ronda.</p>';
+    if (own) {
+      const side = own.home === t.id ? 'home' : 'away', gf = side === 'home' ? own.hg : own.ag, ga = side === 'home' ? own.ag : own.hg;
+      const won = own.pens ? own.pens[side] > own.pens[side === 'home' ? 'away' : 'home'] : gf > ga;
+      const verdict = own.pens ? (won ? 'Passaste nos penáltis!' : 'Eliminado nos penáltis') : gf > ga ? 'Vitória!' : gf < ga ? 'Derrota' : 'Empate';
+      headline = `<div class="final-head"><small>${verdict}</small><div class="final-score"><span>${crest(club(own.home), 'l')}<b>${esc(clubName(own.home))}</b></span><strong>${own.hg} – ${own.ag}</strong><span>${crest(club(own.away), 'l')}<b>${esc(clubName(own.away))}</b></span></div>${own.pens ? `<p class="muted">Penáltis: ${own.pens.home} – ${own.pens.away}</p>` : ''}</div>`;
+    }
+    const sameSeason = pre && pre.season === w.season;
+    const rows = standingsOf(t.div).map((c, i) => ({ c, ...w.standings[c.id], move: sameSeason && !cup && pre.pos[c.id] !== undefined ? pre.pos[c.id] - i : 0 }));
+    const results = `<div class="scores">${games.map(g => `<div class="sc ${[g.home, g.away].includes(t.id) ? 'mine' : ''}"><span>${esc(clubName(g.home))}</span><b>${g.hg} – ${g.ag}${g.pens ? ` <small>(${g.pens.home}-${g.pens.away} gp)</small>` : ''}</b><span>${esc(clubName(g.away))}</span><small></small></div>`).join('')}</div>`;
+    const title = cup ? `${esc(e.lastCupResults.name)} · ${esc(e.lastCupResults.stage)}` : `Jornada ${w.roundsPlayed ? Math.min(24, w.round || 24) : 1} terminada`;
+    return `<div class="round-summary">${panel(title, headline + `<div class="row end" style="margin-top:12px"><button class="btn" data-act="go" data-screen="jornada">Todos os resultados e golos</button><button class="btn primary" data-act="go" data-screen="inicio">Continuar</button></div>`)}
+      <div class="cols">${panel(cup ? 'Resultados da eliminatória' : `Resultados · ${t.div}.ª Divisão`, results)}
+      ${panel(`Classificação · ${t.div}.ª Divisão`, tableHTML(rows, t.id, t.div) + (cup ? '<p class="muted">Jogo de taça: a classificação do campeonato não mexeu.</p>' : ''))}</div></div>`;
+  }
+});

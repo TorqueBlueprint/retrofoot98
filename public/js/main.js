@@ -25,7 +25,7 @@ async function boot() {
       const last = localStorage.getItem('rf14-last-world');
       if (last && S.worlds.some(w => w.id === last) && sessionStorage.getItem('rf14-in-world') === last) return enterWorld(last);
     }
-    showMenu();
+    showMenu(sessionStorage.getItem('rf14-menu') || menuPane);
   } catch (e) {
     app.innerHTML = `<div class="boot"><div><h2>Não foi possível ligar ao servidor.</h2><p class="muted">${esc(e.message)}</p><p class="muted">Abre o jogo pelo ficheiro INICIAR_WINDOWS.bat e depois em http://localhost:3210</p></div></div>`;
   }
@@ -49,6 +49,7 @@ function lastWorld() {
 }
 function showMenu(pane = menuPane) {
   menuPane = pane;
+  try { sessionStorage.setItem('rf14-menu', pane); } catch { /* ignore */ }
   sessionStorage.removeItem('rf14-in-world');
   closeWorld();
   if (S.user) watchLobby();
@@ -163,7 +164,7 @@ async function loadRanking() {
   } catch (e) { box.textContent = e.message; }
 }
 
-actions.menu = el => { const p = el.dataset.pane; menuPane = p; const pane = document.getElementById('menuPane'); if (pane) { pane.innerHTML = paneHTML(); document.querySelectorAll('.menu-list button').forEach(b => b.classList.toggle('on', b.dataset.pane === p)); } };
+actions.menu = el => { const p = el.dataset.pane; menuPane = p; try { sessionStorage.setItem('rf14-menu', p); } catch { /* ignore */ } const pane = document.getElementById('menuPane'); if (pane) { pane.innerHTML = paneHTML(); document.querySelectorAll('.menu-list button').forEach(b => b.classList.toggle('on', b.dataset.pane === p)); } };
 actions.guest = async () => { try { let token = null; try { token = localStorage.getItem('rf14-local-token'); } catch { /* ignore */ } S.user = (await api('/guest', 'POST', { token })).user; await loadWorlds(); showMenu('solo'); } catch (e) { toast(e.message, 'err'); } };
 actions.logout = async () => { await api('/logout', 'POST', {}).catch(() => {}); S.user = null; S.worlds = []; stopLobby(); showMenu('home'); };
 actions['add-friend'] = () => {
@@ -202,7 +203,11 @@ async function enterWorld(id) {
   app.innerHTML = '<div class="boot">A entrar no mundo…</div>';
   try { await openWorld(id); } catch (e) { toast(e.message, 'err'); await loadWorlds().catch(() => {}); return showMenu('home'); }
   sessionStorage.setItem('rf14-in-world', id);
-  S.screen = S.world.stage === 'live' ? 'jogo' : (myClub() ? 'inicio' : 'clubes');
+  // after a refresh, come back to the screen that was open
+  let saved = null; try { saved = JSON.parse(sessionStorage.getItem('rf14-screen') || 'null'); } catch { /* ignore */ }
+  const ok = saved && saved.world === id && SCREENS[saved.screen] && (!SCREENS[saved.screen].when || SCREENS[saved.screen].when());
+  if (ok) { if (saved.params) S.params = { ...S.params, ...saved.params }; }
+  S.screen = S.world.stage === 'live' ? 'jogo' : ok ? saved.screen : (myClub() ? 'inicio' : 'clubes');
   renderShell();
 }
 function leaveWorld() { emit('leave'); loadWorlds().catch(() => {}).finally(() => showMenu('home')); }
@@ -259,6 +264,7 @@ export function renderScreen(keepScroll = false) {
   tutorialCheck();
   if (keepScroll) window.scrollTo(0, y); else window.scrollTo(0, 0);
   document.title = `${s.title || s.label} · RetroFoot '98`;
+  try { sessionStorage.setItem('rf14-screen', JSON.stringify({ world: S.world.id, screen: S.screen, params: S.params })); } catch { /* ignore */ }
 }
 function refreshChrome() {
   const top = document.querySelector('.topbar'); if (top) top.outerHTML = topbarHTML();
@@ -283,7 +289,7 @@ on('conn', () => { const c = document.querySelector('.conn'); if (c) c.className
 on('stage', ({ from, to, next }) => {
   if (to === 'live') { S.screen = 'jogo'; renderShell(); toast(next.live?.cupName ? `${next.live.cupName}: a eliminatória começou!` : `Começou a jornada ${next.round + 1}!`); }
   if (from === 'live' && to === 'prepare') {
-    S.screen = 'jornada';
+    S.screen = 'resumo';
     // on one PC the round always starts with the host's turn
     if (isLocal() && S.world.actingAs !== S.user.id) setCoach(S.user.id).then(() => renderShell()); else renderShell();
     toast('Todos os jogos terminaram.');

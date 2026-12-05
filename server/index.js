@@ -314,12 +314,13 @@ async function api(req, res, url) {
     const mm = game.member(w, u.id), match = mm?.clubId ? live.ownMatch(w, mm.clubId) : null;
     if (!match) fail(403, 'Não tens um encontro ativo.');
     const side = live.ownSide(match, mm.clubId);
+    let result;
     try {
       if (act === 'live-continue') live.halfContinue(w, match, side);
-      if (act === 'live-sub') { if (!['first', 'second', 'halftime', 'injury'].includes(match.phase)) fail(409, 'Não podes substituir nesta fase.'); live.applySub(w, match, side, String(b.outId || ''), String(b.inId || '')); }
+      if (act === 'live-sub') { if (!['first', 'second', 'halftime', 'injury'].includes(match.phase)) fail(409, 'Não podes substituir nesta fase.'); result = live.applySub(w, match, side, String(b.outId || ''), String(b.inId || '')); }
       if (act === 'live-tactics') live.tacticalChange(w, match, side, b);
     } catch (e) { if (e.code) throw e; fail(409, e.message); }
-    return ok();
+    return ok(result ? { result } : {});
   }
 
   // ---- planning
