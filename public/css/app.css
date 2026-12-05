@@ -448,3 +448,16 @@ table.lp .cards { white-space: nowrap; } table.lp .cards i { margin-right: 3px; 
 .cond-cell b { font-variant-numeric: tabular-nums; font-weight: 600; min-width: 34px; text-align: right; }
 .cbar { display: inline-block; width: 54px; height: 7px; border-radius: 4px; background: rgba(255, 255, 255, 0.1); overflow: hidden; }
 .cbar i { display: block; height: 100%; background: #4cc26a; } .cbar.mid i { background: var(--amber); } .cbar.low i { background: #e04848; }
+/* V14.4 · cards in the commentary and on the pitch caption */
+.ev > span:nth-child(2) { display: flex; align-items: center; justify-content: center; }
+.ev .card-y, .ev .card-r { width: 11px; height: 15px; }
+.ev.ev-y { box-shadow: inset 3px 0 0 #ffd400; background: rgba(255, 212, 0, 0.06); }
+.ev.ev-r { box-shadow: inset 3px 0 0 #e02424; background: rgba(224, 36, 36, 0.08); }
+.cards2 { position: relative; display: inline-block; width: 17px; height: 17px; }
+.cards2 .card-y { position: absolute; left: 0; top: 0; transform: rotate(-12deg); }
+.cards2 .card-r { position: absolute; left: 6px; top: 2px; transform: rotate(8deg); }
+.moment-card { display: block; margin: 0 auto 6px; line-height: 0; }
+.moment-card .card-y, .moment-card .card-r { width: 0.55em; height: 0.78em; border-radius: 0.06em; transform: rotate(-8deg); }
+.moment-card .cards2 { width: 1em; height: 0.9em; }
+.moment-card .cards2 .card-y, .moment-card .cards2 .card-r { width: 0.55em; height: 0.78em; }
+.moment-card .cards2 .card-r { left: 0.35em; }

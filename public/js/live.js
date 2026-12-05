@@ -179,9 +179,15 @@ function visibleEvents(m) {
   if (m.phase === 'finished' || !L.view || L.matchId !== m.id) return ev;
   return ev.filter(e => e.tick === undefined ? e.minute <= minuteOf(L.shownClock) : e.tick <= L.shownTick || e.type === 'subwait' || e.type === 'tactics');
 }
+// V14.4: real yellow/red cards drawn by the game (emoji cards are tiny or missing on many Windows PCs)
+function cardIcon(e) {
+  if (e.type === 'card') return '<i class="card-y" title="Cartão amarelo"></i>';
+  if (e.type === 'red') return /segundo amarelo/i.test(e.text) ? '<span class="cards2" title="Segundo amarelo: vermelho"><i class="card-y"></i><i class="card-r"></i></span>' : '<i class="card-r" title="Cartão vermelho"></i>';
+  return '';
+}
 function eventsHTML(m) {
   const list = visibleEvents(m).filter(e => !e.quiet || e.type === 'offside').slice(-40).reverse();
-  return list.length ? list.map(e => `<div class="ev ${e.type === 'goal' || e.type === 'penalty' ? 'goal' : ''}"><b>${e.minute}'</b><span>${ICON[e.type] || '·'}</span><span>${esc(e.text)}</span></div>`).join('') : '<p class="muted">À espera do pontapé de saída.</p>';
+  return list.length ? list.map(e => `<div class="ev ${e.type === 'goal' || e.type === 'penalty' ? 'goal' : ''} ${e.type === 'card' ? 'ev-y' : e.type === 'red' ? 'ev-r' : ''}"><b>${e.minute}'</b><span>${cardIcon(e) || ICON[e.type] || '·'}</span><span>${esc(e.text)}</span></div>`).join('') : '<p class="muted">À espera do pontapé de saída.</p>';
 }
 function controlsHTML(m, side) {
   const c = curTac();
@@ -373,9 +379,9 @@ document.addEventListener('click', e => {
   if (L.pinned.has(best.id)) L.pinned.delete(best.id); else L.pinned.add(best.id);
   drawMarks();
 });
-function showMoment(text, sub = '', goal = false) {
+function showMoment(text, sub = '', goal = false, icon = '') {
   const el = document.getElementById('moment'); if (!el) return;
-  el.innerHTML = `${esc(text)}${sub ? `<small>${esc(sub)}</small>` : ''}`;
+  el.innerHTML = `${icon ? `<span class="moment-card">${icon}</span>` : ''}${esc(text)}${sub ? `<small>${esc(sub)}</small>` : ''}`;
   el.className = 'moment'; void el.offsetWidth; el.className = 'moment show' + (goal ? ' goal' : '');
 }
 function onMoment(mo) { if (RES[mo.res] && mo.res !== 'goal') showMoment(RES[mo.res]); }
@@ -395,8 +401,8 @@ function refreshEvents(m) {
     const team = club(e.side === 'away' ? m.away : m.home)?.name || '';
     if (e.type === 'sub') { const mm = e.text.match(/sai (.+), entra (.+)\.$/); showMoment('Substituição', mm ? `Sai ${mm[1]} · entra ${mm[2]}` : e.text); }
     else if (e.type === 'injury') { const mm = e.text.match(/Lesão de ([^.]+)\./); showMoment('Jogador lesionado', `${mm ? mm[1] : ''} (${team})`); }
-    else if (e.type === 'red') showMoment('Expulsão!', e.text.replace(/^[^A-Za-zÀ-ú]+/, ''));
-    else { const mm = e.text.match(/para ([^(.]+)/); showMoment('Cartão amarelo', mm ? `${mm[1].trim()} (${team})` : e.text); }
+    else if (e.type === 'red') showMoment('Expulsão!', e.text.replace(/^[^A-Za-zÀ-ú]+/, ''), false, cardIcon(e));
+    else { const mm = e.text.match(/para ([^(.]+)/); showMoment('Cartão amarelo', mm ? `${mm[1].trim()} (${team})` : e.text, false, cardIcon(e)); }
   }
 }
 function patch() {
