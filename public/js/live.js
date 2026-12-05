@@ -197,7 +197,7 @@ function showMoment(text, sub = '', goal = false) {
   el.innerHTML = `${esc(text)}${sub ? `<small>${esc(sub)}</small>` : ''}`;
   el.className = 'moment'; void el.offsetWidth; el.className = 'moment show' + (goal ? ' goal' : '');
 }
-function onMoment(mo) { if (mo.res && mo.res !== 'goal') showMoment(RES[mo.res] || ''); }
+function onMoment(mo) { if (RES[mo.res] && mo.res !== 'goal') showMoment(RES[mo.res]); }
 function onGoal(side) { const m = watched(); if (m) showMoment('Golo!', club(side ? m.away : m.home)?.name, true); }
 function refreshEvents(m) {
   const box = document.getElementById('events'); if (!box) return;

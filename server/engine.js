@@ -725,6 +725,7 @@ function tackle(e, d, c) {
 function foul(e, d, c) {
   const m = e.m, side = sideKey(d.s);
   m.fouls[side]++;
+  event(e, 'foul', `Falta de ${d.nm} sobre ${c.nm}.`, c.s, c, true, 'foul'); // quiet: used by the 3D view (the player falls)
   const t = e.tac[d.s];
   const inBox = Math.abs(c.x - ownGoalX(e, d.s)) < BOX_D && Math.abs(c.y - CY) < BOX_HALF;
   const card = rnd(e) < (t.i === 'Alta' ? 0.3 : 0.23) + (inBox ? 0.1 : 0);

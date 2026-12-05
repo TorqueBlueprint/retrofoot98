@@ -332,7 +332,7 @@ function framesSince(m, since, w) {
   if (out.length > 160) out = out.slice(-160);
   if (!out.length && m.eng && (!fs.length || !(since > 0))) out = [engine.frame(m.eng)];
   const from = out.length ? out[0][0] - 40 : (m.eng?.tick || 0) - 40;
-  const moments = m.events.filter(e => e.res && e.tick >= from).map(e => ({ tick: e.tick, res: e.res, text: e.text }));
+  const moments = m.events.filter(e => e.res && e.tick >= from).map(e => ({ tick: e.tick, res: e.res, text: e.text, pid: e.playerId || undefined }));
   return { frames: out, moments, roster: m.eng ? engine.roster(m.eng) : [], hz: TICK_HZ * speedFor(w), half: m.eng?.half || 1, phase: m.phase, hg: m.hg, ag: m.ag, minute: m.minute, possession: m.possession };
 }
 function clearFrames(w) { for (const m of w.live?.matches || []) frameStore.delete(m.id); }

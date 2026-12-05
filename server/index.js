@@ -458,7 +458,7 @@ function serveFile(req, res, url) {
   const headers = { 'Content-Type': MIME[ext], 'X-Content-Type-Options': 'nosniff', 'Cache-Control': immutable ? 'public, max-age=604800' : 'no-cache' };
   if (ext === '.html') headers['Content-Security-Policy'] = CSP;
   const gz = file + '.gz';
-  if (ext === '.glb' && fs.existsSync(gz) && /\bgzip\b/.test(req.headers['accept-encoding'] || '')) { headers['Content-Encoding'] = 'gzip'; res.writeHead(200, headers); fs.createReadStream(gz).pipe(res); return; }
+  if ((ext === '.glb' || (ext === '.json' && rel.startsWith('/assets/'))) && fs.existsSync(gz) && /\bgzip\b/.test(req.headers['accept-encoding'] || '')) { headers['Content-Encoding'] = 'gzip'; res.writeHead(200, headers); fs.createReadStream(gz).pipe(res); return; }
   res.writeHead(200, headers); fs.createReadStream(file).pipe(res);
 }
 

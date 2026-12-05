@@ -196,7 +196,7 @@
           if (!st.cam || now - st.cam.at > 2500) st.cam = { right: nearR, pts: [], at: now, label: '' };
           st.cam.at = now; st.cam.pts.push([by, bz]); if (st.cam.pts.length > 14) st.cam.pts.shift();
         }
-        const mo = st.moments.find(x => x.res && x.tick <= st.playhead && x.tick > st.playhead - 25 && !x.shown);
+        const mo = st.moments.find(x => x.res && x.res !== 'foul' && x.tick <= st.playhead && x.tick > st.playhead - 25 && !x.shown);
         if (mo) { mo.shown = true; if (st.cam && now - st.cam.at < 1500) { st.cam.label = RES_LABEL[mo.res] || ''; st.cam.at = now; } st.caption = { text: RES_LABEL[mo.res], at: now }; }
         if (st.cam && now - st.cam.at < 1600) drawGoalCam(st.cam, now); else if (st.cam && now - st.cam.at >= 1600) st.cam = null;
         if (st.caption && st.caption.text && st.caption.text !== 'GOLO!' && now - st.caption.at < 1400) {

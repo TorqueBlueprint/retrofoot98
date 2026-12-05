@@ -30,7 +30,7 @@ Não precisa de instalar mais nada (o jogo não tem dependências externas; o mo
 
 ## O jogo em 3D
 - Estádio com as **medidas reais**: campo de 105 × 68 m (344 × 223 ft), balizas de 7,32 × 2,44 m (24 × 8 ft), área de 16,5 m (54 ft), círculo central de 9,15 m (30 ft).
-- Os 22 jogadores usam o modelo e as animações Mixamo do estádio da Motoropolis: correr, sprint, conduzir a bola, rematar, cabecear, carrinho, lançamento lateral, defesas e mergulhos do guarda-redes, festejos e desânimo depois dos golos.
+- Os 22 jogadores usam o modelo e as animações Mixamo do estádio da Motoropolis, mais as novas: correr, sprint, conduzir a bola, passe, remate forte, cabecear, carrinho, correr de lado e de costas (os defesas não tiram os olhos da bola), cair nas faltas, lançamento lateral, defesas, mergulhos, pontapé de baliza e reposição com a mão do guarda-redes, três festejos diferentes e desânimo depois dos golos.
 - Bancadas com público (que salta nos golos), placard, publicidade fictícia e torres de iluminação.
 - Câmaras: **TV** (como nas transmissões), **Alto**, **Baliza** e **Perto**. O nome de quem tem a bola aparece por cima dele.
 - **Barra de velocidade** por cima do campo: arrasta para os lados (0,5x a 6x). Só o criador do mundo a mexe.

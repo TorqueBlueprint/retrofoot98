@@ -13,7 +13,10 @@ const GOAL_W = 7.32, GOAL_H = 2.44;
 const clamp = (x, a, b) => Math.max(a, Math.min(b, x));
 const lerp = (a, b, t) => a + (b - a) * t;
 const toX = x => x - W / 2, toZ = y => y - H / 2;
-const ONE_SHOTS = ['Kick_Soccerball', 'Soccer_Header', 'Soccer_Tackle', 'Goalkeeper_Diving_Save', 'Goalkeeper_Catch', 'Victory', 'Disappointed', 'Throw_In'];
+const ONE_SHOTS = ['Kick_Soccerball', 'Soccer_Header', 'Soccer_Tackle', 'Goalkeeper_Diving_Save', 'Goalkeeper_Catch', 'Victory', 'Disappointed', 'Throw_In', 'Soccer_Pass', 'Strike', 'Fall_Flat', 'GK_Drop_Kick', 'GK_Throw', 'Celebrate_Victory', 'Celebrate_Fist_Pump'];
+// where the foot (or hand) meets the ball in each clip: the clip starts just before that moment
+const CONTACT = { Soccer_Pass: 0.3, Strike: 0.25, GK_Drop_Kick: 1.85, GK_Throw: 1.35 };
+const CELEBRATIONS = ['Victory', 'Celebrate_Victory', 'Celebrate_Fist_Pump'];
 
 export function webglAvailable() {
   try { const c = document.createElement('canvas'); return !!(c.getContext('webgl2') || c.getContext('webgl')); } catch { return false; }
@@ -22,8 +25,13 @@ export function webglAvailable() {
 // ---------------------------------------------------------------- shared assets (loaded once)
 let playerAsset = null;
 function loadPlayer() {
-  if (!playerAsset) playerAsset = new GLTFLoader().loadAsync('/assets/player.glb').then(g => {
+  if (!playerAsset) playerAsset = Promise.all([
+    new GLTFLoader().loadAsync('/assets/player.glb'),
+    fetch('/assets/anims.json').then(r => r.ok ? r.json() : []).catch(() => [])
+  ]).then(([g, extra]) => {
     const clips = {}; for (const a of g.animations) clips[a.name] = a;
+    // extra Mixamo moves (pass, strike, strafes, jog backwards, fall, keeper kicks and throws, celebrations)
+    for (const c of extra) { try { clips[c.name] = THREE.AnimationClip.parse(c); } catch (e) { console.warn('animação', c.name, e); } }
     let base = null; g.scene.traverse(o => { if (o.isMesh && !base) base = o.material; });
     const box = new THREE.Box3().setFromObject(g.scene);
     return { scene: g.scene, clips, base, scale: 1.8 / (box.max.y - box.min.y) };
@@ -324,7 +332,15 @@ export function createStadium3D(container, opts = {}) {
     p.A[p.cur].crossFadeTo(next, fade, false);
     p.cur = name;
   }
-  function oneShot(p, name, dur) { if (!p || !p.A[name]) return; play(p, name, 0.1); p.busy = dur ?? p.A[name].getClip().duration * 0.9; }
+  function oneShot(p, name, dur) {
+    if (!p || !p.A[name]) return false;
+    play(p, name, 0.1);
+    const a = p.A[name]; a.time = CONTACT[name] || 0;
+    // quicker moves when the game runs fast (never slower than real time)
+    a.timeScale = clamp((st.hz / 10) * (st.slow || 1) * 0.55, 1, 2);
+    p.busy = (dur ?? a.getClip().duration * 0.9) / a.timeScale;
+    return true;
+  }
 
   // ---------------------------------------------------------------- frames from the server
   function push(data) {
@@ -390,6 +406,23 @@ export function createStadium3D(container, opts = {}) {
     locomotion(p, p.vel.length(), dt, null);
   }
   function locomotion(p, speed, dt, faceTo) {
+    // defenders and midfielders keep their eyes on the ball: running backwards or sideways when they retreat
+    let mode = 'fwd';
+    if (faceTo && !p.owner && speed > 0.6 && speed < 5.2 && p.A.Jog_Backward && p.busy <= 0) {
+      const fx = faceTo.x - p.pos.x, fz = faceTo.z - p.pos.z, fl = Math.hypot(fx, fz) || 1;
+      const vx = p.vel.x / speed, vz = p.vel.z / speed;
+      const dot = (fx * vx + fz * vz) / fl;
+      const want = dot < -0.55 ? 'back' : dot < 0.35 ? (((-fz * vx + fx * vz) / fl) > 0 ? 'right' : 'left') : 'fwd';
+      if (want !== p.mode) { p.modeT = (p.modeT || 0) + dt; if (p.modeT > 0.25) { p.mode = want; p.modeT = 0; } } else p.modeT = 0;
+      mode = p.mode || 'fwd';
+      if (mode !== 'fwd') { const ry = Math.atan2(fx, fz); let dr = ry - p.yaw; dr = Math.atan2(Math.sin(dr), Math.cos(dr)); p.yaw += dr * Math.min(1, dt * 6); }
+    } else p.mode = 'fwd';
+    if (mode !== 'fwd') {
+      p.holder.rotation.y = p.yaw;
+      const name = mode === 'back' ? 'Jog_Backward' : mode === 'right' ? 'Strafe_Right' : 'Strafe_Left';
+      play(p, name, 0.25); p.A[name].timeScale = clamp(speed / (mode === 'back' ? 2.4 : 2.6), 0.6, 2.4);
+      return;
+    }
     if (speed > 0.4) { const ry = Math.atan2(p.vel.x, p.vel.z); let dr = ry - p.yaw; dr = Math.atan2(Math.sin(dr), Math.cos(dr)); p.yaw += dr * Math.min(1, dt * 9); }
     else if (faceTo) { const ry = Math.atan2(faceTo.x - p.pos.x, faceTo.z - p.pos.z); let dr = ry - p.yaw; dr = Math.atan2(Math.sin(dr), Math.cos(dr)); p.yaw += dr * Math.min(1, dt * 4); }
     p.holder.rotation.y = p.yaw;
@@ -405,7 +438,7 @@ export function createStadium3D(container, opts = {}) {
     const latest = latestTick();
     const target = latest - DELAY * st.hz;
     // slow motion around shots: the shot and its outcome are shown close to real time, whatever the game speed
-    const SH = st.hz / 10, near = st.playhead !== null && st.moments.some(mo => mo.res && st.playhead > mo.tick - 14 && st.playhead < mo.tick + 9);
+    const SH = st.hz / 10, near = st.playhead !== null && st.moments.some(mo => mo.res && mo.res !== 'foul' && st.playhead > mo.tick - 14 && st.playhead < mo.tick + 9);
     st.slow = lerp(st.slow || 1, near && !st.free ? clamp(1.25 / SH, 0.3, 1) : 1, Math.min(1, dt * 6));
     if (st.paused) { /* replay seek */ }
     else if (st.free) st.playhead += dt * st.hz;
@@ -443,8 +476,12 @@ export function createStadium3D(container, opts = {}) {
       const prev = st.players[st.lastOwner], next = st.players[owner];
       if (prev && (owner < 0 || (next && next.side === prev.side))) {
         // ball left the player: pass, cross or shot (header if it was in the air near the head)
-        if (bz > 1.2 && prev.pos.distanceTo(tmp.set(toX(bx), 0, toZ(by))) < 2.5) oneShot(prev, 'Soccer_Header', 1.1);
-        else if (prev.pos.distanceTo(tmp.set(toX(bx), 0, toZ(by))) < 3.5) oneShot(prev, 'Kick_Soccerball', 0.45);
+        const d = prev.pos.distanceTo(tmp.set(toX(bx), 0, toZ(by)));
+        const shot = st.moments.some(mo => mo.res && mo.res !== 'foul' && mo.tick >= st.playhead - 2 && mo.tick <= st.playhead + 16);
+        const fast = ballSpeed / Math.max(0.3, (st.hz / 10) * (st.slow || 1));
+        if (prev.gk && d < 4) { if (!oneShot(prev, fast > 15 ? 'GK_Drop_Kick' : 'GK_Throw', 1.0)) oneShot(prev, 'Kick_Soccerball', 0.45); }
+        else if (bz > 1.2 && d < 2.5) oneShot(prev, 'Soccer_Header', 1.1);
+        else if (d < 3.5) { if (!oneShot(prev, shot ? 'Strike' : 'Soccer_Pass', shot ? 0.8 : 0.6)) oneShot(prev, 'Kick_Soccerball', 0.45); }
       }
       if (prev && next && next.side !== prev.side && next.pos.distanceTo(prev.pos) < 2.2 && !next.gk) oneShot(next, 'Soccer_Tackle', 1.0);
       if (next?.gk && bz > 0.4 && ballSpeed > 8) oneShot(next, 'Goalkeeper_Catch', 1.2);
@@ -460,8 +497,13 @@ export function createStadium3D(container, opts = {}) {
     for (const mo of st.moments) {
       if (!mo.res || st.shownMoment.has(mo.tick + mo.res) || mo.tick > st.playhead || mo.tick < st.playhead - 30) continue;
       st.shownMoment.add(mo.tick + mo.res);
+      if (mo.res === 'foul') {
+        const k = st.roster.findIndex(r => r.id === mo.pid);
+        if (k >= 0) oneShot(st.players[k], 'Fall_Flat', 2.0);
+      }
       if (mo.res === 'save') {
-        const right = bx > W / 2, keeper = st.players[right ? 11 : 0];
+        const g0 = st.players[0], g1 = st.players[11], bp = tmp.set(toX(bx), 0, toZ(by));
+        const keeper = g0 && g1 ? (g0.pos.distanceTo(bp) < g1.pos.distanceTo(bp) ? g0 : g1) : g0 || g1;
         if (keeper) oneShot(keeper, Math.abs(by - H / 2) > 1.2 ? 'Goalkeeper_Diving_Save' : 'Goalkeeper_Catch', 1.6);
       }
       opts.onMoment?.(mo);
@@ -471,7 +513,7 @@ export function createStadium3D(container, opts = {}) {
     const hg = a[6], ag = a[7];
     if (st.lastScore && (hg > st.lastScore[0] || ag > st.lastScore[1])) {
       const scorer = hg > st.lastScore[0] ? 0 : 1;
-      for (const p of st.players) if (!p.gk) oneShot(p, p.side === scorer ? 'Victory' : 'Disappointed', 2.6);
+      for (const p of st.players) if (!p.gk) oneShot(p, p.side === scorer ? CELEBRATIONS[(p.i + hg + ag) % CELEBRATIONS.length] : 'Disappointed', 2.6);
       st.cheer = 3.5;
       opts.onGoal?.(scorer);
     }
@@ -504,7 +546,7 @@ export function createStadium3D(container, opts = {}) {
       look.set(bp.x * 0.6 + dir * 8, 0, bp.z * 0.8);
       camera.fov = lerp(camera.fov, 42, dt * 2);
     } else { // perto: low and close to the ball
-      desired.set(bp.x - 2, 9, bp.z - 22);
+      desired.set(clamp(bp.x, -W / 2 - 2, W / 2 + 2) - 2, 9, Math.max(clamp(bp.z, -H / 2, H / 2) - 22, -H / 2 - 6));
       look.set(bp.x, 0.5, bp.z);
       camera.fov = lerp(camera.fov, 38, dt * 2);
     }
