@@ -178,7 +178,7 @@ function pitchTexture(renderer, lowSpec) {
       g.fillStyle = gr; g.fillRect(px - r, py - r, 2 * r, 2 * r);
     }
   };
-  for (const gx of [0, W]) { const d = gx ? -1 : 1; wear(gx + d * 2.2, H / 2, 3.5, 6, 0.55); wear(gx + d * 11, H / 2, 1.6, 1.6, 0.5); wear(gx + d * 5, H / 2, 4, 9, 0.18); }
+  for (const gx of [0, W]) { const d = gx ? -1 : 1; wear(gx + d * 2.2, H / 2, 3.5, 6, 0.55); wear(gx + d * 11, H / 2, 1.4, 1.4, 0.3); wear(gx + d * 5, H / 2, 4, 9, 0.18); }
   wear(W / 2, H / 2, 3, 3, 0.18);
   for (const [x0, y] of [[W * 0.25, -0.8], [W * 0.75, H + 0.8]]) for (let x = x0 - W * 0.22; x < x0 + W * 0.22; x += 6) wear(x, y, 5, 0.8, 0.22);
   // fine noise so the grass is not flat

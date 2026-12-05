@@ -178,7 +178,7 @@ function pitchTexture(renderer, lowSpec) {
       g.fillStyle = gr; g.fillRect(px - r, py - r, 2 * r, 2 * r);
     }
   };
-  for (const gx of [0, W]) { const d = gx ? -1 : 1; wear(gx + d * 2.2, H / 2, 3.5, 6, 0.55); wear(gx + d * 11, H / 2, 1.6, 1.6, 0.5); wear(gx + d * 5, H / 2, 4, 9, 0.18); }
+  for (const gx of [0, W]) { const d = gx ? -1 : 1; wear(gx + d * 2.2, H / 2, 3.5, 6, 0.55); wear(gx + d * 11, H / 2, 1.4, 1.4, 0.3); wear(gx + d * 5, H / 2, 4, 9, 0.18); }
   wear(W / 2, H / 2, 3, 3, 0.18);
   for (const [x0, y] of [[W * 0.25, -0.8], [W * 0.75, H + 0.8]]) for (let x = x0 - W * 0.22; x < x0 + W * 0.22; x += 6) wear(x, y, 5, 0.8, 0.22);
   // fine noise so the grass is not flat
@@ -382,7 +382,7 @@ function buildStadium(scene, renderer, opts) {
       const s = new THREE.Mesh(step, r % 4 === 3 ? darker : concrete); s.position.set(0, 1.2 + r * 0.9 - 0.45 + 0.45, r * 1.4 + 0.7); s.receiveShadow = true; g.add(s);
       const sr = new THREE.Mesh(new THREE.BoxGeometry(len, 0.3, 0.45), seatMats[seat]); sr.position.set(0, 1.2 + r * 0.9 + 0.55, r * 1.4 + 0.45); g.add(sr);
       const fill = opts.crowd ?? 0.82;
-      for (let k = 0; k < len / 0.75; k++) if (Math.random() < fill) crowd.push({ g, x: -len / 2 + 0.4 + k * 0.75, y: 1.2 + r * 0.9 + 1.05, z: r * 1.4 + 0.55 });
+      for (let k = 0; k < len / 0.75; k++) if (Math.random() < fill) crowd.push({ g, len, x: -len / 2 + 0.4 + k * 0.75, y: 1.2 + r * 0.9 + 1.05, z: r * 1.4 + 0.55 });
     }
     const backH = 1.2 + rows * 0.9 + 3;
     const back = new THREE.Mesh(new THREE.BoxGeometry(len, backH, 0.6), darker); back.position.set(0, backH / 2, rows * 1.4 + 0.6); g.add(back);
@@ -392,31 +392,51 @@ function buildStadium(scene, renderer, opts) {
     return g;
   };
   const off = 8;
-  stand(W + 14, 0, -H / 2 - off, Math.PI, 22, 0);     // main stand (cameras)
-  stand(W + 14, 0, H / 2 + off, 0, 18, 1);
+  const stands = { main: stand(W + 14, 0, -H / 2 - off, Math.PI, 22, 0), opp: stand(W + 14, 0, H / 2 + off, 0, 18, 1) }; // main stand (cameras) and the one opposite
   stand(H + 2, -W / 2 - off - 1, 0, -Math.PI / 2, 16, 1);
-  stand(H + 2, W / 2 + off + 1, 0, Math.PI / 2, 16, 0);
+  const standsRef = { away: stand(H + 2, W / 2 + off + 1, 0, Math.PI / 2, 16, 0) };
   // crowd: one instanced mesh of little people. Arms, jumps and waves are animated on the graphics card,
   // so thousands of fans move for almost no cost: calm during play, arms up and jumping after a goal.
-  const part = (g, id) => { if (g.index) g = g.toNonIndexed(); g.setAttribute('aPart', new THREE.Float32BufferAttribute(new Float32Array(g.attributes.position.count).fill(id), 1)); return g; };
-  const legs = new THREE.BoxGeometry(0.32, 0.5, 0.22); legs.translate(0, 0.25 - 0.55, 0);
-  const torso = new THREE.BoxGeometry(0.42, 0.55, 0.24); torso.translate(0, 0.78 - 0.55, 0);
-  const headG = new THREE.IcosahedronGeometry(0.13, 1); headG.translate(0, 1.2 - 0.55, 0);
-  const armL = new THREE.BoxGeometry(0.1, 0.5, 0.1); armL.translate(-0.27, 0.8 - 0.55, 0);
-  const armR = new THREE.BoxGeometry(0.1, 0.5, 0.1); armR.translate(0.27, 0.8 - 0.55, 0);
-  const body = mergeGeometries([part(legs, 0), part(torso, 0), part(headG, 0), part(armL, 1), part(armR, 2)]);
+  // V14.4: proper little fans — rounded body, head with hair, sleeves and hands, trousers and shoes; skin, hair and
+  // trouser colours vary per fan, the shirt takes the instance colour. Still one instanced mesh (one draw call).
+  const part = (g, id, mat) => {
+    if (!g.index) g.setIndex([...Array(g.attributes.position.count).keys()]);
+    const n = g.attributes.position.count;
+    g.setAttribute('aPart', new THREE.Float32BufferAttribute(new Float32Array(n).fill(id), 1));
+    g.setAttribute('aMat', new THREE.Float32BufferAttribute(new Float32Array(n).fill(mat), 1));
+    for (const k of Object.keys(g.attributes)) if (!['position', 'normal', 'aPart', 'aMat'].includes(k)) g.deleteAttribute(k);
+    return g;
+  };
+  const cyl = (rt, rb, h, x, y, z, seg = 6) => { const g = new THREE.CylinderGeometry(rt, rb, h, seg, 1, true); g.translate(x, y, z); return g; };
+  const O = -0.55; // body origin (hips) relative to the seat point
+  const torsoG = new THREE.CylinderGeometry(0.17, 0.14, 0.5, 8, 1, true); torsoG.scale(1, 1, 0.62); torsoG.translate(0, 0.72 + O, 0);
+  const shoulders = new THREE.SphereGeometry(0.17, 8, 3, 0, Math.PI * 2, 0, Math.PI / 2); shoulders.scale(1, 0.35, 0.62); shoulders.translate(0, 0.96 + O, 0);
+  const neckG = cyl(0.045, 0.05, 0.08, 0, 1.03 + O, 0, 5);
+  const headG = new THREE.SphereGeometry(0.105, 8, 6); headG.scale(0.92, 1.08, 1); headG.translate(0, 1.16 + O, 0.005);
+  const hairG = new THREE.SphereGeometry(0.112, 8, 4, 0, Math.PI * 2, 0, Math.PI * 0.55); hairG.scale(0.94, 1.05, 1.02); hairG.translate(0, 1.175 + O, -0.008);
+  const legL = cyl(0.07, 0.06, 0.48, -0.08, 0.24 + O, 0, 5), legR = cyl(0.07, 0.06, 0.48, 0.08, 0.24 + O, 0, 5);
+  const shoeL = new THREE.BoxGeometry(0.1, 0.06, 0.2); shoeL.translate(-0.08, 0.03 + O, 0.04); const shoeR = shoeL.clone(); shoeR.translate(0.16, 0, 0);
+  // arms hang from the shoulders (pivot at ±0.2, 0.93): sleeve + bare forearm + hand
+  const arm = side => [
+    part(cyl(0.05, 0.045, 0.26, side * 0.205, 0.8 + O, 0), side < 0 ? 1 : 2, 0),
+    part(cyl(0.042, 0.038, 0.22, side * 0.205, 0.57 + O, 0), side < 0 ? 1 : 2, 1),
+    part((() => { const h = new THREE.SphereGeometry(0.045, 5, 3); h.translate(side * 0.205, 0.44 + O, 0); return h; })(), side < 0 ? 1 : 2, 1)
+  ];
+  const body = mergeGeometries([part(legL, 0, 2), part(legR, 0, 2), part(shoeL, 0, 3), part(shoeR, 0, 3), part(torsoG, 0, 0), part(shoulders, 0, 0), part(neckG, 0, 1), part(headG, 0, 1), part(hairG, 0, 4), ...arm(-1), ...arm(1)]);
   const crowdU = { uTime: { value: 0 }, uCheer: { value: 0 } };
   const cm = new THREE.MeshLambertMaterial();
   cm.onBeforeCompile = sh => {
     sh.uniforms.uTime = crowdU.uTime; sh.uniforms.uCheer = crowdU.uCheer;
-    sh.vertexShader = 'attribute float aPart;\nuniform float uTime;\nuniform float uCheer;\n' + sh.vertexShader.replace('#include <begin_vertex>', `#include <begin_vertex>
+    sh.vertexShader = 'attribute float aPart;\nattribute float aMat;\nuniform float uTime;\nuniform float uCheer;\nvarying float vMat;\nvarying float vRnd;\n' + sh.vertexShader.replace('#include <begin_vertex>', `#include <begin_vertex>
       float ph = fract(sin(float(gl_InstanceID) * 12.9898) * 43758.5453);
+      vMat = aMat; vRnd = ph;
       float ex = clamp(uCheer * (0.75 + 0.25 * ph) + step(0.95, ph) * 0.45, 0.0, 1.0);
       if (aPart > 0.5) {
         float side = aPart < 1.5 ? -1.0 : 1.0;
-        vec3 piv = vec3(side * 0.27, 0.47, 0.0);
+        vec3 piv = vec3(side * 0.205, 0.93 - 0.55, 0.0);
         vec3 q = transformed - piv;
-        float a = mix(0.12 + 0.1 * sin(uTime * 1.3 + ph * 20.0), 2.75 + 0.35 * sin(uTime * 11.0 + ph * 9.0 + side), ex);
+        // calm: arms down, a little clapping; cheering: arms up and waving
+        float a = mix(0.18 + 0.12 * sin(uTime * 1.3 + ph * 20.0) + step(0.7, ph) * 0.35 * max(0.0, sin(uTime * 6.0 + ph * 40.0)), 2.75 + 0.35 * sin(uTime * 11.0 + ph * 9.0 + side), ex);
         float c = cos(a), s = sin(a);
         q = vec3(q.x, q.y * c - q.z * s, q.y * s + q.z * c);
         float b = side * ex * 0.35; float cb = cos(b), sb = sin(b);
@@ -425,20 +445,51 @@ function buildStadium(scene, renderer, opts) {
       }
       transformed.y += ex * max(0.0, sin(uTime * 9.0 + ph * 6.28)) * 0.3;
       transformed.x += sin(uTime * 0.8 + ph * 30.0) * 0.03;`);
+    sh.fragmentShader = 'varying float vMat;\nvarying float vRnd;\n' + sh.fragmentShader.replace('#include <color_fragment>', `#include <color_fragment>
+      {
+        float r1 = fract(vRnd * 7.31), r2 = fract(vRnd * 13.7), r3 = fract(vRnd * 29.3);
+        vec3 skin = mix(vec3(0.93, 0.71, 0.56), vec3(0.32, 0.2, 0.13), r1 * r1);
+        vec3 hair = mix(mix(vec3(0.04, 0.03, 0.025), vec3(0.28, 0.17, 0.08), r2), vec3(0.72, 0.6, 0.38), step(0.86, r2));
+        vec3 pants = mix(vec3(0.06, 0.07, 0.1), mix(vec3(0.16, 0.22, 0.36), vec3(0.42, 0.4, 0.36), step(0.6, r3)), step(0.45, r3));
+        if (vMat > 0.5 && vMat < 1.5) diffuseColor.rgb = skin;
+        else if (vMat > 1.5 && vMat < 2.5) diffuseColor.rgb = pants;
+        else if (vMat > 2.5 && vMat < 3.5) diffuseColor.rgb = mix(vec3(0.05), vec3(0.85), step(0.7, r1));
+        else if (vMat > 3.5) diffuseColor.rgb = hair;
+      }`);
   };
   const IM = new THREE.InstancedMesh(body, cm, crowd.length);
   const mtx = new THREE.Matrix4(), v = new THREE.Vector3(), q = new THREE.Quaternion(), s1 = new THREE.Vector3(1, 1, 1), col = new THREE.Color();
-  const pal = [0xd93a2f, 0x2f6fd9, 0xf4f1e6, 0x222428, 0xf2b81d, 0x3ee08f, 0x7a3fb0, 0xff7a1a, 0x8c5a3c, 0xe8c39e];
+  const pal = [0xd93a2f, 0x2f6fd9, 0xf4f1e6, 0x222428, 0xf2b81d, 0x3ee08f, 0x7a3fb0, 0xff7a1a, 0x8c5a3c, 0xe8c39e, 0x9aa3ad, 0x14365e];
   const homeHex = new THREE.Color(opts.homeKit || '#d93a2f').getHex(), awayHex = new THREE.Color(opts.awayKit || '#2f6fd9').getHex();
   const base = [];
   crowd.forEach((c, i) => {
     c.g.updateMatrixWorld(true);
     v.set(c.x + (Math.random() - 0.5) * 0.2, c.y, c.z).applyMatrix4(c.g.matrixWorld);
-    q.setFromEuler(new THREE.Euler(0, c.g.rotation.y + Math.PI, 0));
-    mtx.compose(v, q, s1); IM.setMatrixAt(i, mtx); base.push(v.clone());
-    const r = Math.random(); IM.setColorAt(i, col.setHex(r < 0.35 ? homeHex : r < 0.5 ? awayHex : pal[(Math.random() * pal.length) | 0]));
+    q.setFromEuler(new THREE.Euler((Math.random() - 0.5) * 0.08, c.g.rotation.y + Math.PI + (Math.random() - 0.5) * 0.35, 0));
+    const hs = 0.9 + Math.random() * 0.18;
+    mtx.compose(v, q, s1.set(0.94 + Math.random() * 0.14, hs, 1)); IM.setMatrixAt(i, mtx); base.push(v.clone());
+    // the away fans stand together in one corner of an end stand, like in real grounds
+    const away = c.g === standsRef.away && c.x > c.len * 0.05;
+    const r = Math.random();
+    IM.setColorAt(i, col.setHex(away ? (r < 0.78 ? awayHex : pal[(Math.random() * pal.length) | 0]) : (r < 0.55 ? homeHex : r < 0.6 ? awayHex : pal[(Math.random() * pal.length) | 0])));
   });
   scene.add(IM);
+  // big flags waved in the stands (team colours), animated on the graphics card
+  const flagU = { uTime: crowdU.uTime };
+  const flagTex = (a, b) => { const c = document.createElement('canvas'); c.width = 128; c.height = 80; const g = c.getContext('2d'); g.fillStyle = a; g.fillRect(0, 0, 128, 80); g.fillStyle = b; for (let k = 0; k < 3; k++) g.fillRect(0, 10 + k * 26, 128, 10); const t = new THREE.CanvasTexture(c); t.colorSpace = THREE.SRGBColorSpace; return t; };
+  const flagGeo = new THREE.PlaneGeometry(3.6, 2.3, 14, 6); flagGeo.translate(1.8, 0, 0);
+  const bannerMat = (a, b) => { const m = new THREE.MeshLambertMaterial({ map: flagTex(a, b), side: THREE.DoubleSide }); m.onBeforeCompile = sh => { sh.uniforms.uTime = flagU.uTime; sh.vertexShader = 'uniform float uTime;\n' + sh.vertexShader.replace('#include <begin_vertex>', `#include <begin_vertex>
+      float k = position.x / 3.6; transformed.z += sin(position.x * 2.2 - uTime * 5.0 + modelMatrix[3][0] * 0.3) * 0.35 * k; transformed.y += sin(position.x * 1.7 - uTime * 3.7) * 0.12 * k;`); }; return m; };
+  const homeFlag = bannerMat(opts.homeKit || '#d93a2f', '#f4f4f4'), awayFlag = bannerMat(opts.awayKit || '#2f6fd9', '#f4f4f4');
+  const pole = new THREE.CylinderGeometry(0.03, 0.03, 3.4, 5), poleMat = new THREE.MeshLambertMaterial({ color: 0x777777 });
+  const fx = [-40, -22, 6, 28, 44];
+  for (const [g, list, mat] of [[stands.main, fx, homeFlag], [stands.opp, fx.map(x => -x * 0.9), homeFlag], [standsRef.away, [8, 20], awayFlag]]) {
+    for (const x of list) {
+      const holder = new THREE.Group(); holder.position.set(x, 1.2 + 3 * 0.9 + 2.6, 3 * 1.4 + 0.5); g.add(holder);
+      const pm = new THREE.Mesh(pole, poleMat); pm.position.y = -0.4; holder.add(pm);
+      const f = new THREE.Mesh(flagGeo, mat); f.position.y = 0.6; f.rotation.y = Math.PI; holder.add(f);
+    }
+  }
   // floodlight towers
   const steel = new THREE.MeshStandardMaterial({ color: 0x9aa3ad, metalness: 0.6, roughness: 0.4 });
   const lamp = new THREE.MeshBasicMaterial({ color: night ? 0xffffff : 0xf4f6ff });
