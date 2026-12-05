@@ -387,7 +387,7 @@ function buildStadium(scene, renderer, opts) {
     if (night) {
       const halo = new THREE.Sprite(new THREE.SpriteMaterial({ map: haloTex, color: 0xfff4dd, transparent: true, opacity: 0.75, blending: THREE.AdditiveBlending, depthWrite: false, fog: false }));
       halo.scale.set(26, 18, 1); halo.position.set(x, 43, z); scene.add(halo);
-      const l = new THREE.SpotLight(0xfff8ee, 1400, 260, 0.62, 0.55, 1.25); l.position.set(x, 43, z); l.target.position.set(-a * 8, 0, -b * 6); scene.add(l); scene.add(l.target);
+      const l = new THREE.SpotLight(0xfff8ee, 1400, 260, 0.62, 0.55, 1.25); l.position.set(x * 0.97, 42, z * 0.96); // a little in front of the lamp frame l.target.position.set(-a * 8, 0, -b * 6); scene.add(l); scene.add(l.target);
     }
   }
   // scoreboard above the away end
@@ -443,6 +443,10 @@ export function createStadium3D(container, opts = {}) {
     const rt = new THREE.WebGLRenderTarget(16, 16, { type: half ? THREE.HalfFloatType : THREE.UnsignedByteType, samples: half ? 4 : 0 });
     composer = new EffectComposer(renderer, rt);
     composer.addPass(new RenderPass(scene, camera));
+    // safety: no pixel brighter than the floodlights and no invalid value (they would spread as black blocks in the glow)
+    composer.addPass(new ShaderPass({ uniforms: { tDiffuse: { value: null } },
+      vertexShader: 'varying vec2 vUv; void main(){ vUv = uv; gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0); }',
+      fragmentShader: 'uniform sampler2D tDiffuse; varying vec2 vUv; void main(){ vec4 c = texture2D(tDiffuse, vUv); vec3 v = c.rgb; if (any(isnan(v)) || any(isinf(v))) v = vec3(0.0); gl_FragColor = vec4(clamp(v, 0.0, 24.0), c.a); }' }));
     if (gfx === 'alta' && half) {
       gtao = new GTAOPass(scene, camera, 16, 16);
       gtao.updateGtaoMaterial({ radius: 0.55, distanceExponent: 1.4, thickness: 1.2, scale: 1.0, samples: 12, distanceFallOff: 1.0 });
