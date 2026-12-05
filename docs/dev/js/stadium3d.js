@@ -433,7 +433,7 @@ export function createStadium3D(container, opts = {}) {
   const camera = new THREE.PerspectiveCamera(32, 16 / 9, 0.5, 600);
   const colors = opts.colors || { home: ['#d93a2f', '#ffffff'], away: ['#2f6fd9', '#ffffff'] };
   const stadium = buildStadium(scene, renderer, { ...opts, lowSpec, homeKit: colors.home[0], awayKit: colors.away[0] });
-  window.__rf3dDebug = () => ({ composer, renderer, camera, size: renderer.getSize(new THREE.Vector2()), pr: renderer.getPixelRatio(), rt: composer ? [composer.renderTarget1.width, composer.renderTarget1.height] : null, canvas: [renderer.domElement.width, renderer.domElement.height] });
+  window.__rf3dDebug = () => ({ composer, renderer, camera, scene, size: renderer.getSize(new THREE.Vector2()), pr: renderer.getPixelRatio(), rt: composer ? [composer.renderTarget1.width, composer.renderTarget1.height] : null, canvas: [renderer.domElement.width, renderer.domElement.height] });
   // post-processing: TV-style picture (contact shadows, floodlight glow, broadcast colour)
   let composer = null, gtao = null;
   if (gfx !== 'baixa') {
