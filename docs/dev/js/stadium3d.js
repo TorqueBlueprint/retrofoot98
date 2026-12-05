@@ -37,22 +37,26 @@ function loadPlayer() {
     fetch('assets/anims.json').then(r => r.ok ? r.json() : []).catch(() => [])
   ]).then(([g, extra]) => {
     const clips = {}; for (const a of g.animations) clips[a.name] = a;
+    // V15: the bundled Walk is broken (the left foot never lands); slow moves are a jog blended with a still stance
+    if (clips.Breathing_Idle) { clips.Trot_Base = clips.Breathing_Idle.clone(); clips.Trot_Base.name = 'Trot_Base'; }
     // extra Mixamo moves (pass, strike, strafes, jog backwards, fall, keeper kicks and throws, celebrations)
-    for (const c of extra) { try { clips[c.name] = THREE.AnimationClip.parse(c); } catch (e) { console.warn('animação', c.name, e); } }
-    let base = null; g.scene.traverse(o => {
+    for (const c of extra) { if (c.name === 'Walk') continue; try { clips[c.name] = THREE.AnimationClip.parse(c); } catch (e) { console.warn('animação', c.name, e); } }
+    // V15: the body is "Player"; the hair styles are separate meshes (Hair_Short, Hair_Long, Hair_Curly) shown one per player
+    let body = null; g.scene.traverse(o => { if (o.isMesh && (!body || o.name === 'Player')) body = o; });
+    const bpos = body.geometry.attributes.position; let y0 = Infinity, y1 = -Infinity, xm = 0;
+    for (let k = 0; k < bpos.count; k++) { const y = bpos.getY(k); if (y < y0) y0 = y; if (y > y1) y1 = y; xm = Math.max(xm, Math.abs(bpos.getX(k))); }
+    const base = body.material;
+    g.scene.traverse(o => {
       if (!o.isMesh) return;
-      if (!base) base = o.material;
       // V14.4: bind-pose height of each vertex (0 = feet, 1 = top of the head) — tells socks, shorts, shirt and head apart
-      const pos = o.geometry.attributes.position; let y0 = Infinity, y1 = -Infinity;
-      for (let k = 0; k < pos.count; k++) { const y = pos.getY(k); if (y < y0) y0 = y; if (y > y1) y1 = y; }
+      const pos = o.geometry.attributes.position;
       const h = new Float32Array(pos.count); for (let k = 0; k < pos.count; k++) h[k] = (pos.getY(k) - y0) / (y1 - y0);
       o.geometry.setAttribute('aH', new THREE.BufferAttribute(h, 1));
       // distance from the body's centre line, sideways (hands are at the ends of the T-pose arms: gloves)
-      let xm = 0; for (let k = 0; k < pos.count; k++) xm = Math.max(xm, Math.abs(pos.getX(k)));
       const ax = new Float32Array(pos.count); for (let k = 0; k < pos.count; k++) ax[k] = Math.abs(pos.getX(k)) / xm;
       o.geometry.setAttribute('aX', new THREE.BufferAttribute(ax, 1));
     });
-    const box = new THREE.Box3().setFromObject(g.scene);
+    const box = new THREE.Box3().setFromObject(body);
     return { scene: g.scene, clips, base, scale: 1.8 / (box.max.y - box.min.y) };
   });
   return playerAsset;
@@ -83,6 +87,9 @@ const SKIN = [1.0, 0.93, 0.84, 0.74, 0.62, 0.5, 0.4];          // multipliers of
 const SKIN_W = [22, 20, 18, 14, 11, 9, 6];                        // how common each tone is
 const HAIR = ['#1b1512', '#2c1d14', '#4a3020', '#6b4a2e', '#a07a4a', '#c9a45f', '#7a3a1f', '#9a9590'];
 const HAIR_W = [26, 24, 16, 10, 6, 5, 3, 0];
+const HAIR_STYLE_W = [14, 44, 22, 20];                           // rapado, curto, comprido, volumoso
+const FACE_W = [44, 26, 18, 12];                                 // barbeado, barba de 3 dias, barba, bigode
+const HAIR_MESH = ['', 'Hair_Short', 'Hair_Long', 'Hair_Curly'];
 const BOOTS = ['#151515', '#151515', '#f2f2f2', '#d42a2a', '#1f5fd1', '#ff7a1a', '#c7c9cc', '#e7e23a', '#1d1d1d'];
 const hash32 = str => { let h = 2166136261; for (const ch of String(str)) { h ^= ch.charCodeAt(0); h = Math.imul(h, 16777619); } return h >>> 0; };
 const pickW = (r, w) => { const t = w.reduce((a, b) => a + b, 0); let x = r * t; for (let i = 0; i < w.length; i++) { x -= w[i]; if (x < 0) return i; } return 0; };
@@ -106,13 +113,14 @@ function playerMaterial(base, kit) {
     shirtC: { value: new THREE.Color(kit.shirt) }, shortsC: { value: new THREE.Color(kit.shorts) }, socksC: { value: new THREE.Color(kit.socks) },
     numC: { value: new THREE.Color(luma(kit.shirt) > 0.5 ? '#141414' : '#f5f5f5') }, numOn: { value: kit.numbers === false ? 0 : 1 },
     numTex: { value: null }, numRect: { value: NUM_RECT }, skinMul: { value: 1 }, hairC: { value: new THREE.Color(HAIR[1]) },
-    bootC: { value: new THREE.Color(BOOTS[0]) }, gloveC: { value: new THREE.Color(kit.gloves || '#000') }, gloves: { value: kit.gloves ? 1 : 0 }
+    bootC: { value: new THREE.Color(BOOTS[0]) }, gloveC: { value: new THREE.Color(kit.gloves || '#000') }, gloves: { value: kit.gloves ? 1 : 0 },
+    buzz: { value: 0 }, faceV: { value: 0 }
   };
   m.userData.look = U;
   m.onBeforeCompile = sh => {
     Object.assign(sh.uniforms, U);
     sh.vertexShader = 'attribute float aH, aX;\nvarying float vH, vX;\n' + sh.vertexShader.replace('#include <begin_vertex>', '#include <begin_vertex>\n  vH = aH; vX = aX;');
-    sh.fragmentShader = 'uniform vec3 shirtC, shortsC, socksC, numC, hairC, bootC, gloveC;\nuniform float skinMul, numOn, gloves;\nuniform vec4 numRect;\nuniform sampler2D numTex;\nvarying float vH, vX;\n' +
+    sh.fragmentShader = 'uniform vec3 shirtC, shortsC, socksC, numC, hairC, bootC, gloveC;\nuniform float skinMul, numOn, gloves, buzz, faceV;\nuniform vec4 numRect;\nuniform sampler2D numTex;\nvarying float vH, vX;\n' +
       sh.fragmentShader.replace('#include <map_fragment>', `#include <map_fragment>
       {
         vec3 cc = diffuseColor.rgb; vec2 uv = vMapUv;
@@ -133,6 +141,16 @@ function playerMaterial(base, kit) {
           // skin: warm, saturated texels that are not kit
           float skin = step(cc.b + .015, cc.g) * step(cc.g, cc.r + .01) * smoothstep(.05, .14, mx - mn) * (1. - kit);
           col = mix(col, col * vec3(skinMul, skinMul * .965, skinMul * .93), skin);
+          // V15 faces: stubble, beard or moustache on the lower face (in the hair colour)
+          vec2 fq = (uv - vec2(.376, .19)) / vec2(.11, .085);
+          float n1 = fract(sin(dot(floor(uv * 900.), vec2(12.9898, 78.233))) * 43758.5453);
+          float lowFace = step(0., fq.y) * step(fq.y, 1.) * (1. - smoothstep(.75, 1., abs(fq.x)));
+          float must = (1. - smoothstep(.0, .14, abs(fq.y - .06))) * (1. - smoothstep(.25, .38, abs(fq.x)));
+          float bearded = faceV < .5 ? 0. : faceV < 1.5 ? lowFace * (.28 + .22 * n1) : faceV < 2.5 ? lowFace * (.62 + .25 * n1) : must * (.7 + .2 * n1);
+          col = mix(col, hairC * (.5 + .7 * n1), bearded * skin);
+          // V15 scalp: the painted dark top of the head takes the hair colour (buzz cut: short, with skin showing)
+          float scalp = step(.955, vH) * (1. - smoothstep(.10, .2, mx)) * (1. - kit);
+          col = mix(col, mix(hairC * (.7 + .5 * n1), vec3(.62, .48, .4) * skinMul, buzz * .45), scalp);
           // goalkeeper gloves: the hands at the end of the arms
           float hand = smoothstep(.775, .80, vX) * step(.7, vH) * gloves;
           col = mix(col, gloveC * (.55 + .6 * mx), hand);
@@ -143,13 +161,18 @@ function playerMaterial(base, kit) {
         }
       }`);
   };
-  m.customProgramCacheKey = () => 'player-look-v1';
+  m.customProgramCacheKey = () => 'player-look-v2';
   return m;
 }
 /** Stable look of a player from his id: skin tone, hair colour, height and build. */
 function lookOf(id) {
   const h = hash32(id || 'x'), r = k => ((h >>> (k * 5)) & 1023) / 1024;
-  return { skin: SKIN[pickW(r(0), SKIN_W)], hair: HAIR[pickW(r(1), HAIR_W)], height: 0.965 + r(2) * 0.1, build: 0.96 + r(3) * 0.09, boots: BOOTS[Math.floor(r(4) * BOOTS.length) % BOOTS.length] };
+  return { skin: SKIN[pickW(r(0), SKIN_W)], hair: HAIR[pickW(r(1), HAIR_W)], height: 0.965 + r(2) * 0.1, build: 0.96 + r(3) * 0.09, boots: BOOTS[Math.floor(r(4) * BOOTS.length) % BOOTS.length], style: pickW(r(5), HAIR_STYLE_W), face: pickW(((h * 2654435761) >>> 0) % 1024 / 1024, FACE_W) };
+}
+/** Shows only this player's hair style (0 = buzz cut: no hair mesh, the scalp is tinted in the shader). */
+function setHair(model, lk, U) {
+  model.traverse(o => { if (o.isMesh && o.name.startsWith('Hair_')) o.visible = o.name === HAIR_MESH[lk.style]; });
+  if (U) { U.buzz.value = lk.style === 0 ? 1 : 0; U.faceV.value = lk.face; }
 }
 
 // ---------------------------------------------------------------- textures drawn on canvas
@@ -734,6 +757,7 @@ export function createStadium3D(container, opts = {}) {
       const holder = new THREE.Group(); holder.add(model); scene.add(holder);
       const mixer = new THREE.AnimationMixer(model);
       const A = {}; for (const n in asset.clips) A[n] = mixer.clipAction(asset.clips[n]);
+      if (A.Trot_Base) { A.Trot_Base.play(); A.Trot_Base.timeScale = 0; A.Trot_Base.setEffectiveWeight(0); }
       for (const n of ONE_SHOTS) if (A[n]) { A[n].setLoop(THREE.LoopOnce, 1); A[n].clampWhenFinished = true; }
       const idle = gk ? 'Goalkeeper_Idle' : 'Breathing_Idle';
       A[idle].play(); mixer.update(Math.random() * 3);
@@ -752,6 +776,7 @@ export function createStadium3D(container, opts = {}) {
         refMat.userData.look.skinMul.value = lk.skin; refMat.userData.look.hairC.value.set(lk.hair); refMat.userData.look.bootC.value.set('#151515');
         model.scale.set(asset.scale * lk.build, asset.scale * lk.height, asset.scale * lk.build);
         model.traverse(o => { if (o.isMesh) { o.material = refMat; o.castShadow = true; o.frustumCulled = false; } });
+        setHair(model, { ...lk, face: role === 'ref' ? lk.face : 0 }, refMat.userData.look);
         const holder = new THREE.Group(); holder.add(model); scene.add(holder);
         if (role !== 'ref') { // the flag, held at the side
           const flag = new THREE.Group();
@@ -763,6 +788,7 @@ export function createStadium3D(container, opts = {}) {
         }
         const mixer = new THREE.AnimationMixer(model);
         const A = {}; for (const n in asset.clips) A[n] = mixer.clipAction(asset.clips[n]);
+        if (A.Trot_Base) { A.Trot_Base.play(); A.Trot_Base.timeScale = 0; A.Trot_Base.setEffectiveWeight(0); }
         A.Breathing_Idle.play(); mixer.update(Math.random() * 2);
         const z0 = role === 'ar1' ? -H / 2 - 1.2 : role === 'ar2' ? H / 2 + 1.2 : 8;
         holder.position.set(role === 'ar1' ? 10 : role === 'ar2' ? -10 : -6, 0, z0);
@@ -777,9 +803,21 @@ export function createStadium3D(container, opts = {}) {
     if (opts.demo) setupDemo();
   }).catch(e => { console.warn('3D: modelo dos jogadores indisponível', e); st.failed = true; opts.onError?.(e); });
 
+  // V15: measured stride of each moving animation, in m/s at timeScale 1 for a 1.8 m (5 ft 11 in) player, and where
+  // the left foot lands in each run cycle ([cycles in the clip, phase]) so a switch continues the same step
+  const STRIDE = { Jog_Forward: 2.36, Dribble: 2.39, Sprint: 5.29, Jog_Backward: 1.98, Strafe_Left: 4.08, Strafe_Right: 4.08, GK_Step_Left: 1.82, GK_Step_Right: 1.82 };
+  const GAIT = { Jog_Forward: [1, 0.24], Dribble: [2, 0.26], Sprint: [1, 0.23] };
+  const strideOf = (p, name) => STRIDE[name] * (p.model.scale.y / p.baseScale);
   function play(p, name, fade = 0.22) {
     if (p.cur === name || !p.A[name]) return;
     const next = p.A[name]; next.reset(); next.setEffectiveWeight(1); next.play();
+    const g0 = GAIT[p.cur], g1 = GAIT[name];
+    if (g0 && g1) {
+      const a = p.A[p.cur], d0 = a.getClip().duration, d1 = next.getClip().duration;
+      const ph = (((a.time / d0) * g0[0] - g0[1]) % 1 + 1) % 1;
+      next.time = (((ph + g1[1]) % 1) / g1[0]) * d1;
+      fade = Math.min(fade, 0.18);
+    }
     p.A[p.cur].crossFadeTo(next, fade, false);
     p.cur = name;
   }
@@ -802,6 +840,7 @@ export function createStadium3D(container, opts = {}) {
       const lk = lookOf(r?.id || `${opts.names?.[p.side] || ''}#${i}`), U = p.mat.userData.look;
       U.numTex.value?.dispose(); U.numTex.value = numberTexture(r?.n ?? (p.gk ? 1 : (i % 11) + 1), r?.nm);
       U.skinMul.value = lk.skin; U.hairC.value.set(lk.hair); U.bootC.value.set(lk.boots);
+      setHair(p.model, lk, U);
       p.model.scale.set(p.baseScale * lk.build, p.baseScale * lk.height, p.baseScale * lk.build);
     });
   }
@@ -896,7 +935,7 @@ export function createStadium3D(container, opts = {}) {
       if (Math.abs(lat) > 0.6) {
         p.holder.rotation.y = p.yaw;
         const name = lat > 0 ? 'GK_Step_Right' : 'GK_Step_Left';
-        play(p, name, 0.2); p.A[name].timeScale = clamp(speed / 2.8, 0.3, 8);
+        play(p, name, 0.2); p.A[name].timeScale = clamp(speed / strideOf(p, name), 0.3, 8); trotBlend(p, 0, dt);
         return;
       }
     }
@@ -914,24 +953,37 @@ export function createStadium3D(container, opts = {}) {
     if (mode !== 'fwd') {
       p.holder.rotation.y = p.yaw;
       const name = mode === 'back' ? 'Jog_Backward' : mode === 'right' ? 'Strafe_Right' : 'Strafe_Left';
-      play(p, name, 0.25); p.A[name].timeScale = clamp(speed / (mode === 'back' ? 2.4 : 2.6), 0.3, 8);
+      play(p, name, 0.25); p.A[name].timeScale = clamp(speed / strideOf(p, name), 0.3, 8); trotBlend(p, 0, dt);
       return;
     }
     if (real > 0.25) { const ry = Math.atan2(p.vel.x, p.vel.z); let dr = ry - p.yaw; dr = Math.atan2(Math.sin(dr), Math.cos(dr)); p.yaw += dr * Math.min(1, dt * 9); }
     else if (faceTo) { const ry = Math.atan2(faceTo.x - p.pos.x, faceTo.z - p.pos.z); let dr = ry - p.yaw; dr = Math.atan2(Math.sin(dr), Math.cos(dr)); p.yaw += dr * Math.min(1, dt * 4); }
     p.holder.rotation.y = p.yaw;
-    if (p.busy > 0) { p.busy -= dt; if (p.busy <= 0) play(p, p.gk ? 'Goalkeeper_Idle' : 'Breathing_Idle', 0.3); return; }
-    if (real > 5.2) { play(p, 'Sprint'); p.A.Sprint.timeScale = clamp(speed / 7, 0.4, 8); }
-    else if (real > 0.22 && real < 2.1 && !p.owner && p.A.Walk) { play(p, 'Walk', 0.3); p.A.Walk.timeScale = clamp(speed / 1.4, 0.25, 8); }
-    else if (real > 0.22) { const name = p.owner ? 'Dribble' : 'Jog_Forward'; play(p, name); p.A[name].timeScale = clamp(speed / (p.owner ? 3.2 : 3.4), 0.3, 8); }
+    if (p.busy > 0) { trotBlend(p, 0, dt * 3); p.busy -= dt; if (p.busy <= 0) play(p, p.gk ? 'Goalkeeper_Idle' : 'Breathing_Idle', 0.3); return; }
+    // hysteresis so a player near a threshold does not flicker between two animations
+    const sprinting = p.cur === 'Sprint' ? real > 4.3 : real > 4.8;
+    let trot = 0;
+    if (sprinting) { play(p, 'Sprint'); p.A.Sprint.timeScale = clamp(speed / strideOf(p, 'Sprint'), 0.4, 8); }
+    else if (real > (p.cur === 'Jog_Forward' || p.cur === 'Dribble' ? 0.18 : 0.3)) {
+      const name = p.owner ? 'Dribble' : 'Jog_Forward'; play(p, name);
+      // slow: shorter strides (the jog blended with a still stance) at a natural cadence, never slow-motion legs
+      const w = p.owner ? 1 : clamp((real - 0.1) / 2.0, 0.35, 1);
+      trot = (1 - w) / w;
+      p.A[name].timeScale = clamp(speed / (strideOf(p, name) * w), 0.3, 8);
+    }
     else play(p, p.gk ? 'Goalkeeper_Idle' : 'Breathing_Idle', 0.35);
+    trotBlend(p, trot, dt);
   }
 
+  function trotBlend(p, target, dt) {
+    const t = p.A.Trot_Base; if (!t) return;
+    const w = t.getEffectiveWeight(); t.setEffectiveWeight(w + (target - w) * Math.min(1, dt * 8));
+  }
   // test helper (window.__rfSlide = {}): counts frames where the legs do not match how fast the player moves
-  const LOCO_REF = { Walk: 1.4, Jog_Forward: 3.4, Dribble: 3.2, Sprint: 7, Jog_Backward: 2.4, Strafe_Left: 2.6, Strafe_Right: 2.6, GK_Step_Left: 2.8, GK_Step_Right: 2.8 };
   function slideCheck(p, speed) {
     const S = window.__rfSlide; S.n = (S.n || 0) + 1;
-    const ref = LOCO_REF[p.cur];
+    const tb = p.A.Trot_Base ? p.A.Trot_Base.getEffectiveWeight() : 0;
+    const ref = STRIDE[p.cur] ? strideOf(p, p.cur) / (1 + tb) : 0;
     let bad = false;
     if (ref) { const legs = ref * (p.A[p.cur].timeScale || 1); bad = speed > 0.3 && Math.abs(legs - speed) / Math.max(speed, legs) > 0.35; }
     else bad = speed > 0.6; // standing animation (idle, celebration…) while the body moves
@@ -969,9 +1021,13 @@ export function createStadium3D(container, opts = {}) {
       o.holder.rotation.y = o.yaw;
       if (o.busy > 0) { o.busy -= dt; o.holder.rotation.y = o.yaw; if (o.busy <= 0 && o.card) o.card.visible = false; o.mixer.update(dt); if (o.busy > 0) continue; }
       const sideways = o.role !== 'ref' && speed > 0.6;
-      const name = speed > 5.2 && !sideways ? 'Sprint' : speed > 0.6 && speed < 2.1 && !sideways && o.A.Walk ? 'Walk' : speed > 0.6 ? (sideways && o.A.Strafe_Left ? (Math.sign(o.vel.x) === Math.sign(Math.cos(o.yaw)) ? 'Strafe_Left' : 'Strafe_Right') : 'Jog_Forward') : 'Breathing_Idle';
+      const name = speed > 5.2 && !sideways ? 'Sprint' : speed > 0.6 ? (sideways && o.A.Strafe_Left ? (Math.sign(o.vel.x) === Math.sign(Math.cos(o.yaw)) ? 'Strafe_Left' : 'Strafe_Right') : 'Jog_Forward') : 'Breathing_Idle';
       if (o.cur !== name && o.A[name]) { const nx = o.A[name]; nx.reset(); nx.play(); o.A[o.cur].crossFadeTo(nx, 0.25, false); o.cur = name; }
-      if (o.A[name] && name !== 'Breathing_Idle') o.A[name].timeScale = clamp(speed / 3.4, 0.6, 2.2) * Math.min(rate, 2.5);
+      let tw = 0;
+      const vis = o.vel.length();
+      if (name === 'Jog_Forward') { const w = clamp((speed - 0.1) / 2.0, 0.35, 1); tw = (1 - w) / w; o.A[name].timeScale = clamp(vis / (2.36 * w), 0.3, 8); }
+      else if (o.A[name] && name !== 'Breathing_Idle') o.A[name].timeScale = clamp(vis / (STRIDE[name] || 2.36), 0.3, 8);
+      if (o.A.Trot_Base) { const w0 = o.A.Trot_Base.getEffectiveWeight(); o.A.Trot_Base.setEffectiveWeight(w0 + (tw - w0) * Math.min(1, dt * 8)); }
       const f = o.holder.userData.flag;
       if (f) { o.flagUp = Math.max(0, o.flagUp - dt); f.position.y = o.flagUp > 0 ? 1.75 : 0.75; f.rotation.z = o.flagUp > 0 ? -Math.PI / 2 : 0; }
       o.mixer.update(dt);
