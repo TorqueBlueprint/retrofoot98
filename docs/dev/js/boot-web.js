@@ -1,0 +1,188 @@
+/* RetroFoot '98 · arranque da versão de navegador.
+ * Corre o servidor do jogo dentro da página: substitui o disco por IndexedDB, a rede por chamadas diretas
+ * (fetch para "api/..." e EventSource) e os módulos do Node por versões mínimas. */
+(function () {
+  'use strict';
+  const W = window.RFWeb;
+  const DB_NAME = 'retrofoot98-dev', STORE = 'files';
+
+  // ---------------------------------------------------------------- persistence (IndexedDB)
+  function openDB() {
+    return new Promise((resolve, reject) => {
+      const r = indexedDB.open(DB_NAME, 1);
+      r.onupgradeneeded = () => r.result.createObjectStore(STORE);
+      r.onsuccess = () => resolve(r.result);
+      r.onerror = () => reject(r.error);
+    });
+  }
+  let db = null;
+  const pending = new Map();
+  let flushTimer = null;
+  function schedule(key, value) {
+    pending.set(key, value);
+    clearTimeout(flushTimer);
+    flushTimer = setTimeout(flush, 400);
+  }
+  function flush() {
+    if (!db || !pending.size) return;
+    const tx = db.transaction(STORE, 'readwrite'), st = tx.objectStore(STORE);
+    for (const [k, v] of pending) { if (v === null) st.delete(k); else st.put(v, k); }
+    pending.clear();
+  }
+  window.addEventListener('pagehide', flush);
+  document.addEventListener('visibilitychange', () => { if (document.hidden) flush(); });
+
+  // ---------------------------------------------------------------- Node shims
+  const files = new Map();
+  const norm = p => ('/' + String(p)).replace(/\\/g, '/').replace(/\/+/g, '/').replace(/\/\.\//g, '/');
+  const enoent = p => Object.assign(new Error('ENOENT: ' + p), { code: 'ENOENT' });
+  const fsShim = {
+    readFileSync(p) { p = norm(p); if (!files.has(p)) throw enoent(p); return files.get(p); },
+    writeFileSync(p, data) { p = norm(p); const v = String(data); files.set(p, v); if (!p.endsWith('.tmp')) schedule(p, v); },
+    existsSync(p) { p = norm(p); return files.has(p) || [...files.keys()].some(k => k.startsWith(p + '/')); },
+    mkdirSync() {},
+    renameSync(a, b) { a = norm(a); b = norm(b); if (!files.has(a)) throw enoent(a); files.set(b, files.get(a)); files.delete(a); schedule(b, files.get(b)); schedule(a, null); },
+    copyFileSync(a, b) { a = norm(a); b = norm(b); if (!files.has(a)) throw enoent(a); files.set(b, files.get(a)); schedule(b, files.get(b)); },
+    statSync(p) { if (!fsShim.existsSync(p)) throw enoent(p); return { isFile: () => files.has(norm(p)), size: (files.get(norm(p)) || '').length }; },
+    rmSync(p) { p = norm(p); for (const k of [...files.keys()]) if (k === p || k.startsWith(p + '/')) { files.delete(k); schedule(k, null); } },
+    readdirSync(p) { p = norm(p) + '/'; return [...new Set([...files.keys()].filter(k => k.startsWith(p)).map(k => k.slice(p.length).split('/')[0]))]; },
+    createReadStream() { throw new Error('createReadStream não existe no navegador'); }
+  };
+  const pathShim = {
+    sep: '/',
+    join: (...a) => norm(a.join('/')),
+    resolve: (...a) => { let out = ''; for (const s of a) out = String(s).startsWith('/') ? s : out + '/' + s; const parts = []; for (const x of norm(out).split('/')) { if (x === '..') parts.pop(); else if (x && x !== '.') parts.push(x); } return '/' + parts.join('/'); },
+    dirname: p => norm(p).replace(/\/[^/]*$/, '') || '/',
+    extname: p => { const m = String(p).match(/\.[^./]+$/); return m ? m[0] : ''; },
+    basename: p => norm(p).split('/').pop()
+  };
+  class Buf extends Uint8Array {
+    toString(enc) { if (enc === 'hex') return Array.from(this, b => b.toString(16).padStart(2, '0')).join(''); return new TextDecoder().decode(this); }
+  }
+  const BufferShim = {
+    from(v, enc) {
+      if (enc === 'hex') { const a = new Buf(v.length / 2); for (let i = 0; i < a.length; i++) a[i] = parseInt(v.substr(i * 2, 2), 16); return a; }
+      if (typeof v === 'string') { const e = new TextEncoder().encode(v); const a = new Buf(e.length); a.set(e); return a; }
+      const a = new Buf(v.length); a.set(v); return a;
+    },
+    byteLength: s => new TextEncoder().encode(String(s)).length
+  };
+  // passwords never leave this browser here, so a simple (slow-ish) hash is enough
+  function slowHash(pass, salt, len) {
+    const out = new Buf(len); let h = 2166136261 >>> 0; const s = String(pass) + '|' + String(salt);
+    for (let r = 0; r < 4000; r++) for (let i = 0; i < s.length; i++) { h ^= s.charCodeAt(i) + r; h = Math.imul(h, 16777619) >>> 0; out[(i + r) % len] ^= h & 255; }
+    return out;
+  }
+  const cryptoShim = {
+    randomBytes(n) { const a = new Buf(n); crypto.getRandomValues(a); return a; },
+    scryptSync: slowHash,
+    timingSafeEqual(a, b) { if (a.length !== b.length) return false; let d = 0; for (let i = 0; i < a.length; i++) d |= a[i] ^ b[i]; return d === 0; }
+  };
+  let handler = null;
+  const httpShim = { createServer(fn) { handler = fn; return { listen(port, host, cb) { if (cb) setTimeout(cb, 0); return this; }, close(cb) { if (cb) cb(); } }; } };
+  const processShim = { env: { DATA_FILE: '/data/state.json', DATA_DIR: '/data', WEB_MODE: '1', HOST: '127.0.0.1', PORT: '3210', NO_LOCAL_GUEST: '' }, platform: 'browser', on() {}, exit() {}, cwd: () => '/' };
+
+  // ---------------------------------------------------------------- tiny CommonJS loader
+  const cache = {};
+  const BUILTIN = { fs: fsShim, path: pathShim, crypto: cryptoShim, http: httpShim, child_process: { exec() {} } };
+  function load(id) {
+    if (cache[id]) return cache[id].exports;
+    if (W.JSONS[id]) { cache[id] = { exports: W.JSONS[id] }; return W.JSONS[id]; }
+    const fn = W.SOURCES[id]; if (!fn) throw new Error('módulo em falta: ' + id);
+    const module = { exports: {} }; cache[id] = module;
+    const dir = id.replace(/\/[^/]*$/, '');
+    const req = spec => {
+      const b = spec.replace(/^node:/, ''); if (BUILTIN[b]) return BUILTIN[b];
+      let p = pathShim.resolve('/' + dir, spec).slice(1);
+      if (!W.SOURCES[p] && !W.JSONS[p] && W.SOURCES[p + '.js']) p += '.js';
+      return load(p);
+    };
+    fn.call(module.exports, module, module.exports, req, '/' + dir, '/' + id);
+    return module.exports;
+  }
+
+  // ---------------------------------------------------------------- fake requests
+  let cookie = ''; try { cookie = localStorage.getItem('rf-web-cookie-dev') || ''; } catch { /* private mode */ }
+  function makeReq(method, url, body, headers) {
+    const ls = { data: [], end: [], close: [], error: [] };
+    const req = {
+      method, url, headers: Object.assign({ host: 'localhost' }, Object.fromEntries(Object.entries(headers || {}).map(([k, v]) => [k.toLowerCase(), v])), cookie ? { cookie } : {}),
+      socket: { remoteAddress: '127.0.0.1' },
+      on(ev, fn) { (ls[ev] || (ls[ev] = [])).push(fn); return req; },
+      destroy() {}, _emit(ev, x) { for (const f of ls[ev] || []) f(x); }
+    };
+    setTimeout(() => { if (body) req._emit('data', body); req._emit('end'); }, 0);
+    return req;
+  }
+  function makeRes(onWrite) {
+    const res = {
+      statusCode: 200, headers: {}, chunks: [], headersSent: false, writableEnded: false, destroyed: false,
+      setHeader(k, v) { res.headers[k.toLowerCase()] = v; },
+      writeHead(code, h) { res.statusCode = code; for (const k in h || {}) res.setHeader(k, h[k]); res.headersSent = true; },
+      write(c) { res.headersSent = true; if (onWrite) onWrite(String(c)); else res.chunks.push(String(c)); return true; },
+      end(c) { if (c !== undefined) res.write(c); res.writableEnded = true; res._done && res._done(); }
+    };
+    return res;
+  }
+  function keepCookie(res) {
+    const sc = res.headers['set-cookie']; if (!sc) return;
+    const v = String(sc).split(';')[0];
+    cookie = /Max-Age=0/.test(sc) ? '' : v;
+    try { localStorage.setItem('rf-web-cookie-dev', cookie); } catch { /* ignore */ }
+  }
+  const apiPath = u => { const s = String(u); const i = s.indexOf('api/'); return i >= 0 && !/^https?:\/\//.test(s.replace(location.origin, '')) ? '/' + s.slice(i) : null; };
+
+  const realFetch = window.fetch.bind(window);
+  window.fetch = function (input, init) {
+    const url = typeof input === 'string' ? input : input.url;
+    const p = apiPath(url);
+    if (!p || !handler) return realFetch(input, init);
+    init = init || {};
+    return new Promise(resolve => {
+      const req = makeReq((init.method || 'GET').toUpperCase(), p, init.body, init.headers || {});
+      const res = makeRes();
+      res._done = () => { keepCookie(res); resolve(new Response(res.chunks.join(''), { status: res.statusCode, headers: { 'Content-Type': res.headers['content-type'] || 'application/json' } })); };
+      handler(req, res);
+    });
+  };
+  // Server-sent events inside the page
+  class LocalEventSource {
+    constructor(url) {
+      this.listeners = {}; this.readyState = 1; this.onerror = null;
+      const p = apiPath(url);
+      let buf = '';
+      this.req = makeReq('GET', p, null, {});
+      const res = makeRes(chunk => {
+        buf += chunk;
+        let i;
+        while ((i = buf.indexOf('\n\n')) >= 0) {
+          const block = buf.slice(0, i); buf = buf.slice(i + 2);
+          let ev = 'message', data = '';
+          for (const line of block.split('\n')) { if (line.startsWith('event: ')) ev = line.slice(7); else if (line.startsWith('data: ')) data += line.slice(6); }
+          if (data) for (const f of this.listeners[ev] || []) setTimeout(() => f({ data }), 0);
+        }
+      });
+      setTimeout(() => handler(this.req, res), 0);
+    }
+    addEventListener(ev, fn) { (this.listeners[ev] ||= []).push(fn); }
+    removeEventListener(ev, fn) { this.listeners[ev] = (this.listeners[ev] || []).filter(f => f !== fn); }
+    close() { this.readyState = 2; this.req._emit('close'); }
+  }
+  window.EventSource = LocalEventSource;
+
+  // ---------------------------------------------------------------- start
+  window.RFWebReady = (async () => {
+    try {
+      db = await openDB();
+      await new Promise((resolve) => {
+        const tx = db.transaction(STORE, 'readonly'), st = tx.objectStore(STORE), cur = st.openCursor();
+        cur.onsuccess = () => { const c = cur.result; if (c) { files.set(c.key, c.value); c.continue(); } else resolve(); };
+        cur.onerror = () => resolve();
+      });
+    } catch (e) { console.warn('Sem IndexedDB: as carreiras não ficam guardadas.', e); }
+    for (const [k, v] of Object.entries(W.SEED_FILES)) if (!files.has(k)) files.set(k, v);
+    window.process = processShim; window.Buffer = BufferShim;
+    load('server/index.js');
+    if (!handler) throw new Error('O servidor do jogo não arrancou.');
+  })();
+})();
