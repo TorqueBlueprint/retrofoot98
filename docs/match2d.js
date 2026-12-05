@@ -236,7 +236,9 @@
         const dt0 = Math.max(1, b[0] - a[0]) / 10, dg = (gx, f) => Math.hypot(gx - f[2] / 10, H / 2 - f[3] / 10);
         const apR = (dg(W, a) - dg(W, b)) / dt0, apL = (dg(0, a) - dg(0, b)) / dt0;
         const nearR = bx > W - 26 && apR > 9, nearL = bx < 26 && apL > 9;
-        if (own < 0 && (nearR || nearL)) {
+        // only for shots: the engine marks every shot (goal, save, wide, over, block); passes and crosses into the box do not open it
+        const shotNow = st.moments.some(x => x.res && x.res !== 'foul' && x.res !== 'offside' && x.tick >= st.playhead - 3 && x.tick <= st.playhead + 20);
+        if (own < 0 && shotNow && (nearR || nearL)) {
           if (!st.cam || now - st.cam.at > 2500) st.cam = { right: nearR, pts: [], at: now, label: '' };
           st.cam.at = now; st.cam.pts.push([by, bz]); if (st.cam.pts.length > 14) st.cam.pts.shift();
         }
