@@ -375,26 +375,65 @@ function buildStadium(scene, renderer, opts) {
   const darker = new THREE.MeshStandardMaterial({ color: 0x353b46, roughness: 0.9 });
   const roofMat = new THREE.MeshStandardMaterial({ color: 0xdfe4ea, roughness: 0.6, metalness: 0.2 });
   const seatMats = [new THREE.MeshStandardMaterial({ color: opts.seatA || 0x274f9c }), new THREE.MeshStandardMaterial({ color: opts.seatB || 0xb8262b })];
+  // V14.4: stands with individual seats (instanced), access stairs, a cantilever roof on rear columns with trusses
+  // and a row of lights underneath
+  const seats = [];
+  const metal = new THREE.MeshStandardMaterial({ color: 0x3a4049, metalness: 0.6, roughness: 0.45 });
+  const stairMat = new THREE.MeshStandardMaterial({ color: night ? 0x8d939c : 0xc3c8cf, roughness: 0.85 });
+  const roofLight = new THREE.MeshBasicMaterial({ color: night ? new THREE.Color(2.6, 2.5, 2.3) : new THREE.Color(0.85, 0.86, 0.9), toneMapped: !night });
   const stand = (len, cx, cz, ry, rows, seat) => {
     const g = new THREE.Group(); g.position.set(cx, 0, cz); g.rotation.y = ry; scene.add(g);
     const step = new THREE.BoxGeometry(len, 0.9, 1.4);
+    const aisle = x => Math.abs(((x + len / 2) % 14) - 7) < 0.6; // a stair every 14 m
+    const fill = opts.crowd ?? 0.82;
     for (let r = 0; r < rows; r++) {
-      const s = new THREE.Mesh(step, r % 4 === 3 ? darker : concrete); s.position.set(0, 1.2 + r * 0.9 - 0.45 + 0.45, r * 1.4 + 0.7); s.receiveShadow = true; g.add(s);
-      const sr = new THREE.Mesh(new THREE.BoxGeometry(len, 0.3, 0.45), seatMats[seat]); sr.position.set(0, 1.2 + r * 0.9 + 0.55, r * 1.4 + 0.45); g.add(sr);
-      const fill = opts.crowd ?? 0.82;
-      for (let k = 0; k < len / 0.75; k++) if (Math.random() < fill) crowd.push({ g, len, x: -len / 2 + 0.4 + k * 0.75, y: 1.2 + r * 0.9 + 1.05, z: r * 1.4 + 0.55 });
+      const sm = new THREE.Mesh(step, r % 4 === 3 ? darker : concrete); sm.position.set(0, 1.2 + r * 0.9, r * 1.4 + 0.7); sm.receiveShadow = true; g.add(sm);
+      for (let k = 0; k < len / 0.75; k++) {
+        const x = -len / 2 + 0.4 + k * 0.75; if (aisle(x)) continue;
+        seats.push({ g, seat, x, y: 1.2 + r * 0.9 + 0.45, z: r * 1.4 + 0.5 });
+        if (Math.random() < fill) crowd.push({ g, len, x, y: 1.2 + r * 0.9 + 1.05, z: r * 1.4 + 0.55 });
+      }
     }
-    const backH = 1.2 + rows * 0.9 + 3;
-    const back = new THREE.Mesh(new THREE.BoxGeometry(len, backH, 0.6), darker); back.position.set(0, backH / 2, rows * 1.4 + 0.6); g.add(back);
-    const roof = new THREE.Mesh(new THREE.BoxGeometry(len + 2, 0.5, rows * 1.4 * 0.75), roofMat); roof.position.set(0, backH + 0.5, rows * 1.4 * 0.62); roof.castShadow = true; g.add(roof);
-    // the base wall facing the pitch
+    // access stairs (lighter concrete), a sloped strip with steps
+    const slope = Math.atan2(rows * 0.9, rows * 1.4), runLen = Math.hypot(rows * 0.9, rows * 1.4);
+    for (let x = -len / 2 + 7; x < len / 2; x += 14) {
+      const st = new THREE.Mesh(new THREE.BoxGeometry(1.1, 0.12, runLen), stairMat); st.position.set(x, 1.2 + rows * 0.45 + 0.42, rows * 0.7 + 0.1); st.rotation.x = -slope; st.receiveShadow = true; g.add(st);
+    }
+    const top = 1.2 + rows * 0.9, depth = rows * 1.4;
+    const backH = top + 4.5;
+    const back = new THREE.Mesh(new THREE.BoxGeometry(len, backH, 0.6), darker); back.position.set(0, backH / 2, depth + 0.6); g.add(back);
+    // cantilever roof: slopes gently up towards the pitch, held by rear columns and trusses
+    const roofD = depth * 0.82, roofY = backH + 1.2;
+    const roof = new THREE.Mesh(new THREE.BoxGeometry(len + 2, 0.35, roofD), roofMat); roof.position.set(0, roofY + 0.6, depth + 0.6 - roofD / 2); roof.rotation.x = -0.07; roof.castShadow = true; g.add(roof);
+    const fascia = new THREE.Mesh(new THREE.BoxGeometry(len + 2, 1.1, 0.4), metal); fascia.position.set(0, roofY + 0.6 + Math.sin(0.07) * roofD / 2 - 0.2, depth + 0.6 - roofD); g.add(fascia);
+    const lights = new THREE.Mesh(new THREE.BoxGeometry(len, 0.12, 0.25), roofLight); lights.position.set(0, fascia.position.y - 0.62, fascia.position.z + 0.3); g.add(lights);
+    for (let x = -len / 2 + 4; x <= len / 2 - 3; x += 16) {
+      const col = new THREE.Mesh(new THREE.BoxGeometry(0.6, roofY + 0.6, 0.6), metal); col.position.set(x, (roofY + 0.6) / 2, depth + 1.2); col.castShadow = true; g.add(col);
+      const rafter = new THREE.Mesh(new THREE.BoxGeometry(0.35, 1.6, roofD), metal); rafter.position.set(x, roofY + 1.5, depth + 0.6 - roofD / 2); rafter.rotation.x = -0.07; g.add(rafter);
+      const tie = new THREE.Mesh(new THREE.BoxGeometry(0.15, 0.15, Math.hypot(roofD * 0.7, 3)), metal); tie.position.set(x, roofY + 2.6, depth + 0.6 - roofD * 0.35); tie.rotation.x = Math.atan2(3, roofD * 0.7) - 0.07; g.add(tie);
+    }
+    // the base wall facing the pitch, with a railing on top
     const wall = new THREE.Mesh(new THREE.BoxGeometry(len, 1.2, 0.3), darker); wall.position.set(0, 0.6, 0); g.add(wall);
+    const rail = new THREE.Mesh(new THREE.BoxGeometry(len, 0.05, 0.05), metal); rail.position.set(0, 2.15, 0.1); g.add(rail);
     return g;
   };
   const off = 8;
   const stands = { main: stand(W + 14, 0, -H / 2 - off, Math.PI, 22, 0), opp: stand(W + 14, 0, H / 2 + off, 0, 18, 1) }; // main stand (cameras) and the one opposite
   stand(H + 2, -W / 2 - off - 1, 0, -Math.PI / 2, 16, 1);
   const standsRef = { away: stand(H + 2, W / 2 + off + 1, 0, Math.PI / 2, 16, 0) };
+  {
+    // every seat is a real seat (pan + back), one instanced mesh per colour
+    const pan = new THREE.BoxGeometry(0.44, 0.06, 0.38); pan.translate(0, 0, 0.02);
+    const sb = new THREE.BoxGeometry(0.44, 0.42, 0.05); sb.translate(0, 0.22, -0.18);
+    const seatG = mergeGeometries([pan.toNonIndexed(), sb.toNonIndexed()]);
+    for (const k of [0, 1]) {
+      const list = seats.filter(x => x.seat === k); if (!list.length) continue;
+      const SIM = new THREE.InstancedMesh(seatG, seatMats[k], list.length);
+      const m4 = new THREE.Matrix4(), pv = new THREE.Vector3(), qq = new THREE.Quaternion(), one = new THREE.Vector3(1, 1, 1);
+      list.forEach((x, i) => { x.g.updateMatrixWorld(true); pv.set(x.x, x.y, x.z).applyMatrix4(x.g.matrixWorld); qq.setFromEuler(new THREE.Euler(0, x.g.rotation.y + Math.PI, 0)); m4.compose(pv, qq, one); SIM.setMatrixAt(i, m4); });
+      SIM.receiveShadow = true; scene.add(SIM);
+    }
+  }
   // crowd: one instanced mesh of little people. Arms, jumps and waves are animated on the graphics card,
   // so thousands of fans move for almost no cost: calm during play, arms up and jumping after a goal.
   // V14.4: proper little fans — rounded body, head with hair, sleeves and hands, trousers and shoes; skin, hair and
@@ -489,6 +528,46 @@ function buildStadium(scene, renderer, opts) {
       const pm = new THREE.Mesh(pole, poleMat); pm.position.y = -0.4; holder.add(pm);
       const f = new THREE.Mesh(flagGeo, mat); f.position.y = 0.6; f.rotation.y = Math.PI; holder.add(f);
     }
+  }
+  // ---- around the pitch: synthetic surround, players' tunnel, covered dugouts with the substitutes, TV cameras
+  {
+    const turf = new THREE.MeshStandardMaterial({ color: 0x2b5a2c, roughness: 1 });
+    for (const [w, d, x, z] of [[W + 30, 6, 0, -H / 2 - 7], [W + 30, 6, 0, H / 2 + 7], [6, H + 20, -W / 2 - 7.5, 0], [6, H + 20, W / 2 + 7.5, 0]]) {
+      const m = new THREE.Mesh(new THREE.PlaneGeometry(w, d), turf); m.rotation.x = -Math.PI / 2; m.position.set(x, -0.005, z); m.receiveShadow = true; scene.add(m);
+    }
+    // tunnel: an extendable canopy from the main stand to the pitch, at the halfway line
+    const canvasMat = new THREE.MeshStandardMaterial({ color: 0x1d2836, roughness: 0.7, side: THREE.DoubleSide });
+    const tunnel = new THREE.Mesh(new THREE.CylinderGeometry(1.4, 1.4, 5.2, 14, 1, true, 0, Math.PI), canvasMat);
+    tunnel.rotation.set(Math.PI / 2, 0, Math.PI / 2); tunnel.rotation.order = 'ZXY'; tunnel.position.set(0, 0.05, -H / 2 - off + 2.6); scene.add(tunnel);
+    const tm = new THREE.Mesh(new THREE.PlaneGeometry(2.6, 2.4), new THREE.MeshBasicMaterial({ color: 0x07090c })); tm.position.set(0, 1.2, -H / 2 - off + 0.2); scene.add(tm);
+    // dugouts: curved clear roof, a bench of seats, the substitutes sitting in team colours
+    const shellMat = new THREE.MeshStandardMaterial({ color: 0xdfe8f2, transparent: true, opacity: 0.35, roughness: 0.1, metalness: 0.1, side: THREE.DoubleSide, depthWrite: false });
+    const benchMat = new THREE.MeshStandardMaterial({ color: 0x20252c, roughness: 0.6 });
+    const subs = [];
+    for (const side of [-1, 1]) {
+      const x0 = side * 11, z0 = -H / 2 - 2.6;
+      const shell = new THREE.Mesh(new THREE.CylinderGeometry(1.6, 1.6, 7, 16, 1, true, -Math.PI / 2, Math.PI), shellMat);
+      shell.rotation.z = Math.PI / 2; shell.position.set(x0, 0.2, z0); scene.add(shell);
+      const bench = new THREE.Mesh(new THREE.BoxGeometry(6.6, 0.5, 0.6), benchMat); bench.position.set(x0, 0.25, z0 - 0.6); scene.add(bench);
+      for (let k = 0; k < 7; k++) subs.push({ x: x0 - 3 + k + (Math.random() - 0.5) * 0.15, z: z0 - 0.55, side: side < 0 ? 0 : 1 });
+    }
+    const SUB = new THREE.InstancedMesh(body, cm, subs.length);
+    const m4 = new THREE.Matrix4(), pv = new THREE.Vector3(), qq = new THREE.Quaternion().setFromEuler(new THREE.Euler(0, 0, 0)), sc = new THREE.Vector3(1.05, 0.82, 1.05);
+    subs.forEach((u, i) => { m4.compose(pv.set(u.x, 0.95, u.z), qq, sc); SUB.setMatrixAt(i, m4); SUB.setColorAt(i, new THREE.Color(u.side ? (opts.awayKit || '#2f6fd9') : (opts.homeKit || '#d93a2f'))); });
+    scene.add(SUB);
+    // TV cameras on tripods with their operators: opposite touchline and behind both goals
+    const camBody = new THREE.MeshStandardMaterial({ color: 0x1b1d21, roughness: 0.5, metalness: 0.3 });
+    const ops = [];
+    for (const [x, z, ry] of [[0, H / 2 + 3, Math.PI], [-18, H / 2 + 3, Math.PI], [18, H / 2 + 3, Math.PI], [-W / 2 - 3, 9, Math.PI / 2], [W / 2 + 3, -9, -Math.PI / 2]]) {
+      const c = new THREE.Group(); c.position.set(x, 0, z); c.rotation.y = ry; scene.add(c);
+      for (let k = 0; k < 3; k++) { const leg = new THREE.Mesh(new THREE.CylinderGeometry(0.015, 0.015, 1.4, 4), camBody); const a = k * Math.PI * 2 / 3; leg.position.set(Math.cos(a) * 0.25, 0.65, Math.sin(a) * 0.25); leg.rotation.set(Math.sin(a) * 0.35, 0, -Math.cos(a) * 0.35); c.add(leg); }
+      const box = new THREE.Mesh(new THREE.BoxGeometry(0.28, 0.3, 0.55), camBody); box.position.set(0, 1.45, 0); c.add(box);
+      const lens = new THREE.Mesh(new THREE.CylinderGeometry(0.09, 0.11, 0.45, 10), camBody); lens.rotation.x = Math.PI / 2; lens.position.set(0, 1.45, 0.48); c.add(lens);
+      c.updateMatrixWorld(true); ops.push(new THREE.Vector3(0, 1.0, -0.55).applyMatrix4(c.matrixWorld).setY(0.95).toArray().concat([ry]));
+    }
+    const OPS = new THREE.InstancedMesh(body, cm, ops.length);
+    ops.forEach((o, i) => { m4.compose(pv.set(o[0], o[1], o[2]), new THREE.Quaternion().setFromEuler(new THREE.Euler(0, o[3], 0)), new THREE.Vector3(1, 1, 1)); OPS.setMatrixAt(i, m4); OPS.setColorAt(i, new THREE.Color(0x1f232b)); });
+    scene.add(OPS);
   }
   // floodlight towers
   const steel = new THREE.MeshStandardMaterial({ color: 0x9aa3ad, metalness: 0.6, roughness: 0.4 });
