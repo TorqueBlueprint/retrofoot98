@@ -104,11 +104,28 @@ function boardTexture(texts) {
   const tex = new THREE.CanvasTexture(cv); tex.colorSpace = THREE.SRGBColorSpace; tex.wrapS = THREE.RepeatWrapping;
   return tex;
 }
+/** Square goal-net mesh: one tile = one 12 cm hole. */
 function netTexture() {
   const cv = document.createElement('canvas'); cv.width = cv.height = 64;
-  const g = cv.getContext('2d'); g.strokeStyle = 'rgba(255,255,255,.85)'; g.lineWidth = 2;
-  g.beginPath(); g.moveTo(0, 0); g.lineTo(64, 64); g.moveTo(64, 0); g.lineTo(0, 64); g.stroke();
-  const t = new THREE.CanvasTexture(cv); t.wrapS = t.wrapT = THREE.RepeatWrapping; return t;
+  const g = cv.getContext('2d'); g.clearRect(0, 0, 64, 64);
+  g.strokeStyle = 'rgba(255,255,255,1)'; g.lineWidth = 5;
+  g.strokeRect(0, 0, 64, 64);
+  const t = new THREE.CanvasTexture(cv); t.wrapS = t.wrapT = THREE.RepeatWrapping; t.anisotropy = 4; return t;
+}
+const NET_HOLE = 0.12;
+/** A quad (4 corners) subdivided so the net can bulge when the ball hits it. */
+function netQuad(a, b, c, d, segU, segV, mat) {
+  const geo = new THREE.PlaneGeometry(1, 1, segU, segV), pos = geo.attributes.position, uv = geo.attributes.uv;
+  const lenU = a.distanceTo(b), lenV = a.distanceTo(d);
+  const p = new THREE.Vector3(), top = new THREE.Vector3(), bot = new THREE.Vector3();
+  for (let i = 0; i < pos.count; i++) {
+    const u = pos.getX(i) + 0.5, v = pos.getY(i) + 0.5;
+    top.lerpVectors(d, c, u); bot.lerpVectors(a, b, u); p.lerpVectors(bot, top, v);
+    pos.setXYZ(i, p.x, p.y, p.z); uv.setXY(i, u * lenU / NET_HOLE, v * lenV / NET_HOLE);
+  }
+  geo.computeVertexNormals();
+  const m = new THREE.Mesh(geo, mat); m.userData.rest = Float32Array.from(pos.array);
+  return m;
 }
 function ballTexture() {
   const cv = document.createElement('canvas'); cv.width = 256; cv.height = 128;
@@ -141,16 +158,30 @@ function buildStadium(scene, renderer, opts) {
 
   // goals
   const white = new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.35 });
-  const net = new THREE.MeshBasicMaterial({ map: netTexture(), transparent: true, opacity: 0.55, side: THREE.DoubleSide, depthWrite: false });
+  const net = new THREE.MeshBasicMaterial({ map: netTexture(), transparent: true, opacity: 0.9, alphaTest: 0.15, side: THREE.DoubleSide, depthWrite: false });
+  const nets = [];
   for (const side of [-1, 1]) {
     const g = new THREE.Group(); g.position.x = side * W / 2; scene.add(g);
     const post = new THREE.CylinderGeometry(0.06, 0.06, GOAL_H, 12);
     for (const z of [-GOAL_W / 2, GOAL_W / 2]) { const m = new THREE.Mesh(post, white); m.position.set(0, GOAL_H / 2, z); m.castShadow = true; g.add(m); }
     const bar = new THREE.Mesh(new THREE.CylinderGeometry(0.06, 0.06, GOAL_W + 0.12, 12), white); bar.rotation.x = Math.PI / 2; bar.position.y = GOAL_H; bar.castShadow = true; g.add(bar);
-    const depth = 2;
-    const back = new THREE.Mesh(new THREE.PlaneGeometry(GOAL_W, GOAL_H), net); back.position.set(side * depth, GOAL_H / 2, 0); back.rotation.y = Math.PI / 2; back.material.map.repeat.set(30, 10); g.add(back);
-    const top = new THREE.Mesh(new THREE.PlaneGeometry(depth, GOAL_W), net); top.rotation.x = Math.PI / 2; top.position.set(side * depth / 2, GOAL_H, 0); g.add(top);
-    for (const z of [-GOAL_W / 2, GOAL_W / 2]) { const s = new THREE.Mesh(new THREE.PlaneGeometry(depth, GOAL_H), net); s.position.set(side * depth / 2, GOAL_H / 2, z); g.add(s); }
+    // real goal shape: the roof of the net goes 1 m back, then the net slopes down to the ground 2 m behind the line
+    const zl = -GOAL_W / 2, zr = GOAL_W / 2, d1 = side * 1.0, d2 = side * 2.0, V = (x, y, z) => new THREE.Vector3(x, y, z);
+    const back = netQuad(V(d2, 0, zl), V(d2, 0, zr), V(d1, GOAL_H, zr), V(d1, GOAL_H, zl), 18, 8, net); g.add(back);
+    g.add(netQuad(V(0, GOAL_H, zl), V(0, GOAL_H, zr), V(d1, GOAL_H, zr), V(d1, GOAL_H, zl), 18, 3, net));
+    for (const z of [zl, zr]) {
+      // side net: a quad from the post to the back (top edge at crossbar height to 1 m, then down to the ground at 2 m)
+      g.add(netQuad(V(0, 0, z), V(d2, 0, z), V(d1, GOAL_H, z), V(0, GOAL_H, z), 6, 8, net));
+    }
+    // rear frame: ground bar and the two stanchions that hold the net
+    const thin = new THREE.MeshStandardMaterial({ color: 0xdfe3e8, roughness: 0.5 });
+    const gb = new THREE.Mesh(new THREE.CylinderGeometry(0.025, 0.025, GOAL_W, 6), thin); gb.rotation.x = Math.PI / 2; gb.position.set(d2, 0.03, 0); g.add(gb);
+    for (const z of [zl, zr]) {
+      const len = Math.hypot(1, GOAL_H), st = new THREE.Mesh(new THREE.CylinderGeometry(0.025, 0.025, len, 6), thin);
+      st.position.set(side * 1.5, GOAL_H / 2, z); st.rotation.z = side * Math.atan2(1, GOAL_H); g.add(st);
+      const tb = new THREE.Mesh(new THREE.CylinderGeometry(0.025, 0.025, 1, 6), thin); tb.rotation.z = Math.PI / 2; tb.position.set(side * 0.5, GOAL_H, z); g.add(tb);
+    }
+    nets.push({ side, x: side * W / 2, back });
   }
   // corner flags
   const flagMat = new THREE.MeshStandardMaterial({ color: 0xffb400 });
@@ -259,7 +290,7 @@ function buildStadium(scene, renderer, opts) {
     sbt.needsUpdate = true;
   };
   drawBoard('CASA', 'FORA', 0, 0, '');
-  return { crowd: { IM, uniforms: crowdU }, drawBoard, sun };
+  return { crowd: { IM, uniforms: crowdU }, drawBoard, sun, nets };
 }
 
 // ---------------------------------------------------------------- the 3D view
@@ -515,9 +546,13 @@ export function createStadium3D(container, opts = {}) {
       const scorer = hg > st.lastScore[0] ? 0 : 1;
       for (const p of st.players) if (!p.gk) oneShot(p, p.side === scorer ? CELEBRATIONS[(p.i + hg + ag) % CELEBRATIONS.length] : 'Disappointed', 2.6);
       st.cheer = 3.5;
+      // the net bulges where the ball went in
+      const n = stadium.nets.find(q => Math.sign(q.x) === Math.sign(toX(bx)));
+      if (n) st.ripple = { net: n, z: clamp(toZ(by), -GOAL_W / 2, GOAL_W / 2), y: clamp(bz, 0.2, GOAL_H), t: 0 };
       opts.onGoal?.(scorer);
     }
     st.lastScore = [hg, ag];
+    st.cur = { bx, by, owner, players: st.players.map((p, i) => p.holder.visible ? [p.pos.x + W / 2, p.pos.z + H / 2, p.side, i] : null) };
     return { clock: a[1], hg, ag, owner: owner >= 0 ? st.roster[owner] : null, playhead: st.playhead, bx, by, bz, ballSpeed };
   }
 
@@ -559,6 +594,22 @@ export function createStadium3D(container, opts = {}) {
     camera.updateProjectionMatrix();
   }
 
+  // ---------------------------------------------------------------- goal net bulge
+  function animateNet(dt) {
+    const r = st.ripple; if (!r) return;
+    r.t += dt;
+    const mesh = r.net.back, pos = mesh.geometry.attributes.position, rest = mesh.userData.rest;
+    const amp = r.t < 1.6 ? Math.sin(Math.min(r.t * 9, Math.PI / 2)) * Math.exp(-r.t * 2.2) * 0.55 : 0;
+    for (let i = 0; i < pos.count; i++) {
+      const x = rest[i * 3], y = rest[i * 3 + 1], z = rest[i * 3 + 2];
+      const d = Math.hypot(z - r.z, y - r.y);
+      const k = amp * Math.exp(-d * d / 1.2) * (1 + 0.25 * Math.sin(r.t * 18 - d * 6));
+      pos.setXYZ(i, x + r.net.side * k, y, z);
+    }
+    pos.needsUpdate = true;
+    if (r.t >= 1.6) st.ripple = null;
+  }
+
   // ---------------------------------------------------------------- crowd animation (jumps after goals)
   function animateCrowd(dt, now) {
     const c = stadium.crowd; if (!c) return;
@@ -589,6 +640,7 @@ export function createStadium3D(container, opts = {}) {
       else { info = stepMatch(dt, now); if (info) { opts.onFrame?.(info); if ((now | 0) % 4 === 0) stadium.drawBoard(st.short[0], st.short[1], info.hg, info.ag, `${Math.min(info.clock >= 2700 ? 90 : 45, Math.floor(info.clock / 60) + 1)}'`); } }
     }
     animateCrowd(dt, now);
+    animateNet(dt);
     updateCamera(dt, info, now);
     renderer.render(scene, camera);
     st.fpsAcc += dt; st.fpsN++; if (st.fpsAcc >= 1) { st.fps = Math.round(st.fpsN / st.fpsAcc); st.fpsAcc = 0; st.fpsN = 0; }
@@ -600,6 +652,8 @@ export function createStadium3D(container, opts = {}) {
     setCamera(mode) { st.cam = mode; },
     get camera() { return st.cam; },
     get fps() { return st.fps; },
+    /** Current positions in pitch metres (for the tactical radar). */
+    snapshot() { return st.cur || null; },
     get failed() { return !!st.failed; },
     seek(t) { st.playhead = t; st.paused = true; },
     play(t) { st.playhead = t; st.paused = false; st.free = true; st.lastScore = null; st.lastOwner = -1; st.shownMoment.clear(); },

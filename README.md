@@ -37,6 +37,8 @@ Não precisa de instalar mais nada (o jogo não tem dependências externas; o mo
 - **Câmara lenta automática nos remates**: o remate, a defesa ou o golo são mostrados quase em tempo real, mesmo com o jogo rápido. A bola aparece maior quando a câmara está longe.
 - Quando a bola sai, entra na baliza ou é defendida para canto, faz o trajeto completo antes da reposição.
 - O público mexe-se: braços, saltos e acenos, e explode nos golos.
+- Balizas com rede a sério (telhado, rede inclinada e laterais), que abana quando a bola entra.
+- **Tática por cima do campo**: o botão Tática abre um painel sobre o jogo com táticas rápidas (Tudo ao ataque, Pressão alta, Equilibrado, Contra-ataque, Segurar o resultado) e todos os ajustes; o **radar** no canto mostra as posições de todos os jogadores.
 - O servidor continua a mandar em tudo: o 3D desenha exatamente as posições do motor de jogo, por isso todos os treinadores veem o mesmo lance.
 - Em computadores mais fracos ou telemóveis podes mudar para o **campo 2D** (botão 2D no jogo ou em *Opções*).
 - Depois de cada jornada, em **Jornada e resultados**, revês os golos em 3D.

@@ -38,8 +38,10 @@ register('jogo', {
       <div>
         <div class="stage" id="stage">
           <div class="scorebug"><span class="kit" style="background:${kits.home[0]}"></span><span>${esc(shortName(home))}</span><span class="score" id="sbScore">${m.hg} – ${m.ag}</span><span>${esc(shortName(away))}</span><span class="kit" style="background:${kits.away[0]}"></span><span class="clock" id="sbClock">${phaseLabel(m)}</span></div>
-          <div class="stage-tools">${speedSlider(true)}${prefView() === '3d' ? `<div class="seg" id="camSeg">${cams.map(([k, l]) => `<button class="${cam === k ? 'on' : ''}" data-act="cam" data-cam="${k}">${l}</button>`).join('')}</div>` : ''}<div class="seg">${[['3d', '3D'], ['2d', '2D']].map(([k, l]) => `<button class="${prefView() === k ? 'on' : ''}" data-act="live-view" data-v="${k}">${l}</button>`).join('')}</div></div>
+          <div class="stage-tools">${speedSlider(true)}${prefView() === '3d' ? `<div class="seg" id="camSeg">${cams.map(([k, l]) => `<button class="${cam === k ? 'on' : ''}" data-act="cam" data-cam="${k}">${l}</button>`).join('')}</div>` : ''}${prefView() === '3d' ? `<button class="btn small ghost" data-act="radar" title="Mostrar ou esconder o radar">Radar</button>` : ''}<div class="seg">${[['3d', '3D'], ['2d', '2D']].map(([k, l]) => `<button class="${prefView() === k ? 'on' : ''}" data-act="live-view" data-v="${k}">${l}</button>`).join('')}</div></div>
           <div class="owner-label" id="ownerLabel" hidden></div>
+          ${prefView() === '3d' && localStorage.getItem('rf14-radar') !== '0' ? '<canvas class="radar" id="radar" width="210" height="136" aria-label="Radar tático"></canvas>' : ''}
+          ${side ? `<button class="btn small tac-toggle" data-act="tac-panel">Tática</button><div class="tac-panel" id="tacPanel" hidden>${tacPanelHTML()}</div>` : ''}
           <div class="moment" id="moment"></div>
           <div id="stageOverlay"></div>
         </div>
@@ -54,6 +56,45 @@ register('jogo', {
   },
   mounted() { mount(); }
 });
+
+// ---------------------------------------------------------------- tactics over the pitch (while the match runs)
+const PRESETS = [
+  ['Tudo ao ataque', { mentality: 'Atacar', intensity: 'Alta', tempo: 'Rápido', line: 'Subida', pass: 'Direto', width: 'Largo', trap: false }],
+  ['Pressão alta', { mentality: 'Normal', intensity: 'Alta', tempo: 'Normal', line: 'Subida', pass: 'Curto', width: 'Normal', trap: true }],
+  ['Equilibrado', { mentality: 'Normal', intensity: 'Normal', tempo: 'Normal', line: 'Normal', pass: 'Misto', width: 'Normal', trap: false }],
+  ['Contra-ataque', { mentality: 'Defender', intensity: 'Normal', tempo: 'Rápido', line: 'Recuada', pass: 'Direto', width: 'Largo', trap: false }],
+  ['Segurar o resultado', { mentality: 'Defender', intensity: 'Baixa', tempo: 'Lento', line: 'Recuada', pass: 'Curto', width: 'Estreito', trap: false }]
+];
+function tacPanelHTML() {
+  const t = myClub(), x = t?.tactics || {};
+  const o = (id, list, v) => `<select id="${id}">${list.map(k => `<option ${k === v ? 'selected' : ''}>${k}</option>`).join('')}</select>`;
+  return `<div class="row between"><b>Tática ao vivo</b><button class="linkish" data-act="tac-panel">Fechar</button></div>
+    <div class="presets">${PRESETS.map(([l], i) => `<button class="btn small" data-act="tac-preset" data-i="${i}">${l}</button>`).join('')}</div>
+    <div class="fields"><label class="field"><span>Mentalidade</span>${o('tpM', ['Defender', 'Normal', 'Atacar'], t?.mentality)}</label><label class="field"><span>Intensidade</span>${o('tpI', ['Baixa', 'Normal', 'Alta'], t?.intensity)}</label>
+    <label class="field"><span>Ritmo</span>${o('tpT', ['Lento', 'Normal', 'Rápido'], x.tempo || 'Normal')}</label><label class="field"><span>Linha</span>${o('tpL', ['Recuada', 'Normal', 'Subida'], x.line || 'Normal')}</label>
+    <label class="field"><span>Passe</span>${o('tpP', ['Curto', 'Misto', 'Direto'], x.pass || 'Misto')}</label><label class="field"><span>Largura</span>${o('tpW', ['Estreito', 'Normal', 'Largo'], x.width || 'Normal')}</label></div>
+    <label class="check"><input type="checkbox" id="tpX" ${x.trap ? 'checked' : ''}> Armadilha de fora de jogo</label>
+    <button class="btn primary block" data-act="tac-apply">Aplicar já</button>`;
+}
+function drawRadar() {
+  const cv = document.getElementById('radar'); if (!cv || !L.view?.snapshot) return;
+  const s = L.view.snapshot(); if (!s) return;
+  const m = watched(); if (!m) return;
+  const k = matchKits(club(m.home), club(m.away));
+  const g = cv.getContext('2d'), Wc = cv.width, Hc = cv.height, sx = Wc / 105, sy = Hc / 68;
+  g.fillStyle = 'rgba(18,64,30,.82)'; g.fillRect(0, 0, Wc, Hc);
+  g.strokeStyle = 'rgba(255,255,255,.55)'; g.lineWidth = 1;
+  g.strokeRect(1, 1, Wc - 2, Hc - 2); g.beginPath(); g.moveTo(Wc / 2, 0); g.lineTo(Wc / 2, Hc); g.stroke();
+  g.beginPath(); g.arc(Wc / 2, Hc / 2, 9.15 * sx, 0, Math.PI * 2); g.stroke();
+  g.strokeRect(1, (34 - 20.16) * sy, 16.5 * sx, 40.32 * sy); g.strokeRect(Wc - 1 - 16.5 * sx, (34 - 20.16) * sy, 16.5 * sx, 40.32 * sy);
+  for (const p of s.players) {
+    if (!p) continue;
+    g.fillStyle = p[3] === 0 || p[3] === 11 ? (p[2] ? '#2bb673' : '#e9d23a') : k[p[2] ? 'away' : 'home'][0];
+    g.strokeStyle = 'rgba(0,0,0,.6)';
+    g.beginPath(); g.arc(p[0] * sx, p[1] * sy, p[3] === s.owner ? 5 : 3.6, 0, Math.PI * 2); g.fill(); g.stroke();
+  }
+  g.fillStyle = '#fff'; g.beginPath(); g.arc(s.bx * sx, s.by * sy, 2.4, 0, Math.PI * 2); g.fill();
+}
 
 function quickBoard() {
   const w = S.world;
@@ -191,6 +232,7 @@ function onFrame(f) {
     } else lab.hidden = true;
   }
   if (running) refreshEvents(m);
+  if (L.kind === '3d' && (L.radarTick = (L.radarTick || 0) + 1) % 2 === 0) drawRadar();
 }
 function showMoment(text, sub = '', goal = false) {
   const el = document.getElementById('moment'); if (!el) return;
@@ -226,6 +268,19 @@ function patch() {
 actions.cam = el => { localStorage.setItem('rf14-cam', el.dataset.cam); L.view?.setCamera?.(el.dataset.cam); document.querySelectorAll('#camSeg button').forEach(b => b.classList.toggle('on', b === el)); };
 actions['live-view'] = el => { localStorage.setItem('rf14-view', el.dataset.v); destroyView(); emit('rerender'); };
 actions.watch = el => { L.pick = el.dataset.id || null; destroyView(); L.matchId = null; emit('rerender'); };
+actions['tac-panel'] = () => { const p = document.getElementById('tacPanel'); if (p) { p.hidden = !p.hidden; if (!p.hidden) p.innerHTML = tacPanelHTML(); } };
+actions.radar = () => { const on = localStorage.getItem('rf14-radar') !== '0'; localStorage.setItem('rf14-radar', on ? '0' : '1'); const cv = document.getElementById('radar'); if (cv) cv.remove(); else { const c = document.createElement('canvas'); c.className = 'radar'; c.id = 'radar'; c.width = 210; c.height = 136; document.getElementById('stage')?.appendChild(c); } };
+actions['tac-preset'] = el => {
+  const v = PRESETS[Number(el.dataset.i)][1];
+  const set = (id, val) => { const e = document.getElementById(id); if (e) e.value = val; };
+  set('tpM', v.mentality); set('tpI', v.intensity); set('tpT', v.tempo); set('tpL', v.line); set('tpP', v.pass); set('tpW', v.width);
+  const c = document.getElementById('tpX'); if (c) c.checked = v.trap;
+  actions['tac-apply']();
+};
+actions['tac-apply'] = () => {
+  const v = id => document.getElementById(id)?.value;
+  run(() => post('live-tactics', { mentality: v('tpM'), intensity: v('tpI'), tempo: v('tpT'), line: v('tpL'), pass: v('tpP'), width: v('tpW'), trap: !!document.getElementById('tpX')?.checked }), 'Tática aplicada.').then(() => { const p = document.getElementById('tacPanel'); if (p) p.hidden = true; });
+};
 actions['half-go'] = () => run(() => post('live-continue', {}), 'Pronto para a 2.ª parte.');
 actions['live-tactics'] = () => {
   const v = id => document.getElementById(id)?.value;
