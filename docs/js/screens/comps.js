@@ -55,7 +55,7 @@ actions['hl-play'] = async el => {
     const m3 = use3d ? await import('../stadium3d.js') : null;
     if (seq !== replaySeq || !stage.isConnected) return;
     if (m3 && m3.webglAvailable()) {
-      replay = m3.createStadium3D(stage, { colors: kits, names: [it.homeName, it.awayName], keep: 99999, camera: 'perto', night: false });
+      replay = m3.createStadium3D(stage, { colors: kits, names: [it.homeName, it.awayName], keep: 99999, camera: 'perto', night: true });
       await replay.ready;
       if (seq !== replaySeq) return;
     } else {

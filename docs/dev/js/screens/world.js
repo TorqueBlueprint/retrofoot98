@@ -33,6 +33,7 @@ register('opcoes', {
       ${host ? `<form class="row" data-form="coach-add" style="margin-top:12px"><input name="name" required minlength="3" maxlength="24" placeholder="Nome do amigo" class="grow"><button class="btn" ${live || coaches.length >= 8 ? 'disabled' : ''}>Juntar amigo</button></form>` : ''}`) : '';
     return head('Opções', esc(w.name)) +
       `<div class="cols">${panel('Visualização dos jogos', `<div class="stack"><div class="seg">${[['3d', 'Estádio 3D'], ['2d', 'Campo 2D (mais leve)']].map(([k, l]) => `<button class="${view === k ? 'on' : ''}" data-act="view-mode" data-v="${k}">${l}</button>`).join('')}</div><p class="muted">O 3D precisa de uma placa gráfica razoável. Em computadores antigos ou telemóveis o 2D é mais fluido. Esta opção fica guardada neste navegador.</p>
+          <span class="muted">Qualidade do 3D</span><div class="seg">${[['alta', 'Alta'], ['media', 'Média'], ['baixa', 'Baixa']].map(([k, l]) => `<button class="${gfxNow() === k ? 'on' : ''}" data-act="gfx-mode" data-v="${k}">${l}</button>`).join('')}</div><p class="muted">Alta: sombras de contacto e brilho dos projetores. Baixa: sem efeitos, para PCs fracos e telemóveis.</p>
          <button class="btn small" data-act="tutorial-restart">Repetir o tutorial</button>
         <label class="check"><input type="checkbox" data-change="menu3d" ${localStorage.getItem('rf14-no3d') === '1' ? '' : 'checked'}> Estádio 3D no fundo do menu principal</label></div>`)}
       ${panel('Regras deste mundo', `<div class="stack">
@@ -44,6 +45,8 @@ register('opcoes', {
       ${panel('Mundo', `<dl class="kv"><dt>Tipo</dt><dd>${isLocal() ? 'Um jogador (neste PC)' : w.type === 'private' ? 'Online privado' : 'Online público'}</dd><dt>Época</dt><dd>${season(w)}</dd>${w.inviteCode ? `<dt>Código de convite</dt><dd>${esc(w.inviteCode)}</dd>` : ''}</dl><div class="row" style="margin-top:12px"><button class="btn" data-act="leave">Voltar ao menu principal</button>${host && (isLocal() || w.members.length === 1) ? '<button class="btn danger" data-act="delete-this">Apagar este mundo</button>' : ''}</div>`)}</div>`;
   }
 });
+function gfxNow() { try { return localStorage.getItem('rf14-gfx') || (/Mobi|Android|iPhone|iPad/i.test(navigator.userAgent) ? 'baixa' : 'alta'); } catch { return 'alta'; } }
+actions['gfx-mode'] = el => { try { localStorage.setItem('rf14-gfx', el.dataset.v); } catch { /* private mode */ } emit('rerender'); toast(`Qualidade do 3D: ${el.innerText}. Aplica-se no próximo jogo.`); };
 actions['view-mode'] = el => { localStorage.setItem('rf14-view', el.dataset.v); emit('rerender'); toast(el.dataset.v === '3d' ? 'Os jogos vão ser mostrados em 3D.' : 'Os jogos vão ser mostrados em 2D.'); };
 changes.menu3d = el => localStorage.setItem('rf14-no3d', el.checked ? '0' : '1');
 changes['opt-quick'] = el => run(() => post('options', { quick: el.checked }), el.checked ? 'Modo rápido ativado.' : 'Modo normal ativado.');

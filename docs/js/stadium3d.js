@@ -7,6 +7,12 @@ import * as THREE from '../vendor/three/three.module.min.js';
 import { GLTFLoader } from '../vendor/three/GLTFLoader.js';
 import { clone as cloneSkinned } from '../vendor/three/SkeletonUtils.js';
 import { mergeGeometries } from '../vendor/three/BufferGeometryUtils.js';
+import { EffectComposer } from '../vendor/three/jsm/postprocessing/EffectComposer.js';
+import { RenderPass } from '../vendor/three/jsm/postprocessing/RenderPass.js';
+import { ShaderPass } from '../vendor/three/jsm/postprocessing/ShaderPass.js';
+import { UnrealBloomPass } from '../vendor/three/jsm/postprocessing/UnrealBloomPass.js';
+import { GTAOPass } from '../vendor/three/jsm/postprocessing/GTAOPass.js';
+import { OutputPass } from '../vendor/three/jsm/postprocessing/OutputPass.js';
 
 const W = 105, H = 68, IDX0 = 8;
 const GOAL_W = 7.32, GOAL_H = 2.44;
@@ -227,13 +233,25 @@ function ballTexture() {
 // ---------------------------------------------------------------- stadium geometry
 function buildStadium(scene, renderer, opts) {
   const night = !!opts.night;
-  const sky = night ? 0x0d1626 : 0x9cc1e4;
+  const sky = night ? 0x070c16 : 0x9cc1e4;
   scene.background = new THREE.Color(sky);
-  scene.fog = new THREE.Fog(sky, 150, 330);
-  const hemi = new THREE.HemisphereLight(night ? 0xbfd4ff : 0xeef4ff, 0x2c3a22, night ? 0.7 : 1.05); scene.add(hemi);
-  const sun = new THREE.DirectionalLight(night ? 0xf2f4ff : 0xfff1dc, night ? 1.5 : 1.9);
-  sun.position.set(night ? 20 : -40, 75, night ? 30 : 45); sun.castShadow = true;
-  sun.shadow.mapSize.set(opts.lowSpec ? 1024 : 2048, opts.lowSpec ? 1024 : 2048);
+  scene.fog = new THREE.Fog(sky, night ? 170 : 150, night ? 380 : 330);
+  if (night) {
+    // night sky: deep blue above, a warm haze near the horizon lit by the floodlights
+    const skyMat = new THREE.ShaderMaterial({ side: THREE.BackSide, depthWrite: false, fog: false, uniforms: {},
+      vertexShader: 'varying vec3 vP; void main(){ vP = normalize(position); gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0); }',
+      fragmentShader: 'varying vec3 vP; void main(){ float h = clamp(vP.y, 0.0, 1.0); vec3 top = vec3(0.012, 0.02, 0.05), mid = vec3(0.05, 0.07, 0.12), glow = vec3(0.32, 0.27, 0.2); vec3 c = mix(glow, mid, smoothstep(0.0, 0.12, h)); c = mix(c, top, smoothstep(0.12, 0.6, h)); gl_FragColor = vec4(c, 1.0); }' });
+    const dome = new THREE.Mesh(new THREE.SphereGeometry(420, 32, 16), skyMat); dome.renderOrder = -1; scene.add(dome);
+  }
+  const hemi = new THREE.HemisphereLight(night ? 0xc4d4ff : 0xeef4ff, night ? 0x24331c : 0x2c3a22, night ? 0.75 : 1.05); scene.add(hemi);
+  if (night) {
+    // fill light from the opposite stand: no side of the stadium falls into darkness
+    const fill = new THREE.DirectionalLight(0xe6ecff, 0.9); fill.position.set(-20, 55, 60); scene.add(fill);
+  }
+  // key light (casts the sharp shadow): at night it stands for the main-stand floodlights
+  const sun = new THREE.DirectionalLight(night ? 0xf4f6ff : 0xfff1dc, night ? 2.1 : 1.9);
+  sun.position.set(night ? 18 : -40, night ? 70 : 75, night ? -48 : 45); sun.castShadow = true;
+  sun.shadow.mapSize.set(opts.lowSpec ? 1024 : opts.gfx === 'alta' ? 4096 : 2048, opts.lowSpec ? 1024 : opts.gfx === 'alta' ? 4096 : 2048);
   Object.assign(sun.shadow.camera, { left: -62, right: 62, top: 42, bottom: -42, near: 10, far: 200 });
   sun.shadow.bias = -0.0004; sun.shadow.normalBias = 0.03;
   scene.add(sun);
@@ -357,11 +375,24 @@ function buildStadium(scene, renderer, opts) {
   // floodlight towers
   const steel = new THREE.MeshStandardMaterial({ color: 0x9aa3ad, metalness: 0.6, roughness: 0.4 });
   const lamp = new THREE.MeshBasicMaterial({ color: night ? 0xffffff : 0xf4f6ff });
+  const towers = [];
+  const haloTex = (() => { const c = document.createElement('canvas'); c.width = c.height = 128; const g = c.getContext('2d'); const gr = g.createRadialGradient(64, 64, 0, 64, 64, 64); gr.addColorStop(0, 'rgba(255,255,255,1)'); gr.addColorStop(0.25, 'rgba(255,248,230,0.55)'); gr.addColorStop(1, 'rgba(255,240,210,0)'); g.fillStyle = gr; g.fillRect(0, 0, 128, 128); const t = new THREE.CanvasTexture(c); t.colorSpace = THREE.SRGBColorSpace; return t; })();
+  const frameMat = new THREE.MeshStandardMaterial({ color: 0x2a2f36, metalness: 0.5, roughness: 0.5 });
+  const bulb = new THREE.MeshBasicMaterial({ color: night ? new THREE.Color(4, 3.9, 3.6) : new THREE.Color(0.95, 0.96, 1), toneMapped: !night });
   for (const [a, b] of [[1, 1], [1, -1], [-1, 1], [-1, -1]]) {
     const x = a * (W / 2 + 22), z = b * (H / 2 + 22);
-    const p = new THREE.Mesh(new THREE.CylinderGeometry(0.5, 0.8, 42, 8), steel); p.position.set(x, 21, z); scene.add(p);
-    const head = new THREE.Mesh(new THREE.BoxGeometry(8, 4, 0.6), lamp); head.position.set(x, 43, z); head.lookAt(0, 0, 0); scene.add(head);
-    if (night) { const l = new THREE.SpotLight(0xffffff, 900, 220, 0.75, 0.6, 1.3); l.position.set(x, 43, z); l.target.position.set(0, 0, 0); scene.add(l); scene.add(l.target); }
+    towers.push(new THREE.Vector3(x, 43, z));
+    const p = new THREE.Mesh(new THREE.CylinderGeometry(0.5, 0.8, 42, 8), steel); p.position.set(x, 21, z); p.castShadow = true; scene.add(p);
+    // lamp head: a frame with a 4 × 6 grid of floodlights, tilted down towards the centre spot
+    const head = new THREE.Group(); head.position.set(x, 43, z); head.lookAt(0, 0, 0); scene.add(head);
+    const back = new THREE.Mesh(new THREE.BoxGeometry(9, 4.6, 0.5), frameMat); back.position.z = -0.3; head.add(back);
+    const lampG = new THREE.CircleGeometry(0.42, 16);
+    for (let r = 0; r < 4; r++) for (let c = 0; c < 6; c++) { const m = new THREE.Mesh(lampG, bulb); m.position.set(-3.6 + c * 1.44, -1.6 + r * 1.07, 0.01); head.add(m); }
+    if (night) {
+      const halo = new THREE.Sprite(new THREE.SpriteMaterial({ map: haloTex, color: 0xfff4dd, transparent: true, opacity: 0.75, blending: THREE.AdditiveBlending, depthWrite: false, fog: false }));
+      halo.scale.set(26, 18, 1); halo.position.set(x, 43, z); scene.add(halo);
+      const l = new THREE.SpotLight(0xfff8ee, 1700, 280, 0.95, 0.65, 1.2); l.position.set(x * 0.97, 42, z * 0.96); // a little in front of the lamp frame l.target.position.set(-a * 8, 0, -b * 6); scene.add(l); scene.add(l.target);
+    }
   }
   // scoreboard above the away end
   const sb = document.createElement('canvas'); sb.width = 512; sb.height = 160;
@@ -379,7 +410,7 @@ function buildStadium(scene, renderer, opts) {
     sbt.needsUpdate = true;
   };
   drawBoard('CASA', 'FORA', 0, 0, '');
-  return { crowd: { IM, uniforms: crowdU }, drawBoard, sun, nets };
+  return { crowd: { IM, uniforms: crowdU }, drawBoard, sun, nets, towers };
 }
 
 // ---------------------------------------------------------------- the 3D view
@@ -392,16 +423,54 @@ function buildStadium(scene, renderer, opts) {
 export function createStadium3D(container, opts = {}) {
   // only phones get the cheaper settings: on a PC the image is rendered at full screen resolution, with anti-aliasing
   const lowSpec = /Mobi|Android|iPhone|iPad/i.test(navigator.userAgent);
+  // V14.4: graphics quality — alta (ambient occlusion + glow), media (glow), baixa (none); phones start on baixa
+  let gfx = 'alta'; try { gfx = localStorage.getItem('rf14-gfx') || (lowSpec ? 'baixa' : 'alta'); } catch { gfx = lowSpec ? 'baixa' : 'alta'; }
+  if (!['alta', 'media', 'baixa'].includes(gfx)) gfx = 'alta';
+  opts = { ...opts, night: opts.night ?? true, gfx };
   const renderer = new THREE.WebGLRenderer({ antialias: true, powerPreference: 'high-performance' });
   renderer.setPixelRatio(Math.min(Math.max(window.devicePixelRatio || 1, lowSpec ? 1 : 1.25), lowSpec ? 1.5 : 2));
   renderer.shadowMap.enabled = true; renderer.shadowMap.type = THREE.PCFSoftShadowMap;
-  renderer.toneMapping = THREE.ACESFilmicToneMapping; renderer.toneMappingExposure = opts.night ? 1.0 : 1.05;
+  renderer.toneMapping = THREE.ACESFilmicToneMapping; renderer.toneMappingExposure = opts.night ? 1.12 : 1.05;
   renderer.domElement.className = 'rf3d-canvas';
   container.appendChild(renderer.domElement);
   const scene = new THREE.Scene();
   const camera = new THREE.PerspectiveCamera(32, 16 / 9, 0.5, 600);
   const colors = opts.colors || { home: ['#d93a2f', '#ffffff'], away: ['#2f6fd9', '#ffffff'] };
   const stadium = buildStadium(scene, renderer, { ...opts, lowSpec, homeKit: colors.home[0], awayKit: colors.away[0] });
+  window.__rf3dDebug = () => ({ composer, renderer, camera, scene, size: renderer.getSize(new THREE.Vector2()), pr: renderer.getPixelRatio(), rt: composer ? [composer.renderTarget1.width, composer.renderTarget1.height] : null, canvas: [renderer.domElement.width, renderer.domElement.height] });
+  // post-processing: TV-style picture (contact shadows, floodlight glow, broadcast colour)
+  let composer = null, gtao = null;
+  if (gfx !== 'baixa') {
+    // high-precision picture with anti-aliasing when the graphics card supports it (falls back gracefully)
+    const gl = renderer.getContext(), ext = n => !!gl.getExtension(n);
+    const half = ext('EXT_color_buffer_half_float') || ext('EXT_color_buffer_float');
+    const rt = new THREE.WebGLRenderTarget(16, 16, { type: half ? THREE.HalfFloatType : THREE.UnsignedByteType, samples: half ? 4 : 0 });
+    composer = new EffectComposer(renderer, rt);
+    composer.addPass(new RenderPass(scene, camera));
+    // safety: no pixel brighter than the floodlights and no invalid value (they would spread as black blocks in the glow)
+    composer.addPass(new ShaderPass({ uniforms: { tDiffuse: { value: null } },
+      vertexShader: 'varying vec2 vUv; void main(){ vUv = uv; gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0); }',
+      fragmentShader: 'uniform sampler2D tDiffuse; varying vec2 vUv; void main(){ vec4 c = texture2D(tDiffuse, vUv); vec3 v = c.rgb; if (any(isnan(v)) || any(isinf(v))) v = vec3(0.0); gl_FragColor = vec4(clamp(v, 0.0, 24.0), c.a); }' }));
+    if (gfx === 'alta' && half) {
+      gtao = new GTAOPass(scene, camera, 16, 16);
+      gtao.updateGtaoMaterial({ radius: 0.55, distanceExponent: 1.4, thickness: 1.2, scale: 1.0, samples: 12, distanceFallOff: 1.0 });
+      gtao.updatePdMaterial({ lumaPhi: 10, depthPhi: 2, normalPhi: 3, radius: 6, rings: 2, samples: 12 });
+      gtao.blendIntensity = 0.85;
+      composer.addPass(gtao);
+    }
+    let POST = window.__rfPost || 'bgo'; try { POST = localStorage.getItem('rf14-post') || POST; } catch { /* ignore */ } // test hook: which passes (b bloom, g grade, o output)
+    if (POST.includes('b') && half) composer.addPass(new UnrealBloomPass(new THREE.Vector2(256, 256), opts.night ? 0.42 : 0.18, 0.55, opts.night ? 0.92 : 0.98));
+    if (POST.includes('g')) composer.addPass(new ShaderPass({
+      uniforms: { tDiffuse: { value: null }, uSat: { value: 1.1 }, uCon: { value: 1.08 }, uVig: { value: 0.22 } },
+      vertexShader: 'varying vec2 vUv; void main(){ vUv = uv; gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0); }',
+      fragmentShader: `uniform sampler2D tDiffuse; uniform float uSat, uCon, uVig; varying vec2 vUv;
+        void main(){ vec4 c = texture2D(tDiffuse, vUv); vec3 col = c.rgb; float l = dot(col, vec3(0.2126, 0.7152, 0.0722));
+          col = mix(vec3(l), col, uSat); col = max(vec3(0.0), (col - 0.18) * uCon + 0.18);
+          float d = distance(vUv, vec2(0.5)); col *= mix(1.0, 1.0 - uVig, smoothstep(0.42, 0.85, d));
+          gl_FragColor = vec4(col, c.a); }`
+    }));
+    if (POST.includes('o')) composer.addPass(new OutputPass());
+  }
 
   const st = {
     frames: [], roster: [], moments: [], hz: 15, playhead: null, alive: true, last: performance.now(), phase: 'first',
@@ -410,6 +479,36 @@ export function createStadium3D(container, opts = {}) {
     names: opts.names || ['Casa', 'Fora'], short: opts.short || ['CAS', 'FOR'], fps: 0, fpsAcc: 0, fpsN: 0, paused: false, free: false
   };
   const DELAY = 2.2; // buffer: lets the view slow down around shots and still catch up
+
+  // night matches: every player casts four faint shadows, one from each floodlight tower (one instanced mesh, cheap)
+  let multiShadow = null;
+  if (opts.night && stadium.towers?.length) {
+    const c = document.createElement('canvas'); c.width = 64; c.height = 128; const g = c.getContext('2d');
+    const gr = g.createLinearGradient(0, 128, 0, 0); gr.addColorStop(0, 'rgba(0,0,0,0.9)'); gr.addColorStop(1, 'rgba(0,0,0,0)');
+    g.fillStyle = gr; g.beginPath(); g.ellipse(32, 64, 24, 62, 0, 0, Math.PI * 2); g.fill();
+    const tex = new THREE.CanvasTexture(c);
+    const geo = new THREE.PlaneGeometry(1, 1); geo.rotateX(-Math.PI / 2); geo.translate(0, 0, -0.5); // grows from the feet away from the light
+    const mat = new THREE.MeshBasicMaterial({ map: tex, transparent: true, opacity: 0.2, depthWrite: false, color: 0x000000, polygonOffset: true, polygonOffsetFactor: -2 });
+    multiShadow = new THREE.InstancedMesh(geo, mat, 25 * 4); multiShadow.count = 0; multiShadow.frustumCulled = false; multiShadow.renderOrder = 1; scene.add(multiShadow);
+  }
+  const shM = new THREE.Matrix4(), shQ = new THREE.Quaternion(), shS = new THREE.Vector3(), shP = new THREE.Vector3(), shUp = new THREE.Vector3(0, 1, 0);
+  function updateShadows() {
+    if (!multiShadow) return;
+    let n = 0;
+    const each = h => {
+      if (!h.visible) return;
+      for (const t of stadium.towers) {
+        const dx = h.position.x - t.x, dz = h.position.z - t.z, d = Math.hypot(dx, dz) || 1;
+        const len = clamp(1.85 * d / (t.y - 1.85), 1.2, 6);
+        shQ.setFromAxisAngle(shUp, Math.atan2(-dx, -dz));
+        shM.compose(shP.set(h.position.x, 0.025, h.position.z), shQ, shS.set(0.75, 1, len));
+        multiShadow.setMatrixAt(n++, shM);
+      }
+    };
+    for (const p of st.players) each(p.holder);
+    for (const o of st.officials) each(o.holder);
+    multiShadow.count = n; multiShadow.instanceMatrix.needsUpdate = true;
+  }
 
   // ball + shadow blob
   const ball = new THREE.Mesh(new THREE.SphereGeometry(0.11, 20, 14), new THREE.MeshStandardMaterial({ map: ballTexture(), roughness: 0.45 }));
@@ -898,6 +997,7 @@ export function createStadium3D(container, opts = {}) {
     const w = container.clientWidth || 800, h = container.clientHeight || Math.round(w * 9 / 16);
     if (renderer.domElement.width !== Math.round(w * renderer.getPixelRatio()) || renderer.domElement.height !== Math.round(h * renderer.getPixelRatio())) {
       renderer.setSize(w, h, false); camera.aspect = w / h; camera.updateProjectionMatrix();
+      if (composer) { composer.setPixelRatio(renderer.getPixelRatio()); composer.setSize(w, h); }
     }
   }
   function loop(now) {
@@ -913,10 +1013,11 @@ export function createStadium3D(container, opts = {}) {
       if (opts.demo) stepDemo(dt, now);
       else { info = stepMatch(dt, now); if (info && (now | 0) % 4 === 0) stadium.drawBoard(st.short[0], st.short[1], info.hg, info.ag, clockText(info.clock, info.second)); }
     }
+    updateShadows();
     animateCrowd(dt, now);
     animateNet(dt);
     updateCamera(dt, info, now);
-    renderer.render(scene, camera);
+    if (composer) composer.render(dt); else renderer.render(scene, camera);
     // labels (names, cards) are placed after the camera moved, so they sit exactly on the picture just drawn
     if (st.ready && !opts.demo && info) opts.onFrame?.(info);
     st.fpsAcc += dt; st.fpsN++; if (st.fpsAcc >= 1) { st.fps = Math.round(st.fpsN / st.fpsAcc); st.fpsAcc = 0; st.fpsN = 0; }
@@ -941,6 +1042,7 @@ export function createStadium3D(container, opts = {}) {
     project(x, y, z = 2.3) { const v = new THREE.Vector3(toX(x), z, toZ(y)).project(camera); const r = renderer.domElement.getBoundingClientRect(); return { x: (v.x + 1) / 2 * r.width, y: (1 - v.y) / 2 * r.height, visible: v.z < 1 }; },
     destroy() {
       st.alive = false; cancelAnimationFrame(raf);
+      composer?.dispose?.(); gtao?.dispose?.();
       scene.traverse(o => { if (o.geometry) o.geometry.dispose(); });
       renderer.dispose(); renderer.domElement.remove();
     }
