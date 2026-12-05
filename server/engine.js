@@ -753,7 +753,7 @@ function foul(e, d, c) {
   else if (card) {
     d.yc++;
     if (d.yc >= 2) sendOff(e, d, `Segundo amarelo para ${d.nm} — expulso!`);
-    else event(e, 'card', `Cartão amarelo para ${d.nm} (falta sobre ${c.nm}).`, d.s, d);
+    else event(e, 'card', `Cartão amarelo para ${d.nm} (falta sobre ${c.nm}).`, d.s, d, false, 'card');
   }
   if (rnd(e) < 0.035 && !c.inj) e.pendingInjury = e.players.indexOf(c);
   setRestart(e, inBox ? 'penalty' : 'freekick', c.s, c.x, c.y);
@@ -762,7 +762,7 @@ function foul(e, d, c) {
 
 function sendOff(e, p, text) {
   p.off = true; p.vx = p.vy = 0;
-  event(e, 'red', text, p.s, p);
+  event(e, 'red', text, p.s, p, false, 'red');
   if (e.ball.own === e.players.indexOf(p)) e.ball.own = -1;
 }
 

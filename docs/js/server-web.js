@@ -1572,7 +1572,7 @@ function foul(e, d, c) {
   else if (card) {
     d.yc++;
     if (d.yc >= 2) sendOff(e, d, `Segundo amarelo para ${d.nm} — expulso!`);
-    else event(e, 'card', `Cartão amarelo para ${d.nm} (falta sobre ${c.nm}).`, d.s, d);
+    else event(e, 'card', `Cartão amarelo para ${d.nm} (falta sobre ${c.nm}).`, d.s, d, false, 'card');
   }
   if (rnd(e) < 0.035 && !c.inj) e.pendingInjury = e.players.indexOf(c);
   setRestart(e, inBox ? 'penalty' : 'freekick', c.s, c.x, c.y);
@@ -1581,7 +1581,7 @@ function foul(e, d, c) {
 
 function sendOff(e, p, text) {
   p.off = true; p.vx = p.vy = 0;
-  event(e, 'red', text, p.s, p);
+  event(e, 'red', text, p.s, p, false, 'red');
   if (e.ball.own === e.players.indexOf(p)) e.ball.own = -1;
 }
 
@@ -2958,7 +2958,7 @@ function openRound(w) {
 
 function add(m, type, text, side, player) {
   const minute = m.eng && (m.phase === 'first' || m.phase === 'second' || m.phase === 'injury') ? engine.minuteLabel(m.eng) : m.minute;
-  m.events.push({ minute, tick: m.eng?.tick, type, text, side, playerId: player?.id || null });
+  m.events.push({ minute, tick: m.eng?.tick, type, text, side, playerId: player?.id || null, res: type === 'injury' ? 'injury' : undefined });
   if (m.events.length > 80) m.events.shift();
 }
 

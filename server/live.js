@@ -89,7 +89,7 @@ function openRound(w) {
 
 function add(m, type, text, side, player) {
   const minute = m.eng && (m.phase === 'first' || m.phase === 'second' || m.phase === 'injury') ? engine.minuteLabel(m.eng) : m.minute;
-  m.events.push({ minute, tick: m.eng?.tick, type, text, side, playerId: player?.id || null });
+  m.events.push({ minute, tick: m.eng?.tick, type, text, side, playerId: player?.id || null, res: type === 'injury' ? 'injury' : undefined });
   if (m.events.length > 80) m.events.shift();
 }
 
