@@ -769,6 +769,7 @@ export function createStadium3D(container, opts = {}) {
 
   return {
     push, latestTick, ready: playersReady,
+    get canvas() { return renderer.domElement; },
     setCamera(mode) { st.cam = mode; },
     get camera() { return st.cam; },
     get fps() { return st.fps; },

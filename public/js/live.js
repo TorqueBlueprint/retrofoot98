@@ -38,13 +38,13 @@ register('jogo', {
       <div>
         <div class="stage" id="stage">
           <div class="scorebug"><span class="kit" style="background:${kits.home[0]}"></span><span>${esc(shortName(home))}</span><span class="score" id="sbScore">${m.hg} – ${m.ag}</span><span>${esc(shortName(away))}</span><span class="kit" style="background:${kits.away[0]}"></span><span class="clock" id="sbClock">${phaseLabel(m)}</span></div>
-          <div class="stage-tools">${speedSlider(true)}${prefView() === '3d' ? `<div class="seg" id="camSeg">${cams.map(([k, l]) => `<button class="${cam === k ? 'on' : ''}" data-act="cam" data-cam="${k}">${l}</button>`).join('')}</div>` : ''}${prefView() === '3d' ? `<button class="btn small ghost" data-act="radar" title="Mostrar ou esconder o radar">Radar</button>` : ''}<div class="seg">${[['3d', '3D'], ['2d', '2D']].map(([k, l]) => `<button class="${prefView() === k ? 'on' : ''}" data-act="live-view" data-v="${k}">${l}</button>`).join('')}</div></div>
           <div class="owner-label" id="ownerLabel" hidden></div>
           ${prefView() === '3d' && localStorage.getItem('rf14-radar') !== '0' ? '<canvas class="radar" id="radar" width="210" height="136" aria-label="Radar tático"></canvas>' : ''}
           ${side ? `<button class="btn small tac-toggle" data-act="tac-panel">Tática</button><div class="tac-panel" id="tacPanel" hidden>${tacPanelHTML()}</div>` : ''}
           <div class="moment" id="moment"></div>
           <div id="stageOverlay"></div>
         </div>
+        <div class="stage-tools">${speedSlider(true)}${prefView() === '3d' ? `<div class="seg" id="camSeg">${cams.map(([k, l]) => `<button class="${cam === k ? 'on' : ''}" data-act="cam" data-cam="${k}">${l}</button>`).join('')}</div>` : ''}${prefView() === '3d' ? `<button class="btn small ghost" data-act="radar" title="Mostrar ou esconder o radar">Radar</button>` : ''}<div class="seg">${[['3d', '3D'], ['2d', '2D']].map(([k, l]) => `<button class="${prefView() === k ? 'on' : ''}" data-act="live-view" data-v="${k}">${l}</button>`).join('')}</div></div>
         <div class="ticker"><span class="dotlive"></span><span id="ticker">${esc(home.name)} – ${esc(away.name)} · ${m.cup ? esc(S.world.live.cupStage || 'Taça') : `${m.division}.ª Divisão`}${m.derby ? ' · dérbi' : ''}</span></div>
         ${panel('Resultados ao vivo', `<div class="scores" id="liveScores">${scoresHTML(false)}</div>`, `<span class="muted" id="liveProgress">${progress()}</span>`)}
       </div>
@@ -165,7 +165,7 @@ async function mount() {
   const m = watched(); if (!m || S.world.quick) { ensureTimer(); return; }
   const stage = document.getElementById('stage'); if (!stage) return;
   const want = prefView();
-  if (L.view && L.matchId === m.id && L.kind === want && stage.contains(L.view.canvas || stage.querySelector('canvas'))) return;
+  if (L.view && L.matchId === m.id && L.kind === want && L.view.canvas && stage.contains(L.view.canvas)) return;
   destroyView();
   if (L.matchId !== m.id) { L.since = 0; L.shownScore = null; L.evKey = ''; L.shownTick = 0; }
   L.matchId = m.id; L.since = 0;
