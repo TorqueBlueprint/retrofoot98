@@ -153,37 +153,103 @@ function lookOf(id) {
 }
 
 // ---------------------------------------------------------------- textures drawn on canvas
-function pitchTexture(renderer) {
-  const PX = 20, M = 6; // 20 px per metre, 6 m of grass around the lines
+// V14.4 · grass: base colour with wear and crisp 12 cm lines (the mowing stripes are added in the shader, so
+// they change with the camera like on TV), plus a tiling blade texture for close-ups
+function pitchTexture(renderer, lowSpec) {
+  const PX = lowSpec ? 12 : 24, M = 6; // pixels per metre, 6 m of grass around the lines
   const cw = (W + 2 * M) * PX, ch = (H + 2 * M) * PX;
   const cv = document.createElement('canvas'); cv.width = cw; cv.height = ch;
   const g = cv.getContext('2d');
   const X = x => (x + M) * PX, Y = y => (y + M) * PX;
-  g.fillStyle = '#3c7f35'; g.fillRect(0, 0, cw, ch);
-  const stripes = 18;
-  for (let i = 0; i < stripes; i++) { g.fillStyle = i % 2 ? '#428a3a' : '#3a7a33'; g.fillRect(X(i * W / stripes), 0, W / stripes * PX + 1, ch); }
-  // subtle noise so the grass is not flat
-  const img = g.getImageData(0, 0, cw, ch), d = img.data;
-  for (let i = 0; i < d.length; i += 4) { const n = (Math.random() - 0.5) * 14; d[i] += n; d[i + 1] += n; d[i + 2] += n * 0.6; }
-  g.putImageData(img, 0, 0);
-  g.strokeStyle = 'rgba(245,248,240,.95)'; g.lineWidth = 0.12 * PX; g.lineCap = 'round';
-  g.strokeRect(X(0), Y(0), W * PX, H * PX);
-  g.beginPath(); g.moveTo(X(W / 2), Y(0)); g.lineTo(X(W / 2), Y(H)); g.stroke();
-  g.beginPath(); g.arc(X(W / 2), Y(H / 2), 9.15 * PX, 0, Math.PI * 2); g.stroke();
-  const dot = (x, y) => { g.fillStyle = 'rgba(245,248,240,.95)'; g.beginPath(); g.arc(X(x), Y(y), 0.22 * PX, 0, Math.PI * 2); g.fill(); };
-  dot(W / 2, H / 2);
-  for (const right of [false, true]) {
-    const sx = right ? W - 16.5 : 0, gx = right ? W - 5.5 : 0;
-    g.strokeRect(X(sx), Y(H / 2 - 20.16), 16.5 * PX, 40.32 * PX);
-    g.strokeRect(X(gx), Y(H / 2 - 9.16), 5.5 * PX, 18.32 * PX);
-    dot(right ? W - 11 : 11, H / 2);
-    g.beginPath(); g.arc(X(right ? W - 11 : 11), Y(H / 2), 9.15 * PX, right ? Math.PI * 0.705 : -Math.PI * 0.295, right ? Math.PI * 1.295 : Math.PI * 0.295); g.stroke();
+  g.fillStyle = '#3d8136'; g.fillRect(0, 0, cw, ch);
+  // large soft patches of slightly different green (real pitches are never one flat colour)
+  for (let i = 0; i < 70; i++) {
+    const x = Math.random() * cw, y = Math.random() * ch, r = (4 + Math.random() * 10) * PX;
+    const gr = g.createRadialGradient(x, y, 0, x, y, r); const lt = Math.random() < 0.5;
+    gr.addColorStop(0, lt ? 'rgba(90,150,70,0.16)' : 'rgba(30,70,30,0.16)'); gr.addColorStop(1, 'rgba(0,0,0,0)');
+    g.fillStyle = gr; g.fillRect(x - r, y - r, 2 * r, 2 * r);
   }
-  for (const [cx, cy, a0] of [[0, 0, 0], [W, 0, Math.PI / 2], [W, H, Math.PI], [0, H, -Math.PI / 2]]) { g.beginPath(); g.arc(X(cx), Y(cy), PX, a0, a0 + Math.PI / 2); g.stroke(); }
+  // wear: worn, sandy grass where play concentrates (goal mouths, penalty spots, centre, linesmen's runs)
+  const wear = (x, y, rx, ry, a) => {
+    for (let k = 0; k < 26; k++) {
+      const px = X(x + (Math.random() - 0.5) * rx * 1.6), py = Y(y + (Math.random() - 0.5) * ry * 1.6), r = (0.6 + Math.random() * 1.6) * PX;
+      const gr = g.createRadialGradient(px, py, 0, px, py, r);
+      gr.addColorStop(0, `rgba(104,106,70,${a * 0.6 * (0.5 + Math.random() * 0.5)})`); gr.addColorStop(1, 'rgba(104,106,70,0)');
+      g.fillStyle = gr; g.fillRect(px - r, py - r, 2 * r, 2 * r);
+    }
+  };
+  for (const gx of [0, W]) { const d = gx ? -1 : 1; wear(gx + d * 2.2, H / 2, 3.5, 6, 0.55); wear(gx + d * 11, H / 2, 1.6, 1.6, 0.5); wear(gx + d * 5, H / 2, 4, 9, 0.18); }
+  wear(W / 2, H / 2, 3, 3, 0.18);
+  for (const [x0, y] of [[W * 0.25, -0.8], [W * 0.75, H + 0.8]]) for (let x = x0 - W * 0.22; x < x0 + W * 0.22; x += 6) wear(x, y, 5, 0.8, 0.22);
+  // fine noise so the grass is not flat
+  const img = g.getImageData(0, 0, cw, ch), d = img.data;
+  for (let i = 0; i < d.length; i += 4) { const n = (Math.random() - 0.5) * 16; d[i] += n * 0.8; d[i + 1] += n; d[i + 2] += n * 0.5; }
+  g.putImageData(img, 0, 0);
+  // lines: 12 cm wide, bright paint with a soft edge
+  const paint = 'rgba(246,248,242,0.97)';
+  const lines = (w, col) => {
+    g.strokeStyle = col; g.lineWidth = w; g.lineCap = 'butt'; g.lineJoin = 'miter';
+    g.strokeRect(X(0), Y(0), W * PX, H * PX);
+    g.beginPath(); g.moveTo(X(W / 2), Y(0)); g.lineTo(X(W / 2), Y(H)); g.stroke();
+    g.beginPath(); g.arc(X(W / 2), Y(H / 2), 9.15 * PX, 0, Math.PI * 2); g.stroke();
+    for (const right of [false, true]) {
+      const sx = right ? W - 16.5 : 0, gx = right ? W - 5.5 : 0;
+      g.strokeRect(X(sx), Y(H / 2 - 20.16), 16.5 * PX, 40.32 * PX);
+      g.strokeRect(X(gx), Y(H / 2 - 9.16), 5.5 * PX, 18.32 * PX);
+      g.beginPath(); g.arc(X(right ? W - 11 : 11), Y(H / 2), 9.15 * PX, right ? Math.PI * 0.705 : -Math.PI * 0.295, right ? Math.PI * 1.295 : Math.PI * 0.295); g.stroke();
+    }
+    for (const [cx, cy, a0] of [[0, 0, 0], [W, 0, Math.PI / 2], [W, H, Math.PI], [0, H, -Math.PI / 2]]) { g.beginPath(); g.arc(X(cx), Y(cy), PX, a0, a0 + Math.PI / 2); g.stroke(); }
+  };
+  lines(0.12 * PX + 2, 'rgba(230,236,226,0.25)'); // soft edge
+  lines(0.12 * PX, paint);
+  const dot = (x, y, r) => { g.fillStyle = paint; g.beginPath(); g.arc(X(x), Y(y), r * PX, 0, Math.PI * 2); g.fill(); };
+  dot(W / 2, H / 2, 0.15); dot(11, H / 2, 0.11); dot(W - 11, H / 2, 0.11);
   const tex = new THREE.CanvasTexture(cv);
   tex.colorSpace = THREE.SRGBColorSpace;
-  tex.anisotropy = Math.min(8, renderer.capabilities.getMaxAnisotropy());
+  tex.anisotropy = Math.min(16, renderer.capabilities.getMaxAnisotropy());
   return { tex, size: [W + 2 * M, H + 2 * M] };
+}
+// tiling texture of grass blades (seen in close-ups), seamless
+function bladeTexture(renderer) {
+  const S = 256, cv = document.createElement('canvas'); cv.width = cv.height = S;
+  const g = cv.getContext('2d'); g.fillStyle = 'rgb(128,128,128)'; g.fillRect(0, 0, S, S);
+  for (let i = 0; i < 2600; i++) {
+    const x = Math.random() * S, y = Math.random() * S, len = 3 + Math.random() * 7, v = 90 + Math.random() * 90;
+    g.strokeStyle = `rgba(${v},${v},${v},0.55)`; g.lineWidth = 1;
+    const ang = -Math.PI / 2 + (Math.random() - 0.5) * 0.9;
+    for (const ox of [-S, 0, S]) for (const oy of [-S, 0, S]) { g.beginPath(); g.moveTo(x + ox, y + oy); g.lineTo(x + ox + Math.cos(ang) * len, y + oy + Math.sin(ang) * len); g.stroke(); }
+  }
+  const t = new THREE.CanvasTexture(cv); t.wrapS = t.wrapT = THREE.RepeatWrapping; t.anisotropy = Math.min(16, renderer.capabilities.getMaxAnisotropy());
+  return t;
+}
+/** Grass material: mowing stripes that flip with the viewing side (like on TV) + blade detail up close. */
+function grassMaterial(map, blades, opts = {}) {
+  const m = new THREE.MeshStandardMaterial({ map, color: opts.color ?? 0xffffff, roughness: 0.92 });
+  m.onBeforeCompile = sh => {
+    sh.uniforms.bladeMap = { value: blades };
+    sh.vertexShader = 'varying vec3 vWPos;\n' + sh.vertexShader.replace('#include <worldpos_vertex>', '#include <worldpos_vertex>\n  vWPos = (modelMatrix * vec4(transformed, 1.0)).xyz;');
+    sh.fragmentShader = 'uniform sampler2D bladeMap;\nvarying vec3 vWPos;\n' + sh.fragmentShader.replace('#include <map_fragment>', `#include <map_fragment>
+      {
+        vec3 c = diffuseColor.rgb;
+        float isLine = smoothstep(0.42, 0.62, min(c.r, c.b));
+        // mowing: 18 bands across the length of the pitch; which bands look light depends on where you look from
+        float bw = ${(W / 18).toFixed(4)};
+        float u = (vWPos.x + ${(W / 2).toFixed(2)}) / bw;
+        float sgn = mod(floor(u), 2.0) * 2.0 - 1.0;
+        vec3 V = normalize(cameraPosition - vWPos);
+        float look = clamp(V.x * 1.6, -1.0, 1.0);
+        float f = fract(u), soft = smoothstep(0.0, 0.035, f) * smoothstep(1.0, 0.965, f);
+        float stripe = 1.0 + sgn * (0.075 + 0.085 * look) * mix(0.35, 1.0, soft);
+        // blade detail: strongest close to the camera
+        float dist = length(cameraPosition - vWPos);
+        float det = texture2D(bladeMap, vWPos.xz * 0.55).r;
+        float near = 1.0 - smoothstep(18.0, 70.0, dist);
+        float detail = 1.0 + (det - 0.5) * mix(0.18, 0.55, near);
+        diffuseColor.rgb = mix(c * stripe * detail, c, isLine);
+      }`);
+  };
+  m.customProgramCacheKey = () => 'grass-v1';
+  return m;
 }
 function boardTexture(texts) {
   const cv = document.createElement('canvas'); cv.width = 2048; cv.height = 64;
@@ -257,10 +323,11 @@ function buildStadium(scene, renderer, opts) {
   scene.add(sun);
 
   // grass beyond the pitch and the pitch itself
-  const apron = new THREE.Mesh(new THREE.PlaneGeometry(190, 150), new THREE.MeshStandardMaterial({ color: 0x356f2f, roughness: 1 }));
+  const blades = bladeTexture(renderer);
+  const apron = new THREE.Mesh(new THREE.PlaneGeometry(190, 150), grassMaterial(null, blades, { color: 0x377232 }));
   apron.rotation.x = -Math.PI / 2; apron.position.y = -0.02; apron.receiveShadow = true; scene.add(apron);
-  const pt = pitchTexture(renderer);
-  const pitch = new THREE.Mesh(new THREE.PlaneGeometry(pt.size[0], pt.size[1]), new THREE.MeshStandardMaterial({ map: pt.tex, roughness: 0.95 }));
+  const pt = pitchTexture(renderer, opts.lowSpec);
+  const pitch = new THREE.Mesh(new THREE.PlaneGeometry(pt.size[0], pt.size[1]), grassMaterial(pt.tex, blades));
   pitch.rotation.x = -Math.PI / 2; pitch.receiveShadow = true; scene.add(pitch);
 
   // goals

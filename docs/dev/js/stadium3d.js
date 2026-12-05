@@ -174,12 +174,12 @@ function pitchTexture(renderer, lowSpec) {
     for (let k = 0; k < 26; k++) {
       const px = X(x + (Math.random() - 0.5) * rx * 1.6), py = Y(y + (Math.random() - 0.5) * ry * 1.6), r = (0.6 + Math.random() * 1.6) * PX;
       const gr = g.createRadialGradient(px, py, 0, px, py, r);
-      gr.addColorStop(0, `rgba(122,104,62,${a * (0.5 + Math.random() * 0.5)})`); gr.addColorStop(1, 'rgba(122,104,62,0)');
+      gr.addColorStop(0, `rgba(104,106,70,${a * 0.6 * (0.5 + Math.random() * 0.5)})`); gr.addColorStop(1, 'rgba(104,106,70,0)');
       g.fillStyle = gr; g.fillRect(px - r, py - r, 2 * r, 2 * r);
     }
   };
   for (const gx of [0, W]) { const d = gx ? -1 : 1; wear(gx + d * 2.2, H / 2, 3.5, 6, 0.55); wear(gx + d * 11, H / 2, 1.6, 1.6, 0.5); wear(gx + d * 5, H / 2, 4, 9, 0.18); }
-  wear(W / 2, H / 2, 3, 3, 0.3);
+  wear(W / 2, H / 2, 3, 3, 0.18);
   for (const [x0, y] of [[W * 0.25, -0.8], [W * 0.75, H + 0.8]]) for (let x = x0 - W * 0.22; x < x0 + W * 0.22; x += 6) wear(x, y, 5, 0.8, 0.22);
   // fine noise so the grass is not flat
   const img = g.getImageData(0, 0, cw, ch), d = img.data;
@@ -239,7 +239,7 @@ function grassMaterial(map, blades, opts = {}) {
         vec3 V = normalize(cameraPosition - vWPos);
         float look = clamp(V.x * 1.6, -1.0, 1.0);
         float f = fract(u), soft = smoothstep(0.0, 0.035, f) * smoothstep(1.0, 0.965, f);
-        float stripe = 1.0 + sgn * (0.055 + 0.075 * look) * mix(0.35, 1.0, soft);
+        float stripe = 1.0 + sgn * (0.075 + 0.085 * look) * mix(0.35, 1.0, soft);
         // blade detail: strongest close to the camera
         float dist = length(cameraPosition - vWPos);
         float det = texture2D(bladeMap, vWPos.xz * 0.55).r;
