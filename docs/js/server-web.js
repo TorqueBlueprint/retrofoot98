@@ -899,7 +899,7 @@ function makeTac(t) {
 }
 function makePlayer(e, side, slot, pl, num, ins) {
   return {
-    ins: { run: ins?.run | 0, mark: !!ins?.mark, shoot: ins?.shoot | 0, stay: !!ins?.stay },
+    ins: { run: ins?.run | 0, mark: !!ins?.mark, shoot: ins?.shoot | 0, stay: !!ins?.stay, mx: clamp(ins?.mx | 0, -2, 2), my: clamp(ins?.my | 0, -2, 2) },
     id: pl.id, nm: shortName(pl.name), s: side, k: slot.k, pos: slot.pos, role: slot.role, sx: slot.x, sy: slot.y,
     x: 0, y: 0, vx: 0, vy: 0, en: clamp((pl.fitness ?? 100) / 100, 0.5, 1), yc: 0, off: false, inj: false,
     cd: 0, tk: 0, run: 0, rx: 0, ry: 0, num, a: attrsOf(pl)
@@ -981,6 +981,9 @@ function shapeTarget(e, p, ballF, ballFY, inPoss, offLine) {
     if (p.ins?.run > 0 && p.pos !== 'D') tx += 0.04;
     const spread = t.width === 'Largo' ? 1.38 : t.width === 'Estreito' ? 0.95 : 1.2;
     ty = 0.5 + (p.sy - 0.5) * spread + (ballFY - 0.5) * 0.18;
+    // tactic-board arrows (CM 03/04): forward/back and to the sides when the team has the ball
+    if (p.ins?.mx) tx += p.ins.mx * 0.07;
+    if (p.ins?.my) ty += p.ins.my * 0.1;
     tx = Math.min(tx, Math.max(offLine - 0.01, ballF - 0.02));
   } else {
     const wing = p.role === 'W';            // wingers track back into midfield
@@ -3670,8 +3673,10 @@ function setAdvanced(t, body) {
       if (!ids.has(pid) || !v) continue;
       const run = Math.max(-1, Math.min(1, Number(v.run) | 0)), shoot = Math.max(-1, Math.min(1, Number(v.shoot) | 0));
       const mark = !!v.mark && markers < 2, stay = !!v.stay;
+      // V14.4: CM 03/04 arrows — where the player moves when the team has the ball (steps: forward/back, left/right)
+      const mx = Math.max(-2, Math.min(2, Math.round(Number(v.mx) || 0))), my = Math.max(-2, Math.min(2, Math.round(Number(v.my) || 0)));
       if (mark) markers++;
-      if (run || shoot || mark || stay) ins[pid] = { run: stay ? Math.min(0, run) : run, shoot, mark, stay };
+      if (run || shoot || mark || stay || mx || my) ins[pid] = { run: stay ? Math.min(0, run) : run, shoot, mark, stay, mx, my };
     }
     t.instructions = ins;
   }
