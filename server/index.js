@@ -173,7 +173,7 @@ function drawCareerClubs(w) {
 }
 const cleanName = (raw, min = 3, max = 24) => { const name = String(raw || '').trim().replace(/\s+/g, ' '); if (name.length < min || name.length > max || !/^[-\p{L}\p{N}_ .']+$/u.test(name)) fail(400, `Nome: ${min} a ${max} letras, números ou espaços.`); return name; };
 
-const WORLD_ROUTES = 'stream|revision|live-frames|live-frame|club|tactics|ready|staff|training|offers|respond|loan-buy|live-continue|live-sub|live-tactics|captain|physio|listing|career|auction|clause|academy|youth|scout|stadium|sponsor|contract|chat|highlights|quick|options|coach-add|coach-remove|delete|free-agent|release';
+const WORLD_ROUTES = 'stream|revision|live-frames|live-frame|club|tactics|ready|staff|training|offers|respond|loan-buy|live-continue|live-sub|live-tactics|live-skip|captain|physio|listing|career|auction|clause|academy|youth|scout|stadium|sponsor|contract|chat|highlights|quick|options|coach-add|coach-remove|delete|free-agent|release';
 
 async function api(req, res, url) {
   rateLimit(req);
@@ -324,6 +324,14 @@ async function api(req, res, url) {
   }
 
   // ---- live match
+  // V15: "Saltar" — the coach has no match to play (or his is over): the matches without human coaches run to the end fast
+  if (act === 'live-skip') {
+    if (w.stage !== 'live' || !w.live) fail(409, 'Não há partida em curso.');
+    const mm = game.member(w, u.id), own = mm?.clubId ? live.ownMatch(w, mm.clubId) : null;
+    if (own && own.phase !== 'finished') fail(409, 'O teu jogo ainda está a decorrer.');
+    live.skipRound(w);
+    return ok();
+  }
   if (['live-continue', 'live-sub', 'live-tactics'].includes(act)) {
     if (w.stage !== 'live') fail(409, 'Não há partida em curso.');
     const mm = game.member(w, u.id), match = mm?.clubId ? live.ownMatch(w, mm.clubId) : null;

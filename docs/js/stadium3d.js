@@ -1296,8 +1296,20 @@ export function createStadium3D(container, opts = {}) {
     destroy() {
       st.alive = false; cancelAnimationFrame(raf);
       composer?.dispose?.(); gtao?.dispose?.();
-      scene.traverse(o => { if (o.geometry) o.geometry.dispose(); });
-      renderer.dispose(); renderer.domElement.remove();
+      // free the GPU memory now (the pitch alone is a ~2800 px texture). Each match has its own renderer, so the
+      // shared player model is simply uploaded again by the next one.
+      const mats = new Set();
+      scene.traverse(o => {
+        if (o.geometry && !o.isSkinnedMesh) o.geometry.dispose();
+        for (const m of [].concat(o.material || [])) mats.add(m);
+      });
+      for (const m of mats) {
+        for (const k in m) { const v = m[k]; if (v && v.isTexture) v.dispose(); }
+        for (const u of Object.values(m.userData?.look || {})) if (u?.value?.isTexture) u.value.dispose();
+        m.dispose();
+      }
+      if (scene.background?.isTexture) scene.background.dispose();
+      renderer.dispose(); renderer.forceContextLoss?.(); renderer.domElement.remove();
     }
   };
 }

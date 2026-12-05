@@ -235,6 +235,8 @@ document.addEventListener('pointermove', e => {
   a.nx = clampN(px, 7, 93); a.ny = clampN(py, 7, 84); // inside the pitch, never in the own goal area (that is the goalkeeper's)
   a.dot.style.left = a.nx + '%'; a.dot.style.top = a.ny + '%'; a.dot.classList.add('dragging');
 });
+// a cancelled touch (system gesture, call…) drops the drag instead of leaving it stuck to the finger
+document.addEventListener('pointercancel', () => { if (arrowDrag) { arrowDrag = null; redrawArrows(); } });
 document.addEventListener('pointerup', () => {
   const a = arrowDrag; if (!a) return; arrowDrag = null;
   const d = tacDraft();

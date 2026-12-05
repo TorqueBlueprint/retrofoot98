@@ -15,6 +15,9 @@ const watched = () => { const own = ownMatch(); const id = L.pick || own?.id; re
 const sideOf = m => m.home === myClub()?.id ? 'home' : m.away === myClub()?.id ? 'away' : null;
 const phaseLabel = m => m.phase === 'halftime' ? 'Intervalo' : m.phase === 'injury' ? 'Assistência' : m.phase === 'finished' ? 'Final' : `${Math.max(1, m.minute)}'`;
 const progress = () => { const ms = S.world.live?.matches || []; return `${ms.filter(m => m.phase === 'finished').length} de ${ms.length} jogos terminados`; };
+// V15: "Saltar" — the coach has nothing to play (no match this round, or his is over): the other matches run to the end fast
+const canSkip = () => { const own = ownMatch(), human = id => S.world.members?.some(x => x.clubId === id); return (!own || own.phase === 'finished') && (S.world.live?.matches || []).some(m => m.phase !== 'finished' && !human(m.home) && !human(m.away)); };
+const skipBtn = () => canSkip() ? `<button class="btn small ${L.skipping ? 'ghost' : 'primary'}" data-act="live-skip" id="skipBtn" ${L.skipping ? 'disabled' : ''}>${L.skipping ? 'A saltar…' : 'Saltar para o fim ⏭'}</button>` : '';
 const prefView = () => localStorage.getItem('rf14-view') || '3d';
 
 function destroyView() { L.view?.destroy(); L.view = null; L.kind = null; }
@@ -22,7 +25,7 @@ function stopLive() { clearInterval(L.timer); L.timer = null; destroyView(); L.m
 on('leave', stopLive);
 on('world', ({ prev, next }) => { if (S.screen === 'jogo' && prev.actingAs !== next.actingAs) { L.pick = null; destroyView(); L.matchId = null; emit('rerender'); } });
 on('live', () => { if (S.screen === 'jogo') patch(); });
-on('stage', ({ to }) => { if (to !== 'live') stopLive(); });
+on('stage', ({ to }) => { if (to !== 'live') { stopLive(); L.skipping = false; L.pick = null; } });
 
 // ---------------------------------------------------------------- screen
 register('jogo', {
@@ -31,7 +34,7 @@ register('jogo', {
     const w = S.world;
     if (w.quick || w.live?.quick) return quickBoard();
     const m = watched();
-    if (!m) return `<div class="page-head"><div><h1>${w.live?.cupName ? esc(w.live.cupName) : `Jornada ${w.round + 1}`}</h1><p>O teu clube não joga nesta ronda. Escolhe um jogo para ver.</p></div></div>${panel('Resultados ao vivo', `<div class="scores" id="liveScores">${scoresHTML(true)}</div>`)}`;
+    if (!m) return `<div class="page-head"><div><h1>${w.live?.cupName ? esc(w.live.cupName) : `Jornada ${w.round + 1}`}</h1><p>O teu clube não joga nesta ronda. Carrega em <b>Ver</b> para assistir a um jogo, ou salta para os resultados finais.</p></div><div class="row" id="skipBox">${skipBtn()}</div></div>${panel('Resultados ao vivo', `<div class="scores" id="liveScores">${scoresHTML(true)}</div>`)}`;
     const home = club(m.home), away = club(m.away), kits = matchKits(home, away);
     const side = sideOf(m);
     const cams = [['tv', 'TV'], ['alto', 'Alto'], ['baliza', 'Baliza'], ['perto', 'Perto']];
@@ -52,7 +55,7 @@ register('jogo', {
         ${liveTabsHTML(m)}
       </div>
       <div>
-        ${side ? panel('Banco do treinador', `<div id="controls">${controlsHTML(m, side)}</div>`) : `<div class="notice">Estás a ver ${esc(home.name)} – ${esc(away.name)}. ${ownMatch() ? '<button class="linkish" data-act="watch" data-id="">Voltar ao teu jogo</button>' : ''}</div>`}
+        ${side ? panel('Banco do treinador', `<div id="controls">${controlsHTML(m, side)}</div>`) : `<div class="notice">Estás a ver ${esc(home.name)} – ${esc(away.name)}. <button class="linkish" data-act="watch" data-id="">${ownMatch() ? 'Voltar ao teu jogo' : 'Voltar à lista de jogos'}</button><div class="row" id="skipBox" style="margin-top:8px">${skipBtn()}</div></div>`}
         ${panel('Relato', `<div class="events" id="events">${eventsHTML(m)}</div>`)}
       </div></div>`;
   },
@@ -111,14 +114,40 @@ function quickBoard() {
   return `<div class="page-head"><div><h1>${w.live?.cupName ? `${esc(w.live.cupName)} · ${esc(w.live.cupStage || '')}` : `Jornada ${w.round + 1}`}</h1><p>Modo rápido: os resultados vão caindo em segundos.</p></div><span class="tag amber" id="liveProgress">${progress()}</span></div>${panel('Resultados', `<div class="scores" id="liveScores">${scoresHTML(false)}</div>`)}`;
 }
 function scoresHTML(withWatch) {
-  const w = S.world, me = myClub()?.id, ms = w.live?.matches || [];
+  const w = S.world, ms = w.live?.matches || [];
   const groups = w.live?.cup ? [[w.live.cupName, ms]] : [1, 2, 3, 4].map(d => [`${d}.ª Divisão`, ms.filter(m => m.division === d)]);
+  return groups.map(([title, list]) => list.length ? `<h5>${esc(title)}</h5>${list.map(m => scoreRow(m, withWatch)).join('')}` : '').join('');
+}
+// the live score (the one on screen follows the picture, the others the server) and whether it just changed
+function shownScore(m) {
   const ownId = L.view && L.matchId;
-  return groups.map(([title, list]) => list.length ? `<h5>${esc(title)}</h5>${list.map(m => {
-    const shown = ownId === m.id && L.shownScore && m.phase !== 'finished' ? L.shownScore : [m.hg, m.ag];
-    const key = shown.join(':'), flash = L.seen[m.id] !== undefined && L.seen[m.id] !== key; L.seen[m.id] = key;
-    return `<div class="sc ${[m.home, m.away].includes(me) ? 'mine' : ''} ${flash ? 'flash' : ''}"><span>${esc(clubName(m.home))}</span><b>${shown[0]} – ${shown[1]}${m.pens ? ` <small>(${m.pens.home}-${m.pens.away} gp)</small>` : ''}</b><span>${esc(clubName(m.away))}</span><small>${S.world.quick ? phaseLabel(m) : withWatch || m.id !== ownId ? `<button class="linkish" data-act="watch" data-id="${m.id}">${phaseLabel(m)}</button>` : phaseLabel(m)}</small></div>`;
-  }).join('')}` : '').join('');
+  const shown = ownId === m.id && L.shownScore && m.phase !== 'finished' ? L.shownScore : [m.hg, m.ag];
+  const key = shown.join(':'), flash = L.seen[m.id] !== undefined && L.seen[m.id] !== key; L.seen[m.id] = key;
+  return { text: `${shown[0]} – ${shown[1]}${m.pens ? ` <small>(${m.pens.home}-${m.pens.away} gp)</small>` : ''}`, flash };
+}
+// V15: an explicit "Ver" button (not the minute), never for a finished match or the one already on screen
+function watchCell(m, withWatch) {
+  const ownId = L.view && L.matchId, onScreen = m.id === watched()?.id;
+  if (S.world.quick || m.phase === 'finished') return '';
+  if (onScreen) return ' <span class="tag">a ver</span>';
+  return withWatch || m.id !== ownId ? ` <button class="btn tiny ghost" data-act="watch" data-id="${m.id}" title="Ver este jogo">▶ Ver</button>` : '';
+}
+function scoreRow(m, withWatch) {
+  const me = myClub()?.id, sc = shownScore(m);
+  return `<div class="sc ${[m.home, m.away].includes(me) ? 'mine' : ''} ${sc.flash ? 'flash' : ''}" data-mid="${m.id}" data-w="${esc(watchCell(m, withWatch))}"><span>${esc(clubName(m.home))}</span><b class="sc-s">${sc.text}</b><span>${esc(clubName(m.away))}</span><small><span class="sc-p">${phaseLabel(m)}</span><span class="sc-w">${watchCell(m, withWatch)}</span></small></div>`;
+}
+// updates the list in place: only the texts change, so a "Ver" button is never swapped while it is being clicked
+function patchScores(box, withWatch) {
+  const ms = S.world.live?.matches || [];
+  const rows = box.querySelectorAll('.sc[data-mid]');
+  if (rows.length !== ms.length || [...rows].some((r, i) => !ms.find(m => m.id === r.dataset.mid))) { box.innerHTML = scoresHTML(withWatch); return; }
+  for (const r of rows) {
+    const m = ms.find(x => x.id === r.dataset.mid), sc = shownScore(m);
+    const s = r.querySelector('.sc-s'); if (s.innerHTML !== sc.text) s.innerHTML = sc.text;
+    const p = r.querySelector('.sc-p'), ph = phaseLabel(m); if (p.textContent !== ph) p.textContent = ph;
+    const wc = watchCell(m, withWatch); if (r.dataset.w !== wc) { r.dataset.w = wc; r.querySelector('.sc-w').innerHTML = wc; }
+    if (sc.flash) { r.classList.remove('flash'); void r.offsetWidth; r.classList.add('flash'); }
+  }
 }
 function statsHTML(m) {
   const row = (label, a, b, fmt = v => v) => { const t = (+a || 0) + (+b || 0), lp = t ? Math.max(4, Math.round(a / t * 100)) : 50; const k = matchKits(club(m.home), club(m.away)); return `<div class="statrow"><span>${fmt(a || 0)}</span><span class="lbl">${label}</span><span>${fmt(b || 0)}</span><div class="bars"><i style="width:${lp}%;background:${k.home[0]}"></i><i style="width:${100 - lp}%;background:${k.away[0]}"></i></div></div>`; };
@@ -191,7 +220,7 @@ function eventsHTML(m) {
 }
 function controlsHTML(m, side) {
   const c = curTac();
-  if (m.phase === 'finished') return `<p><b>Fim do teu jogo: ${m.hg} – ${m.ag}.</b></p><p class="muted">Quando os outros jogos acabarem, voltas à preparação da próxima jornada. <span id="liveWait">${progress()}</span></p>`;
+  if (m.phase === 'finished') return `<p><b>Fim do teu jogo: ${m.hg} – ${m.ag}.</b></p><p class="muted">Quando os outros jogos acabarem, voltas à preparação da próxima jornada. <span id="liveWait">${progress()}</span></p><div class="row" id="skipBox">${skipBtn()}</div>`;
   const o = (list, v) => list.map(k => `<option ${k === v ? 'selected' : ''}>${k}</option>`).join('');
   const sel = (id, list, v) => `<select id="${id}" data-change="live-tac">${o(list, v)}</select>`;
   const club_ = club(m[side]), ids = m.lineups[side], off = new Set(m.sentOff || []), used = new Set(m.subbedOut || []);
@@ -334,7 +363,9 @@ function onFrame(f) {
   if (lab) {
     // the name sits above the head of the player with the ball (not above the ball) and goes the moment he plays it
     const snap = L.kind === '3d' ? L.view?.snapshot?.() : null, q = snap && snap.owner >= 0 ? snap.players[snap.owner] : null;
-    if (L.kind === '3d' && f.owner && q && L.view?.project) {
+    // V15: hidden as soon as the ball leaves his feet (a pass or a shot), not when the next player gets it
+    const atFeet = q && Math.hypot(snap.bx - q[0], snap.by - q[1]) < 1.8;
+    if (L.kind === '3d' && f.owner && q && atFeet && L.view?.project) {
       const p = L.view.project(q[0], q[1], 2.35);
       lab.hidden = !p.visible; lab.style.left = p.x + 'px'; lab.style.top = p.y + 'px';
       // the yellow card shows next to the name (only here or on a clicked player, not floating all the time)
@@ -411,8 +442,9 @@ function refreshEvents(m) {
 function patch() {
   const w = S.world; if (!w?.live) return;
   const scores = document.getElementById('liveScores');
-  if (scores) scores.innerHTML = scoresHTML(!watched());
+  if (scores) patchScores(scores, !watched());
   const pr = document.getElementById('liveProgress'); if (pr) pr.textContent = progress();
+  const sk = document.getElementById('skipBox'); if (sk) { const h = skipBtn(); if (sk.dataset.h !== h) { sk.dataset.h = h; sk.innerHTML = h; } }
   const m = watched(); if (!m) return;
   const st = document.getElementById('stats'); if (st) st.innerHTML = statsHTML(m);
   const lp = document.getElementById('livePlayers'); if (lp && !lp.closest('[hidden]')) lp.innerHTML = playersHTML(m);
@@ -448,6 +480,7 @@ changes['live-tac'] = el => {
   const key = Object.keys(TAC_IDS).find(k => TAC_IDS[k].includes(el.id));
   if (key) sendTac({ [key]: el.value });
 };
+actions['live-skip'] = () => { if (L.skipping) return; L.skipping = true; const sk = document.getElementById('skipBox'); if (sk) sk.innerHTML = skipBtn(); run(() => post('live-skip', {}), 'A saltar para os resultados finais…').then(r => { if (r === undefined) { L.skipping = false; const b = document.getElementById('skipBox'); if (b) b.innerHTML = skipBtn(); } }); };
 actions['half-go'] = () => run(() => post('live-continue', {}), 'Pronto para a 2.ª parte.');
 changes['sub-out'] = el => { L.subOut = el.value; const m = watched(), side = m && sideOf(m); if (side) { L.struct = structOf(m, side); document.getElementById('controls').innerHTML = controlsHTML(m, side); } };
 actions['live-sub'] = () => {

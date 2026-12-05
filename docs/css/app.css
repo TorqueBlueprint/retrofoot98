@@ -69,6 +69,7 @@ p { margin: 0 0 0.6em; }
 .btn.ghost { background: transparent; }
 .btn.danger { border-color: #7a2e25; color: #ffb3a6; }
 .btn.small { font-size: var(--step-0); padding: 5px 10px; min-height: 30px; }
+.btn.tiny { font-size: 12px; padding: 1px 7px; min-height: 22px; margin-left: 4px; }
 .btn.big { font-size: var(--step-2); padding: 12px 22px; }
 .btn.block { width: 100%; }
 .linkish { background: none; border: 0; color: var(--amber); padding: 0; cursor: pointer; font: inherit; text-decoration: underline; text-underline-offset: 3px; }
@@ -284,11 +285,12 @@ tr.sel td { background: rgba(255, 180, 0, 0.16); }
 .statrow .bars { grid-column: 1 / -1; display: flex; height: 5px; border-radius: 3px; overflow: hidden; background: var(--line); }
 .statrow .bars i { display: block; height: 100%; }
 .scores { display: grid; gap: 2px; }
-.scores .sc { display: grid; grid-template-columns: 1fr 58px 1fr 40px; gap: 6px; padding: 4px 6px; font-size: var(--step--1); border-radius: 3px; }
+.scores .sc { display: grid; grid-template-columns: 1fr 58px 1fr auto; align-items: center; gap: 6px; padding: 4px 6px; font-size: var(--step--1); border-radius: 3px; }
 .scores .sc b { text-align: center; font-family: var(--head); font-size: var(--step-0); }
 .scores .sc span:nth-child(3) { text-align: left; }
 .scores .sc span:first-child { text-align: right; }
-.scores .sc small { color: var(--dim); text-align: right; }
+.scores .sc small { color: var(--dim); text-align: right; white-space: nowrap; min-width: 40px; }
+.scores .sc .sc-s, .scores .sc .sc-p { text-align: inherit; }
 .scores .sc.mine { background: rgba(255, 180, 0, 0.1); }
 .scores .sc.flash { animation: flash 1.6s; }
 @keyframes flash { 0%, 40% { background: rgba(255, 180, 0, 0.45); } }

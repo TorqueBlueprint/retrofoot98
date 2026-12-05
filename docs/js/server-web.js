@@ -2562,7 +2562,7 @@ function drawCareerClubs(w) {
 }
 const cleanName = (raw, min = 3, max = 24) => { const name = String(raw || '').trim().replace(/\s+/g, ' '); if (name.length < min || name.length > max || !/^[-\p{L}\p{N}_ .']+$/u.test(name)) fail(400, `Nome: ${min} a ${max} letras, números ou espaços.`); return name; };
 
-const WORLD_ROUTES = 'stream|revision|live-frames|live-frame|club|tactics|ready|staff|training|offers|respond|loan-buy|live-continue|live-sub|live-tactics|captain|physio|listing|career|auction|clause|academy|youth|scout|stadium|sponsor|contract|chat|highlights|quick|options|coach-add|coach-remove|delete|free-agent|release';
+const WORLD_ROUTES = 'stream|revision|live-frames|live-frame|club|tactics|ready|staff|training|offers|respond|loan-buy|live-continue|live-sub|live-tactics|live-skip|captain|physio|listing|career|auction|clause|academy|youth|scout|stadium|sponsor|contract|chat|highlights|quick|options|coach-add|coach-remove|delete|free-agent|release';
 
 async function api(req, res, url) {
   rateLimit(req);
@@ -2713,6 +2713,14 @@ async function api(req, res, url) {
   }
 
   // ---- live match
+  // V15: "Saltar" — the coach has no match to play (or his is over): the matches without human coaches run to the end fast
+  if (act === 'live-skip') {
+    if (w.stage !== 'live' || !w.live) fail(409, 'Não há partida em curso.');
+    const mm = game.member(w, u.id), own = mm?.clubId ? live.ownMatch(w, mm.clubId) : null;
+    if (own && own.phase !== 'finished') fail(409, 'O teu jogo ainda está a decorrer.');
+    live.skipRound(w);
+    return ok();
+  }
   if (['live-continue', 'live-sub', 'live-tactics'].includes(act)) {
     if (w.stage !== 'live') fail(409, 'Não há partida em curso.');
     const mm = game.member(w, u.id), match = mm?.clubId ? live.ownMatch(w, mm.clubId) : null;
@@ -3250,7 +3258,7 @@ function tick(w, now = Date.now()) {
   const hold = !w.quick && now < (w.live.startedAt || 0) + Number(process.env.MATCH_KICKOFF_HOLD_MS ?? 3000);
   for (const m of w.live.matches) {
     if (m.phase === 'finished') continue;
-    if (hold) { if (m.eng) m.eng.wall = now; continue; }
+    if (hold && !w.live.skip) { if (m.eng) m.eng.wall = now; continue; }
     ensureEliteState(w, m);
     const e = m.eng;
     const paused = handlePauses(m, now);
@@ -3260,8 +3268,34 @@ function tick(w, now = Date.now()) {
     if (n > 60) { n = 60; e.acc = 0; }
     for (let i = 0; i < n && (m.phase === 'first' || m.phase === 'second'); i++) changed = runTick(w, m, now) || changed;
   }
+  if (w.live.skip) changed = fastForward(w, now) || changed;
   const completed = w.live.matches.every(m => m.phase === 'finished');
   return { changed, completed };
+}
+
+/** V15 "Saltar": play the matches without human coaches to the end, a slice of time per loop so the server keeps answering. */
+function skipRound(w) { if (w.live) w.live.skip = true; }
+function fastForward(w, now, budgetMs = 35) {
+  const fast = w.live.matches.filter(m => m.phase !== 'finished' && humans(w, m).length === 0);
+  if (!fast.length) return false;
+  const until = Date.now() + budgetMs;
+  let progressed = true;
+  while (progressed && Date.now() < until) {
+    progressed = false;
+    for (const m of fast) {
+      if (m.phase === 'finished') continue;
+      if (Date.now() >= until) break;
+      ensureEliteState(w, m);
+      if (m.phase === 'halftime' || m.phase === 'injury') {
+        // no coach to wait for: the pause ends at once
+        if (handlePauses(m, Infinity) === false) { m.phase = m.phase === 'halftime' || m.eng?.half === 2 ? 'second' : 'first'; m.halfDeadline = null; m.pauseDeadline = null; m.pausedSide = null; }
+      }
+      for (let i = 0; i < 100 && (m.phase === 'first' || m.phase === 'second'); i++) runTick(w, m, now);
+      if (m.eng) { m.eng.wall = now; m.eng.acc = 0; }
+      progressed = true;
+    }
+  }
+  return true;
 }
 
 function results(w) {
@@ -3295,7 +3329,7 @@ function framesSince(m, since, w) {
 }
 function clearFrames(w) { for (const m of w.live?.matches || []) frameStore.delete(m.id); }
 
-module.exports = { speedFor, SPEEDS, openRound, tick, stepMatch, results, ownMatch, ownSide, applySub, halfContinue, tacticalChange, publicMatch, framesSince, clearFrames, speed };
+module.exports = { speedFor, SPEEDS, openRound, tick, skipRound, stepMatch, results, ownMatch, ownSide, applySub, halfContinue, tacticalChange, publicMatch, framesSince, clearFrames, speed };
 
 },
 "server/market.js": function (module, exports, require, __dirname, __filename) {
