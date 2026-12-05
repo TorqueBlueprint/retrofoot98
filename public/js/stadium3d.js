@@ -911,12 +911,14 @@ export function createStadium3D(container, opts = {}) {
     resize();
     if (st.ready) {
       if (opts.demo) stepDemo(dt, now);
-      else { info = stepMatch(dt, now); if (info) { opts.onFrame?.(info); if ((now | 0) % 4 === 0) stadium.drawBoard(st.short[0], st.short[1], info.hg, info.ag, clockText(info.clock, info.second)); } }
+      else { info = stepMatch(dt, now); if (info && (now | 0) % 4 === 0) stadium.drawBoard(st.short[0], st.short[1], info.hg, info.ag, clockText(info.clock, info.second)); }
     }
     animateCrowd(dt, now);
     animateNet(dt);
     updateCamera(dt, info, now);
     renderer.render(scene, camera);
+    // labels (names, cards) are placed after the camera moved, so they sit exactly on the picture just drawn
+    if (st.ready && !opts.demo && info) opts.onFrame?.(info);
     st.fpsAcc += dt; st.fpsN++; if (st.fpsAcc >= 1) { st.fps = Math.round(st.fpsN / st.fpsAcc); st.fpsAcc = 0; st.fpsN = 0; }
   }
   raf = requestAnimationFrame(loop);

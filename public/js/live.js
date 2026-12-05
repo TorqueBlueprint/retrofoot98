@@ -332,8 +332,10 @@ function onFrame(f) {
   set('ticker', f.owner ? `${f.owner.n}. ${f.owner.nm} (${f.owner.s === 0 ? club(m.home).name : club(m.away).name})` : running ? 'Bola dividida…' : phaseLabel(m));
   const lab = document.getElementById('ownerLabel');
   if (lab) {
-    if (L.kind === '3d' && f.owner && L.view?.project) {
-      const p = L.view.project(f.bx, f.by, 2.5);
+    // the name sits above the head of the player with the ball (not above the ball) and goes the moment he plays it
+    const snap = L.kind === '3d' ? L.view?.snapshot?.() : null, q = snap && snap.owner >= 0 ? snap.players[snap.owner] : null;
+    if (L.kind === '3d' && f.owner && q && L.view?.project) {
+      const p = L.view.project(q[0], q[1], 2.35);
       lab.hidden = !p.visible; lab.style.left = p.x + 'px'; lab.style.top = p.y + 'px';
       // the yellow card shows next to the name (only here or on a clicked player, not floating all the time)
       const html = `${(f.owner.yc | 0) > 0 ? '<i class="card-y" title="Cartão amarelo"></i> ' : ''}${esc(`${f.owner.n}. ${f.owner.nm}`)}`; if (lab.dataset.html !== html) { lab.innerHTML = html; lab.dataset.html = html; }
