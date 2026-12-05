@@ -23,9 +23,18 @@
 
     function resize() {
       const dpr = Math.min(2, global.devicePixelRatio || 1);
-      const cssW = canvas.clientWidth || canvas.width;
-      const cssH = cssW * (H + 2 * M) / (W + 2 * M);
-      if (canvas.width !== Math.round(cssW * dpr)) { canvas.width = Math.round(cssW * dpr); canvas.height = Math.round(cssH * dpr); }
+      const ratio = (W + 2 * M) / (H + 2 * M);
+      const box = canvas.parentElement;
+      let cssW, cssH;
+      if (box && box.classList.contains('stage') && box.clientHeight > 0) {
+        // the stage has a fixed shape (16:9): fit the whole pitch inside it, nothing cut off
+        cssW = Math.min(box.clientWidth, box.clientHeight * ratio); cssH = cssW / ratio;
+        canvas.style.width = cssW + 'px';
+        canvas.style.marginTop = Math.max(0, (box.clientHeight - cssH) / 2) + 'px';
+      } else {
+        cssW = canvas.clientWidth || canvas.width; cssH = cssW / ratio;
+      }
+      if (canvas.width !== Math.round(cssW * dpr) || canvas.height !== Math.round(cssH * dpr)) { canvas.width = Math.round(cssW * dpr); canvas.height = Math.round(cssH * dpr); }
       canvas.style.height = cssH + 'px';
     }
 
