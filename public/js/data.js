@@ -13,7 +13,7 @@ export async function loadWorlds() {
 }
 export function watchLobby() {
   if (lobby || !S.user) return;
-  lobby = new EventSource('/api/worlds/stream');
+  lobby = new EventSource('api/worlds/stream');
   lobby.addEventListener('update', () => { if (!S.world) loadWorlds().catch(() => {}); });
   lobby.onerror = () => {};
   lobbyTimer = setInterval(() => { if (!S.world && !document.hidden) loadWorlds().catch(() => {}); }, 15000);
@@ -43,7 +43,7 @@ export async function openWorld(id, coach = null) {
   S.world = w;
   localStorage.setItem('rf14-last-world', id);
   emit('opened', w);
-  stream = new EventSource(`/api/worlds/${id}/stream`);
+  stream = new EventSource(`api/worlds/${id}/stream`);
   stream.addEventListener('connected', () => { if (S.world?.id !== id) return; setConn('live'); check(); });
   stream.addEventListener('update', e => {
     if (S.world?.id !== id) return; setConn('live');

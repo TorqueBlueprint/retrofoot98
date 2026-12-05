@@ -103,7 +103,8 @@ const TOKEN_FILE = path.join(path.dirname(DATA_FILE), 'local-token.txt');
 let LOCAL_TOKEN;
 try { LOCAL_TOKEN = fs.readFileSync(TOKEN_FILE, 'utf8').trim(); } catch { /* first run */ }
 if (!LOCAL_TOKEN || LOCAL_TOKEN.length < 20) { LOCAL_TOKEN = crypto.randomBytes(18).toString('hex'); fs.mkdirSync(path.dirname(TOKEN_FILE), { recursive: true }); fs.writeFileSync(TOKEN_FILE, LOCAL_TOKEN); }
-const tokenOk = t => typeof t === 'string' && t.length === LOCAL_TOKEN.length && crypto.timingSafeEqual(Buffer.from(t), Buffer.from(LOCAL_TOKEN));
+const WEB_MODE = process.env.WEB_MODE === '1'; // the browser-only build (GitHub Pages): the "server" runs inside the page
+const tokenOk = t => WEB_MODE || typeof t === 'string' && t.length === LOCAL_TOKEN.length && crypto.timingSafeEqual(Buffer.from(t), Buffer.from(LOCAL_TOKEN));
 
 // Each logged-in browser has its own limit: a Cloudflare tunnel proxies every friend via the same local IP.
 const rates = new Map();
@@ -166,7 +167,7 @@ async function api(req, res, url) {
   rateLimit(req);
   if (req.method !== 'GET' && !sameOrigin(req)) fail(403, 'Origem não permitida.');
   const p = url.pathname;
-  if (p === '/api/config' && req.method === 'GET') return send(res, 200, { version: VERSION, localGuest: isLocalRequest(req), speedRange: [0.5, 6] });
+  if (p === '/api/config' && req.method === 'GET') return send(res, 200, { version: VERSION, localGuest: isLocalRequest(req), web: WEB_MODE, speedRange: [0.5, 6] });
   if (p === '/api/me' && req.method === 'GET') { let me = null; try { me = pubAccount(requireUser(req)); } catch { /* not signed in */ } return send(res, 200, { user: me }); }
   if (p === '/api/guest' && req.method === 'POST') {
     if (!isLocalRequest(req)) fail(403, 'O modo sem conta só funciona no PC onde o jogo está instalado. Cria uma conta para jogar online.');

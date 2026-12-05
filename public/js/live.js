@@ -198,7 +198,7 @@ async function poll() {
   const wid = S.world.id, mid = m.id;
   try {
     const headers = S.coach ? { 'X-RF-Coach': S.coach } : {};
-    const r = await fetch(`/api/worlds/${wid}/live-frames?since=${L.since}&match=${mid}`, { credentials: 'same-origin', cache: 'no-store', headers });
+    const r = await fetch(`api/worlds/${wid}/live-frames?since=${L.since}&match=${mid}`, { credentials: 'same-origin', cache: 'no-store', headers });
     if (!r.ok) return;
     const d = await r.json();
     if (S.world?.id !== wid || L.matchId !== mid || d.matchId !== mid) return;

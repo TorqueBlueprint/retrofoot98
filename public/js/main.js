@@ -60,13 +60,13 @@ function showMenu(pane = menuPane) {
       <ul class="menu-list">
         ${last ? item('continue', 'Continuar', `${esc(last.name)} · jornada ${last.round + 1}`) : ''}
         ${item('solo', 'Um jogador', S.config.localGuest ? 'Carreira neste PC. Os amigos jogam à vez.' : 'Carreira só tua (com conta).')}
-        ${item('online', 'Online', 'Mundos com amigos, cada um no seu PC.')}
+        ${S.config.web ? '' : item('online', 'Online', 'Mundos com amigos, cada um no seu PC.')}
         ${item('ranking', 'Ranking', 'Os melhores treinadores deste servidor.')}
         ${item('help', 'Como jogar', 'O essencial em dois minutos.')}
       </ul>
       <div class="menu-foot">
         ${S.user ? `<span>${S.user.local ? 'A jogar neste PC sem conta' : 'Sessão: <b>' + esc(S.user.name) + '</b>'} · <button class="linkish" data-act="logout">Sair</button></span>` : '<span>Sem sessão iniciada.</span>'}
-        <span>Versão ${esc(S.config.version || '')} · nomes fictícios, patch editável</span>
+        <span>Versão ${esc(S.config.version || '')}${S.config.web ? ' · versão de navegador: as carreiras ficam guardadas neste navegador' : ''} · nomes fictícios, patch editável</span>
       </div>
     </nav>
     <section class="menu-pane" id="menuPane">${paneHTML()}</section>

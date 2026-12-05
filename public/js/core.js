@@ -11,7 +11,7 @@ export async function api(path, method = 'GET', data, opts = {}) {
   const headers = {};
   if (method !== 'GET') headers['Content-Type'] = 'application/json';
   if (S.coach && S.coachWorld && path.startsWith('/worlds/' + S.coachWorld)) headers['X-RF-Coach'] = S.coach;
-  const res = await fetch('/api' + path, { method, headers, credentials: 'same-origin', cache: 'no-store', body: data === undefined ? undefined : JSON.stringify(data), signal: opts.signal });
+  const res = await fetch('api' + path, { method, headers, credentials: 'same-origin', cache: 'no-store', body: data === undefined ? undefined : JSON.stringify(data), signal: opts.signal });
   let out; try { out = await res.json(); } catch { out = { error: 'Resposta inesperada do servidor.' }; }
   if (!res.ok) { const e = new Error(out.error || 'Erro de ligação.'); e.status = res.status; throw e; }
   return out;

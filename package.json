@@ -4,6 +4,7 @@
   "private": true,
   "description": "RetroFoot 98: gestão de futebol retro com jogo em 3D, um jogador (com amigos no mesmo PC) e online",
   "scripts": {
+    "build:web": "node tools/build-web.js",
     "start": "node server/index.js",
     "test": "node --test tests/*.test.js"
   },

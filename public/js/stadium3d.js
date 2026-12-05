@@ -26,8 +26,8 @@ export function webglAvailable() {
 let playerAsset = null;
 function loadPlayer() {
   if (!playerAsset) playerAsset = Promise.all([
-    new GLTFLoader().loadAsync('/assets/player.glb'),
-    fetch('/assets/anims.json').then(r => r.ok ? r.json() : []).catch(() => [])
+    new GLTFLoader().loadAsync('assets/player.glb'),
+    fetch('assets/anims.json').then(r => r.ok ? r.json() : []).catch(() => [])
   ]).then(([g, extra]) => {
     const clips = {}; for (const a of g.animations) clips[a.name] = a;
     // extra Mixamo moves (pass, strike, strafes, jog backwards, fall, keeper kicks and throws, celebrations)
