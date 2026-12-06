@@ -20,9 +20,10 @@ test('16 jogos 2D independentes: intervalos, subs, READY e regresso ao menu só 
  live.halfContinue(w,my,'home');assert.equal(my.phase,'halftime');
  live.halfContinue(w,my,'away');assert.equal(my.phase,'second');
  // Other 15 matches have independent clocks; finishing ours is not enough to conclude round.
- my.minute=89;live.stepMatch(w,my,Date.now());assert.equal(my.phase,'finished');
+ // a random injury in the last minute pauses the match: step on (the pause times out) until it ends
+ my.minute=89;for(let k=0;k<40&&my.phase!=='finished';k++)live.stepMatch(w,my,Date.now()+k*60000);assert.equal(my.phase,'finished');
  assert.equal(live.tick(w).completed,false);
- for(const m of w.live.matches){if(m===my)continue;m.minute=89;m.phase='second';live.stepMatch(w,m,Date.now());}
+ for(const m of w.live.matches){if(m===my)continue;m.minute=89;m.phase='second';for(let k=0;k<40&&m.phase!=='finished';k++)live.stepMatch(w,m,Date.now()+k*60000);}
  const {completed}=live.tick(w);assert.equal(completed,true);
  const outcomes=live.results(w);assert.equal(outcomes.length,16);
  core.advance(w,outcomes);assert.equal(w.stage,'prepare');assert.equal(w.round,1);assert.equal(w.live,null);
