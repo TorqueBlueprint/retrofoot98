@@ -264,7 +264,10 @@ async function mount() {
       const mod = await import('./stadium3d.js');
       if (seq !== mountSeq || document.getElementById('stage') !== stage) return;
       if (mod.webglAvailable()) {
-        L.view = mod.createStadium3D(stage, { colors: kits, names: [home.name, away.name], short: [shortName(home), shortName(away)], camera: localStorage.getItem('rf14-cam') || 'tv', side: side === 'away' ? 1 : 0, seatA: kits.home[0], seatB: kits.away[0], onFrame, onMoment, onGoal, onError: () => { toast('O 3D não carregou neste computador: a mostrar em 2D.', 'err'); localStorage.setItem('rf14-view', '2d'); emit('rerender'); } });
+        // V15: the home club's stadium (its level) and a crowd that fits its size and the division
+        const lvl = home.stadium?.level || ({ 1: 4, 2: 3, 3: 2, 4: 1 }[home.div] || 2);
+        const fill = Math.max(0.35, Math.min(0.95, 0.95 - (lvl - (5 - (home.div || 4))) * 0.12));
+        L.view = mod.createStadium3D(stage, { level: lvl, crowd: fill, colors: kits, names: [home.name, away.name], short: [shortName(home), shortName(away)], camera: localStorage.getItem('rf14-cam') || 'tv', side: side === 'away' ? 1 : 0, seatA: kits.home[0], seatB: kits.away[0], onFrame, onMoment, onGoal, onError: () => { toast('O 3D não carregou neste computador: a mostrar em 2D.', 'err'); localStorage.setItem('rf14-view', '2d'); emit('rerender'); } });
         L.kind = '3d'; made = true;
       }
     } catch (e) { console.warn(e); }
