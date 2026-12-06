@@ -35,13 +35,16 @@ let playerAsset = null;
 function loadPlayer() {
   if (!playerAsset) playerAsset = Promise.all([
     new GLTFLoader().loadAsync('assets/player.glb'),
-    fetch('assets/anims.json').then(r => r.ok ? r.json() : []).catch(() => [])
-  ]).then(([g, extra]) => {
+    fetch('assets/anims.json').then(r => r.ok ? r.json() : []).catch(() => []),
+    // V16: second animation library (keeper saves, catches, headers, traps, tackles, falls, celebrations, referee)
+    new GLTFLoader().loadAsync('assets/anims_v5.glb').then(x => x.animations).catch(e => { console.warn('anims_v5', e); return []; })
+  ]).then(([g, extra, more]) => {
     const clips = {}; for (const a of g.animations) clips[a.name] = a;
     // V15: the bundled Walk is broken (the left foot never lands); slow moves are a jog blended with a still stance
     if (clips.Breathing_Idle) { clips.Trot_Base = clips.Breathing_Idle.clone(); clips.Trot_Base.name = 'Trot_Base'; }
     // extra Mixamo moves (pass, strike, strafes, jog backwards, fall, keeper kicks and throws, celebrations)
     for (const c of extra) { if (c.name === 'Walk') continue; try { clips[c.name] = THREE.AnimationClip.parse(c); } catch (e) { console.warn('animação', c.name, e); } }
+    for (const c of more) clips[c.name] = c;
     // V15: the body is "Player"; the hair styles are separate meshes (Hair_Short, Hair_Long, Hair_Curly) shown one per player
     let body = null; g.scene.traverse(o => { if (o.isMesh && (!body || o.name === 'Player')) body = o; });
     const bpos = body.geometry.attributes.position; let y0 = Infinity, y1 = -Infinity, xm = 0;
