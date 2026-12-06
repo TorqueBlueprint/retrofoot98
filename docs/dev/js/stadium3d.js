@@ -453,8 +453,11 @@ function buildStadium(scene, renderer, opts) {
           o.material = o.material.clone(); o.material.emissive = new THREE.Color(0xffc27a); o.material.emissiveIntensity = 0.55;
         } else if (/SeatsCorner/.test(n)) {
           o.material = o.material.clone(); o.material.color = new THREE.Color(opts.seatA || 0x274f9c);
-        } else if (night && /Concrete|Steps|Facade/.test(n)) {
-          o.material = o.material.clone(); o.material.color.multiplyScalar(0.8);
+        } else if (night && !/Ground|Asphalt|Gravel|Tree|Trunk/.test(n)) {
+          // at night the floodlights would make pale, slightly metallic concrete and roofs glow (and bloom over the
+          // picture): darker and matt, like the old stands
+          o.material = o.material.clone(); o.material.color.multiplyScalar(/Roof|Facade/.test(n) ? 0.45 : 0.6);
+          o.material.metalness = Math.min(o.material.metalness, 0.1); o.material.roughness = Math.max(o.material.roughness, 0.8);
         }
       });
       scene.add(root); resolve(root);
