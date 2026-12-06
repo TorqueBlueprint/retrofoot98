@@ -47,6 +47,7 @@ register('jogo', {
           <div class="p-marks" id="pMarks"></div>
           ${prefView() === '3d' && localStorage.getItem('rf14-radar') !== '0' ? '<canvas class="radar" id="radar" width="210" height="136" aria-label="Radar tático"></canvas>' : ''}
           ${side ? `<button class="btn small tac-toggle" data-act="tac-panel">Tática</button><div class="tac-panel" id="tacPanel" hidden>${tacPanelHTML()}</div>` : ''}
+          <div class="imm-tools"><button class="btn small imm-in" data-act="immersive" title="Ver o jogo no ecrã inteiro">⤢ Ecrã inteiro</button><button class="btn small imm-only" data-act="bench-panel">Banco e relato</button><button class="btn small imm-only" data-act="immersive-off" title="Sair do ecrã inteiro">✕</button></div>
           <div class="moment" id="moment"></div>
           <div id="stageOverlay"></div>
         </div>
@@ -55,6 +56,7 @@ register('jogo', {
         ${liveTabsHTML(m)}
       </div>
       <div>
+        <div class="imm-side-head imm-only"><b>Banco e relato</b><button class="btn small" data-act="bench-panel">Fechar</button></div>
         ${side ? panel('Banco do treinador', `<div id="controls">${controlsHTML(m, side)}</div>`) : `<div class="notice">Estás a ver ${esc(home.name)} – ${esc(away.name)}. <button class="linkish" data-act="watch" data-id="">${ownMatch() ? 'Voltar ao teu jogo' : 'Voltar à lista de jogos'}</button><div class="row" id="skipBox" style="margin-top:8px">${skipBtn()}</div></div>`}
         ${panel('Relato', `<div class="events" id="events">${eventsHTML(m)}</div>`)}
       </div></div>`;
@@ -525,3 +527,19 @@ register('resumo', {
       ${panel(`Classificação · ${t.div}.ª Divisão`, tableHTML(rows, t.id, t.div) + (cup ? '<p class="muted">Jogo de taça: a classificação do campeonato não mexeu.</p>' : ''))}</div></div>`;
   }
 });
+
+// full screen for the live match: the picture fills the phone, the controls sit on top of it
+const root = document.documentElement;
+actions.immersive = async () => {
+  root.classList.add('immersive'); root.classList.remove('imm-off');
+  try { if (!document.fullscreenElement) await root.requestFullscreen({ navigationUI: 'hide' }); } catch { /* not allowed here: the CSS still fills the window */ }
+  try { await screen.orientation?.lock?.('landscape'); } catch { /* desktop browsers refuse, phones in full screen allow it */ }
+};
+actions['immersive-off'] = async () => {
+  root.classList.remove('immersive', 'bench-open'); root.classList.add('imm-off');
+  try { screen.orientation?.unlock?.(); } catch { /* ignore */ }
+  try { if (document.fullscreenElement) await document.exitFullscreen(); } catch { /* ignore */ }
+};
+actions['bench-panel'] = () => root.classList.toggle('bench-open');
+document.addEventListener('fullscreenchange', () => { if (!document.fullscreenElement && root.classList.contains('immersive')) root.classList.remove('immersive', 'bench-open'); });
+on('stage', ({ to }) => { if (to !== 'live') { root.classList.remove('immersive', 'bench-open', 'imm-off'); if (document.fullscreenElement) document.exitFullscreen().catch(() => {}); } });
