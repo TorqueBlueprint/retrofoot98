@@ -19,9 +19,9 @@ const GOAL_W = 7.32, GOAL_H = 2.44;
 const clamp = (x, a, b) => Math.max(a, Math.min(b, x));
 const lerp = (a, b, t) => a + (b - a) * t;
 const toX = x => x - W / 2, toZ = y => y - H / 2;
-const ONE_SHOTS = ['GK_Dive_Right', 'GK_Dive_Left', 'GK_Block', 'GK_Catch_Stand', 'GK_Catch_Run', 'GK_Scoop', 'Ref_Card', 'Ref_Point', 'Header_Stand', 'Header_Jump', 'Injured_Down', 'Penalty_Kick', 'Slide_Tackle', 'Arguing', 'Tripping', 'Kick_Soccerball', 'Soccer_Header', 'Soccer_Tackle', 'Goalkeeper_Diving_Save', 'Goalkeeper_Catch', 'Victory', 'Disappointed', 'Throw_In', 'Soccer_Pass', 'Strike', 'Fall_Flat', 'GK_Drop_Kick', 'GK_Throw', 'Celebrate_Victory', 'Celebrate_Fist_Pump'];
+const ONE_SHOTS = ['GK_Dive_Right', 'GK_Dive_Left', 'GK_Block', 'GK_Catch_Stand', 'GK_Catch_Run', 'GK_Scoop', 'Ref_Card', 'Ref_Point', 'Header_Stand', 'Header_Jump', 'Injured_Down', 'Penalty_Kick', 'Slide_Tackle', 'Arguing', 'Tripping', 'Kick_Soccerball', 'Soccer_Header', 'Soccer_Tackle', 'Goalkeeper_Diving_Save', 'Goalkeeper_Catch', 'Victory', 'Disappointed', 'Throw_In', 'Soccer_Pass', 'Strike', 'Fall_Flat', 'GK_Drop_Kick', 'GK_Throw', 'Celebrate_Victory', 'Celebrate_Fist_Pump', 'Strike_Run', 'Run_Turn_180', 'Turn_L90', 'Turn_R90', 'Run_Stop', 'Idle_Sprint', 'Stand_Up', 'Sprint_Turn', 'Walk_Turn_180', 'Walk_Start'];
 // where the foot (or hand) meets the ball in each clip: the clip starts just before that moment
-const CONTACT = { Soccer_Pass: 0.3, Strike: 0.25, GK_Drop_Kick: 1.85, GK_Throw: 1.35, Penalty_Kick: 0.35, Header_Jump: 0.5, GK_Dive_Right: 0.35, GK_Dive_Left: 0.35 };
+const CONTACT = { Soccer_Pass: 0.41, Strike: 0.45, Strike_Run: 0.43, Kick_Soccerball: 0.4, GK_Drop_Kick: 1.85, GK_Throw: 1.35, Penalty_Kick: 0.35, Header_Jump: 0.5, GK_Dive_Right: 0.35, GK_Dive_Left: 0.35 };
 const NOT_SHOT = new Set(['foul', 'offside', 'injury', 'card', 'red']); // moments that are not shots (no slow motion)
 const CELEBRATIONS = ['Victory', 'Celebrate_Victory', 'Celebrate_Fist_Pump'];
 
@@ -805,8 +805,10 @@ export function createStadium3D(container, opts = {}) {
 
   // V15: measured stride of each moving animation, in m/s at timeScale 1 for a 1.8 m (5 ft 11 in) player, and where
   // the left foot lands in each run cycle ([cycles in the clip, phase]) so a switch continues the same step
-  const STRIDE = { Jog_Forward: 2.36, Dribble: 2.39, Sprint: 5.29, Jog_Backward: 1.98, Strafe_Left: 4.08, Strafe_Right: 4.08, GK_Step_Left: 1.82, GK_Step_Right: 1.82 };
-  const GAIT = { Jog_Forward: [1, 0.24], Dribble: [2, 0.26], Sprint: [1, 0.23] };
+  const STRIDE = { Walk2: 1.48, Jog_Forward: 2.36, Run: 3.68, Dribble: 2.39, Sprint: 5.28, Jog_Backward: 1.97, Strafe_Left: 4.05, Strafe_Right: 4.05,
+    Strafe_Walk_L: 1.56, Strafe_Walk_R: 1.34, Jog_Diag_FL: 2.41, Jog_Diag_FR: 2.43, Jog_Diag_BL: 2.23, Jog_Diag_BR: 2.05,
+    GK_Step_Left: 1.82, GK_Step_Right: 1.82, GK_Side_A: 1.38, GK_Side_B: 1.57 };
+  const GAIT = { Walk2: [1, 0.22], Jog_Forward: [1, 0.24], Run: [1, 0.32], Dribble: [2, 0.26], Sprint: [1, 0.23] };
   const strideOf = (p, name) => STRIDE[name] * (p.model.scale.y / p.baseScale);
   function play(p, name, fade = 0.22) {
     if (p.cur === name || !p.A[name]) return;
@@ -818,13 +820,14 @@ export function createStadium3D(container, opts = {}) {
       next.time = (((ph + g1[1]) % 1) / g1[0]) * d1;
       fade = Math.min(fade, 0.18);
     }
-    p.A[p.cur].crossFadeTo(next, fade, false);
+    const old = p.A[p.cur];
+    if (old) old.crossFadeTo(next, fade, false); else next.fadeIn(fade);
     p.cur = name;
   }
   function oneShot(p, name, dur) {
     if (!p || !p.A[name]) return false;
     play(p, name, 0.1);
-    const a = p.A[name]; a.time = CONTACT[name] || 0;
+    const a = p.A[name]; a.time = Math.max(0, (CONTACT[name] || 0) - 0.1); p.lock = null;
     // quicker moves when the game runs fast (never slower than real time)
     a.timeScale = clamp((st.hz / 10) * (st.slow || 1) * 0.55, 1, 2);
     p.busy = (dur ?? a.getClip().duration * 0.9) / a.timeScale;
@@ -922,72 +925,147 @@ export function createStadium3D(container, opts = {}) {
     locomotion(p, p.vel.length(), dt, null);
   }
   // standing animations: if the engine moves the player during one of these, stop it and let him walk/run
+  const IDLE = new Set(['Breathing_Idle', 'Goalkeeper_Idle']);
   const STANDING = new Set(['Victory', 'Celebrate_Victory', 'Celebrate_Fist_Pump', 'Disappointed', 'Arguing', 'Throw_In', 'GK_Throw', 'GK_Drop_Kick', 'Penalty_Kick', 'Goalkeeper_Catch', 'GK_Catch_Stand', 'Ref_Point', 'Ref_Card']);
   function locomotion(p, speed, dt, faceTo) {
     // V14.4: pick the animation from the player's real speed (screen speed ÷ game speed) and make the legs
     // keep up with the body at any game speed, so nobody skates across the grass
     const rate = Math.max(0.3, (st.hz / 10) * (st.slow || 1)), real = speed / rate;
+    const angTo = (x, z) => Math.atan2(x, z), wrap = a => Math.atan2(Math.sin(a), Math.cos(a));
+    const turnTo = (ry, k) => { p.yaw += wrap(ry - p.yaw) * Math.min(1, dt * k); };
+    // V15: a turn animation (90° on the spot, 180° while running) turns the body itself, so the holder keeps its
+    // heading until the end and then takes the new one in a single step, exactly where the animation ends
+    if (p.lock) {
+      if (real > 0.9 && p.lock.still) p.lock.t = 0;               // he set off: the turn on the spot gives way
+      p.lock.t -= dt; p.holder.rotation.y = p.lock.yaw;
+      if (p.lock.t > 0) return;
+      p.yaw = p.lock.yaw + p.lock.add; p.holder.rotation.y = p.yaw; p.lastYaw = p.yaw;
+      const next = p.lock.next; p.lock = null; play(p, next, 0.06);
+      return;
+    }
     if (p.busy > 0 && ((STANDING.has(p.cur) && real > 0.9) || ((p.cur === 'Fall_Flat' || p.cur === 'Tripping') && real > 3))) p.busy = 0;
     // the keeper shuffles sideways along his line, facing the ball
-    if (p.gk && faceTo && !p.owner && p.busy <= 0 && real > 0.3 && real < 3.6 && p.A.GK_Step_Left) {
-      const ry = Math.atan2(faceTo.x - p.pos.x, faceTo.z - p.pos.z); let dr = ry - p.yaw; dr = Math.atan2(Math.sin(dr), Math.cos(dr)); p.yaw += dr * Math.min(1, dt * 6);
+    if (p.gk && faceTo && !p.owner && p.busy <= 0 && real > 0.3 && real < 3.6 && (p.A.GK_Side_A || p.A.GK_Step_Left)) {
+      turnTo(angTo(faceTo.x - p.pos.x, faceTo.z - p.pos.z), 6);
       const lat = (p.vel.x * -Math.cos(p.yaw) + p.vel.z * Math.sin(p.yaw)) / speed; // + = to his right
       if (Math.abs(lat) > 0.6) {
         p.holder.rotation.y = p.yaw;
-        const name = lat > 0 ? 'GK_Step_Right' : 'GK_Step_Left';
+        const name = p.A.GK_Side_A ? (lat > 0 ? 'GK_Side_B' : 'GK_Side_A') : (lat > 0 ? 'GK_Step_Right' : 'GK_Step_Left');
         play(p, name, 0.2); p.A[name].timeScale = clamp(speed / strideOf(p, name), 0.3, 8); trotBlend(p, 0, dt);
         return;
       }
     }
-    // defenders and midfielders keep their eyes on the ball: running backwards or sideways when they retreat
+    // defenders and midfielders keep their eyes on the ball: eight directions (forward, diagonals, sideways, backwards)
     let mode = 'fwd';
     if (faceTo && !p.owner && real > 0.6 && real < 5.2 && p.A.Jog_Backward && p.busy <= 0) {
-      const fx = faceTo.x - p.pos.x, fz = faceTo.z - p.pos.z, fl = Math.hypot(fx, fz) || 1;
-      const vx = p.vel.x / speed, vz = p.vel.z / speed;
-      const dot = (fx * vx + fz * vz) / fl;
-      const want = dot < -0.55 ? 'back' : dot < 0.35 ? (((-fz * vx + fx * vz) / fl) > 0 ? 'right' : 'left') : 'fwd';
-      if (want !== p.mode) { p.modeT = (p.modeT || 0) + dt; if (p.modeT > 0.25) { p.mode = want; p.modeT = 0; } } else p.modeT = 0;
+      const fx = faceTo.x - p.pos.x, fz = faceTo.z - p.pos.z;
+      const a = wrap(angTo(p.vel.x, p.vel.z) - angTo(fx, fz));        // where he goes, seen from where he looks (+ = his left)
+      const A = Math.abs(a), side = a > 0 ? 'L' : 'R';
+      const want = A < 0.6 ? 'fwd' : A < 1.2 ? (p.A.Jog_Diag_FL ? 'F' + side : 'fwd') : A < 2.0 ? 'S' + side : A < 2.6 ? (p.A.Jog_Diag_BL ? 'B' + side : 'back') : 'back';
+      if (want !== p.mode) { p.modeT = (p.modeT || 0) + dt; if (p.modeT > 0.18) { p.mode = want; p.modeT = 0; } } else p.modeT = 0;
       mode = p.mode || 'fwd';
-      if (mode !== 'fwd') { const ry = Math.atan2(fx, fz); let dr = ry - p.yaw; dr = Math.atan2(Math.sin(dr), Math.cos(dr)); p.yaw += dr * Math.min(1, dt * 6); }
+      if (mode !== 'fwd') {
+        // the clip already runs at its own angle; the body faces so that angle lines up with the way he really goes
+        const off = { FL: 0.785, FR: -0.785, SL: 1.571, SR: -1.571, BL: 2.356, BR: -2.356, back: Math.PI }[mode];
+        turnTo(angTo(p.vel.x, p.vel.z) - off, 7);
+      }
     } else p.mode = 'fwd';
     if (mode !== 'fwd') {
       p.holder.rotation.y = p.yaw;
-      const name = mode === 'back' ? 'Jog_Backward' : mode === 'right' ? 'Strafe_Right' : 'Strafe_Left';
-      play(p, name, 0.25); p.A[name].timeScale = clamp(speed / strideOf(p, name), 0.3, 8); trotBlend(p, 0, dt);
+      const slow = real < 2.2;
+      const name = { back: 'Jog_Backward', SL: slow && p.A.Strafe_Walk_L ? 'Strafe_Walk_L' : 'Strafe_Left', SR: slow && p.A.Strafe_Walk_R ? 'Strafe_Walk_R' : 'Strafe_Right',
+        FL: 'Jog_Diag_FL', FR: 'Jog_Diag_FR', BL: 'Jog_Diag_BL', BR: 'Jog_Diag_BR' }[mode];
+      play(p, name, 0.22); p.A[name].timeScale = clamp(speed / strideOf(p, name), 0.3, 8); trotBlend(p, 0, dt);
+      p.lastReal = real; return;
+    }
+    const prevReal = p.lastReal ?? real; p.lastReal = real;
+    const ts = clamp(rate * 0.75, 1, 2.2);
+    // V15: turning back while running: the real 180° turn instead of spinning round like a top
+    if (!p.owner && !p.gk && p.busy <= 0 && real > 1.6 && p.A.Run_Turn_180 && ['Jog_Forward', 'Run', 'Sprint'].includes(p.cur)) {
+      const d = wrap(angTo(p.vel.x, p.vel.z) - p.yaw);
+      if (Math.abs(d) > 2.5) {
+        play(p, 'Run_Turn_180', 0.12); p.A.Run_Turn_180.timeScale = ts;
+        p.lock = { yaw: p.yaw, add: Math.PI * Math.sign(d || 1), t: p.A.Run_Turn_180.getClip().duration / ts * 0.92, next: real > 3 ? 'Run' : 'Jog_Forward' };
+        p.holder.rotation.y = p.yaw; return;
+      }
+    }
+    if (real > 0.25) turnTo(angTo(p.vel.x, p.vel.z), 9);
+    else if (faceTo && p.busy <= 0) {
+      // standing still and the ball is to the side: a real 90° turn on the spot (the feet step round)
+      const d = wrap(angTo(faceTo.x - p.pos.x, faceTo.z - p.pos.z) - p.yaw);
+      if (Math.abs(d) > 1.2 && p.A.Turn_L90 && !p.owner && IDLE.has(p.cur)) {
+        const name = d > 0 ? 'Turn_L90' : 'Turn_R90';
+        play(p, name, 0.15); p.A[name].timeScale = ts;
+        p.lock = { yaw: p.yaw, add: d > 0 ? Math.PI / 2 : -Math.PI / 2, t: p.A[name].getClip().duration / ts * 0.9, next: p.gk ? 'Goalkeeper_Idle' : 'Breathing_Idle', still: true };
+        p.holder.rotation.y = p.yaw; return;
+      }
+      turnTo(angTo(faceTo.x - p.pos.x, faceTo.z - p.pos.z), 4);
+    }
+    p.holder.rotation.y = p.yaw;
+    if (p.busy > 0) {
+      trotBlend(p, 0, dt * 3); p.busy -= dt;
+      if (p.busy <= 0) {
+        // after a fall he gets up properly instead of popping back onto his feet
+        if (['Fall_Flat', 'Tripping', 'Slide_Tackle'].includes(p.cur) && p.A.Stand_Up && real < 1) { play(p, 'Stand_Up', 0.2); p.A.Stand_Up.timeScale = clamp(rate * 0.75, 1, 2.2); p.busy = p.A.Stand_Up.getClip().duration / p.A.Stand_Up.timeScale * 0.85; }
+        else play(p, p.gk ? 'Goalkeeper_Idle' : 'Breathing_Idle', 0.3);
+      }
       return;
     }
-    if (real > 0.25) { const ry = Math.atan2(p.vel.x, p.vel.z); let dr = ry - p.yaw; dr = Math.atan2(Math.sin(dr), Math.cos(dr)); p.yaw += dr * Math.min(1, dt * 9); }
-    else if (faceTo) { const ry = Math.atan2(faceTo.x - p.pos.x, faceTo.z - p.pos.z); let dr = ry - p.yaw; dr = Math.atan2(Math.sin(dr), Math.cos(dr)); p.yaw += dr * Math.min(1, dt * 4); }
-    p.holder.rotation.y = p.yaw;
-    if (p.busy > 0) { trotBlend(p, 0, dt * 3); p.busy -= dt; if (p.busy <= 0) play(p, p.gk ? 'Goalkeeper_Idle' : 'Breathing_Idle', 0.3); return; }
-    // hysteresis so a player near a threshold does not flicker between two animations
-    const sprinting = p.cur === 'Sprint' ? real > 4.3 : real > 4.8;
-    let trot = 0;
-    if (sprinting) { play(p, 'Sprint'); p.A.Sprint.timeScale = clamp(speed / strideOf(p, 'Sprint'), 0.4, 8); }
-    else if (real > (p.cur === 'Jog_Forward' || p.cur === 'Dribble' ? 0.18 : 0.3)) {
-      const name = p.owner ? 'Dribble' : 'Jog_Forward'; play(p, name);
-      // slow: shorter strides (the jog blended with a still stance) at a natural cadence, never slow-motion legs
-      const w = p.owner ? 1 : clamp((real - 0.1) / 2.0, 0.35, 1);
-      trot = (1 - w) / w;
-      p.A[name].timeScale = clamp(speed / (strideOf(p, name) * w), 0.3, 8);
+    // V15: a sharp stop from a run, and a burst from standing into a sprint, have their own moves
+    if (!p.owner && !p.gk && p.A.Run_Stop && (p.cur === 'Run' || p.cur === 'Sprint') && real < 1.2 && prevReal > 3.2) {
+      play(p, 'Run_Stop', 0.12); p.A.Run_Stop.timeScale = ts; p.busy = p.A.Run_Stop.getClip().duration / ts * 0.8; return;
     }
-    else play(p, p.gk ? 'Goalkeeper_Idle' : 'Breathing_Idle', 0.35);
+    if (!p.owner && !p.gk && p.A.Idle_Sprint && IDLE.has(p.cur) && real > 3.4 && prevReal < 1) {
+      play(p, 'Idle_Sprint', 0.1); p.A.Idle_Sprint.timeScale = ts; p.busy = p.A.Idle_Sprint.getClip().duration / ts * 0.7; return;
+    }
+    // walk · jog · run · sprint, with some slack so a player near a threshold does not flicker between two
+    const hasWalk = !!p.A.Walk2, hasRun = !!p.A.Run && !p.owner;
+    const up = n => p.cur === n ? -0.3 : 0.2;
+    let name;
+    if (real <= (p.cur === 'Breathing_Idle' || p.cur === 'Goalkeeper_Idle' ? 0.3 : 0.18)) name = p.gk ? 'Goalkeeper_Idle' : 'Breathing_Idle';
+    else if (real > 4.6 + up('Sprint')) name = 'Sprint';
+    else if (p.owner) name = 'Dribble';
+    else if (hasRun && real > 3.0 + up('Run') + (p.cur === 'Sprint' ? -0.3 : 0)) name = 'Run';
+    else if (hasWalk && real < 1.9 - up('Walk2') + (p.cur === 'Jog_Forward' ? -0.3 : 0)) name = 'Walk2';
+    else name = 'Jog_Forward';
+    let trot = 0;
+    if (name === 'Breathing_Idle' || name === 'Goalkeeper_Idle') play(p, name, 0.35);
+    else {
+      play(p, name);
+      // below the walk's own pace (or the jog's, without a walk) the strides get shorter, never slow-motion legs
+      const base = strideOf(p, name), w = name === 'Walk2' ? clamp(real / 1.2, 0.55, 1) : !hasWalk && name === 'Jog_Forward' ? clamp((real - 0.1) / 2.0, 0.35, 1) : 1;
+      trot = (1 - w) / w;
+      p.A[name].timeScale = clamp(speed / (base * w), 0.3, 8);
+    }
     trotBlend(p, trot, dt);
   }
 
+  // V15: the body leans into a curve (more when faster) and a little forward when speeding up, back when braking,
+  // the way a runner does; nothing while a kick, tackle or fall is playing
+  function bodyLean(p, dt, rate) {
+    const k = Math.max(dt, 1e-3), sp = p.vel.length() / Math.max(rate, 0.3);
+    const om = Math.atan2(Math.sin(p.yaw - (p.lastYaw ?? p.yaw)), Math.cos(p.yaw - (p.lastYaw ?? p.yaw))) / k * Math.max(rate, 0.3) ** -1;
+    const acc = (sp - (p.lastSp ?? sp)) / k;
+    p.lastYaw = p.yaw; p.lastSp = sp;
+    const free = p.busy <= 0;
+    const roll = free ? clamp(-om * sp * 0.032, -0.24, 0.24) : 0, pitch = free ? clamp(acc * 0.015, -0.07, 0.1) : 0;
+    p.lean = lerp(p.lean || 0, roll, Math.min(1, dt * 5)); p.tilt = lerp(p.tilt || 0, pitch, Math.min(1, dt * 4));
+    p.model.rotation.z = p.lean; p.model.rotation.x = p.tilt;
+  }
   function trotBlend(p, target, dt) {
     const t = p.A.Trot_Base; if (!t) return;
-    const w = t.getEffectiveWeight(); t.setEffectiveWeight(w + (target - w) * Math.min(1, dt * 8));
+    const w = t.getEffectiveWeight(); t.setEffectiveWeight(w + (target - w) * Math.min(1, dt * 20));
   }
   // test helper (window.__rfSlide = {}): counts frames where the legs do not match how fast the player moves
+  const OWN_FEET = new Set(['Strike_Run', 'Run_Turn_180', 'Turn_L90', 'Turn_R90', 'Slide_Tackle', 'Run_Stop', 'Idle_Sprint', 'Soccer_Tackle', 'Header_Jump']);
   function slideCheck(p, speed) {
-    const S = window.__rfSlide; S.n = (S.n || 0) + 1;
+    const S = window.__rfSlide; S.n = (S.n || 0) + 1; (S.use ||= {})[p.cur] = (S.use[p.cur] || 0) + 1;
     const tb = p.A.Trot_Base ? p.A.Trot_Base.getEffectiveWeight() : 0;
     const ref = STRIDE[p.cur] ? strideOf(p, p.cur) / (1 + tb) : 0;
     let bad = false;
     if (ref) { const legs = ref * (p.A[p.cur].timeScale || 1); bad = speed > 0.3 && Math.abs(legs - speed) / Math.max(speed, legs) > 0.35; }
-    else bad = speed > 0.6; // standing animation (idle, celebration…) while the body moves
-    if (bad && ref && (S.ex ||= []).length < 12) S.ex.push([p.cur, +speed.toFixed(2), +(p.A[p.cur].timeScale || 0).toFixed(2), +(st.hz / 10 * (st.slow || 1)).toFixed(2), p.busy > 0, p.A[p.cur].getEffectiveWeight().toFixed(2)]);
+    else bad = speed > 0.6 && !OWN_FEET.has(p.cur); // standing animation (idle, celebration…) while the body moves
+    if (bad && ref && (S.ex ||= []).length < 12) S.ex.push([p.cur, +speed.toFixed(2), +(p.A[p.cur].timeScale || 0).toFixed(2), +(st.hz / 10 * (st.slow || 1)).toFixed(2), p.busy > 0, p.A[p.cur].getEffectiveWeight().toFixed(2), +tb.toFixed(2), !!p.A.Trot_Base, p.A.Trot_Base?.isRunning?.()]);
     if (bad) { S.bad = (S.bad || 0) + 1; const k = (ref ? 'pernas:' : 'parado:') + p.cur; (S.by ||= {})[k] = (S.by[k] || 0) + 1; }
   }
 
@@ -1059,7 +1137,53 @@ export function createStadium3D(container, opts = {}) {
   }
 
   // ---------------------------------------------------------------- match playback
-  const tmp = new THREE.Vector3(), ballV = new THREE.Vector3();
+  // which move sends the ball away: [animation, duration, fallback, fallback duration]
+  function kickFor(p, bx, by, bz, fast, tick = st.playhead, at = p.pos) {
+    const d = at.distanceTo(tmp2.set(toX(bx), 0, toZ(by)));
+    const near = mo => mo.tick >= tick - 2 && mo.tick <= tick + 16;
+    if (p.gk && d < 4) return [fast > 15 ? 'GK_Drop_Kick' : 'GK_Throw', 1.0, 'Kick_Soccerball', 0.45];
+    if (bz > 1.2 && d < 2.5) return [bz > 1.9 ? 'Header_Jump' : 'Header_Stand', 1.0, 'Soccer_Header', 1.1];
+    if (d >= 3.5) return null;
+    const shot = st.moments.some(mo => mo.res && !NOT_SHOT.has(mo.res) && near(mo));
+    const pen = st.moments.some(mo => near(mo) && /pen[aá]lti/i.test(mo.text || ''));
+    // on the move he kicks in stride (the jogging kick), standing still he plants and passes
+    const running = p.vel.length() / Math.max(0.3, (st.hz / 10) * (st.slow || 1)) > 1.8 && p.A.Strike_Run;
+    if (!pen && running) return ['Strike_Run', shot ? 0.8 : 0.6, 'Kick_Soccerball', 0.45];
+    return [pen ? 'Penalty_Kick' : shot ? 'Strike' : 'Soccer_Pass', shot ? 0.8 : 0.6, 'Kick_Soccerball', 0.45];
+  }
+  // V15: the view plays ~2 s behind the match, so it can see a pass or shot coming. The kick starts early enough
+  // for the foot to reach the ball at the very moment it leaves, instead of starting at the contact pose afterwards.
+  function planKick(owner) {
+    const p = st.players[owner]; const why = r => { if (window.__rfKickWhy) window.__rfKickWhy[r] = (window.__rfKickWhy[r] || 0) + 1; };
+    if (!p) return;
+    if (p.kickPlanned != null && st.playhead > p.kickPlanned + st.hz * 0.6) p.kickPlanned = null;   // that kick never came
+    if (p.kickPlanned != null) return why('ja');
+    const rate = Math.max(1, st.hz * (st.slow || 1));                 // match ticks per real second right now
+    const fs = st.frames; let i = fs.length - 1;
+    while (i > 0 && fs[i - 1][0] > st.playhead) i--;
+    for (; i < fs.length && fs[i][0] <= st.playhead + rate * 0.7; i++) {
+      const f = fs[i]; if (f[0] <= st.playhead || f[5] === owner) continue;
+      if (fs[i + 1] && fs[i + 1][5] === owner) continue;                 // a one-frame flicker (a dribble touch), not a kick
+      const nxt = st.players[f[5]];
+      if (f[5] >= 0 && (!nxt || nxt.side !== p.side)) return why('perdeu');           // lost to an opponent: no kick
+      const g = fs[Math.min(fs.length - 1, i + 3)], span = Math.max(1, g[0] - f[0]) / rate;
+      const fast = Math.hypot(g[2] - f[2], g[3] - f[3]) / 10 / span / Math.max(0.3, (st.hz / 10) * (st.slow || 1));
+      const at = tmp3.set(toX(f[IDX0 + 2 * owner] / 10), 0, toZ(f[IDX0 + 2 * owner + 1] / 10));   // where he will be then
+      const k = kickFor(p, f[2] / 10, f[3] / 10, g[4] / 10, fast, f[0], at); if (!k) return why('longe');
+      const name = p.A[k[0]] ? k[0] : k[2], contact = CONTACT[name] ?? 0.2;
+      const pf = fs[Math.max(0, i - 1)], leave = (pf[0] + f[0]) / 2;
+      const ts = clamp((st.hz / 10) * (st.slow || 1) * 0.55, 1, 2), until = (leave - st.playhead) / rate;
+      if (until < 0) return why('passou');
+      if (until * ts > contact) return;                                  // not yet: wind-up starts later
+      if (p.busy > until * 0.5) return why('ocupado');                   // still finishing the last move (one-touch play)
+      if (!oneShot(p, name, name === k[0] ? k[1] : k[3])) return why('semanim');
+      p.A[name].time = Math.max(0, contact - until * ts);
+      p.busy += until; p.kickPlanned = f[0];
+      return;
+    }
+  }
+
+  const tmp = new THREE.Vector3(), tmp2 = new THREE.Vector3(), tmp3 = new THREE.Vector3(), ballV = new THREE.Vector3();
   function stepMatch(dt, now) {
     const latest = latestTick();
     const target = latest - DELAY * st.hz;
@@ -1105,22 +1229,21 @@ export function createStadium3D(container, opts = {}) {
       p.owner = i === owner;
       locomotion(p, p.vel.length(), dt, ball.position);
       if (window.__rfSlide) slideCheck(p, p.vel.length());
+      bodyLean(p, dt, rateNow);
     }
+    if (owner >= 0 && !st.paused && !st.free) planKick(owner);
     // actions derived from possession changes and ball speed
     if (owner !== st.lastOwner) {
       const prev = st.players[st.lastOwner], next = st.players[owner];
       if (prev && (owner < 0 || (next && next.side === prev.side))) {
-        // ball left the player: pass, cross or shot (header if it was in the air near the head)
-        const d = prev.pos.distanceTo(tmp.set(toX(bx), 0, toZ(by)));
-        const shot = st.moments.some(mo => mo.res && !NOT_SHOT.has(mo.res) && mo.tick >= st.playhead - 2 && mo.tick <= st.playhead + 16);
-        const fast = ballSpeed / Math.max(0.3, (st.hz / 10) * (st.slow || 1));
-        if (prev.gk && d < 4) { if (!oneShot(prev, fast > 15 ? 'GK_Drop_Kick' : 'GK_Throw', 1.0)) oneShot(prev, 'Kick_Soccerball', 0.45); }
-        else if (bz > 1.2 && d < 2.5) { if (!oneShot(prev, bz > 1.9 ? 'Header_Jump' : 'Header_Stand', 1.0)) oneShot(prev, 'Soccer_Header', 1.1); }
-        else if (d < 3.5) {
-          const pen = st.moments.some(mo => mo.tick >= st.playhead - 2 && mo.tick <= st.playhead + 16 && /pen[aá]lti/i.test(mo.text || ''));
-          const kick = pen ? 'Penalty_Kick' : shot ? 'Strike' : 'Soccer_Pass';
-          if (!oneShot(prev, kick, shot ? 0.8 : 0.6)) oneShot(prev, 'Kick_Soccerball', 0.45);
-        }
+        // ball left the player: pass, cross or shot (header if it was in the air near the head). Usually the kick was
+        // already started a moment earlier (see planKick below) so the foot meets the ball now; if not, start it here.
+        const planned = prev.kickPlanned != null && Math.abs(prev.kickPlanned - st.playhead) < st.hz * 0.8;
+        prev.kickPlanned = null;
+        // test helper (window.__rfKick = []): how far the kick animation is from its contact frame when the ball leaves
+        if (window.__rfKick && planned && CONTACT[prev.cur] != null) window.__rfKick.push([prev.cur, +(prev.A[prev.cur].time - CONTACT[prev.cur]).toFixed(3)]);
+        else if (window.__rfKick) window.__rfKick.push(['tarde', 0]);
+        if (!planned) { const k = kickFor(prev, bx, by, bz, ballSpeed / Math.max(0.3, (st.hz / 10) * (st.slow || 1))); if (k && !oneShot(prev, k[0], k[1])) oneShot(prev, k[2], k[3]); }
       }
       if (prev && next && next.side !== prev.side && next.pos.distanceTo(prev.pos) < 2.2 && !next.gk) { if (!(Math.random() < 0.3 && oneShot(next, 'Slide_Tackle', 1.2))) oneShot(next, 'Soccer_Tackle', 1.0); }
       if (next?.gk && next.busy <= 0 && bz > 0.4 && ballSpeed > 8) oneShot(next, bz > 1.8 && next.vel.length() > 2 ? 'GK_Catch_Run' : bz > 1.4 ? 'GK_Catch_Stand' : 'Goalkeeper_Catch', 1.2);
