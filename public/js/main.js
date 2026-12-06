@@ -239,28 +239,71 @@ function topbarHTML() {
     <button class="btn primary continue ${c.waiting ? 'waiting' : ''}" data-act="${c.act || ''}" ${c.disabled ? 'disabled' : ''}><span>${esc(c.label)}<small>${esc(c.sub)}</small></span></button>
   </header>`;
 }
+const ICONS = {
+  club: '<path d="M12 3 4 6v6c0 4.5 3.4 8 8 9 4.6-1 8-4.5 8-9V6z"/>',
+  team: '<circle cx="9" cy="8" r="3"/><circle cx="17" cy="9" r="2.4"/><path d="M3 20c0-3.3 2.7-6 6-6s6 2.7 6 6M15 14.2c3.2-.4 6 1.8 6 5.8"/>',
+  market: '<path d="M4 7h16l-1.5 12h-13zM9 7a3 3 0 0 1 6 0"/>',
+  cup: '<path d="M7 4h10v5a5 5 0 0 1-10 0zM7 6H4a3 3 0 0 0 3 4M17 6h3a3 3 0 0 1-3 4M12 14v4M8 21h8"/>',
+  world: '<circle cx="12" cy="12" r="9"/><path d="M3 12h18M12 3c2.6 3 2.6 15 0 18M12 3c-2.6 3-2.6 15 0 18"/>',
+  live: '<circle cx="12" cy="12" r="9"/><path d="m12 7 4 3-1.5 4.5h-5L8 10z"/>'
+};
+const icon = k => `<svg viewBox="0 0 24 24" aria-hidden="true">${ICONS[k]}</svg>`;
+const visibleItems = g => g.items.filter(k => SCREENS[k] && (!SCREENS[k].when || SCREENS[k].when()));
+const groupOf = key => NAV.find(g => g.items.includes(key));
+const lastIn = {}; // the screen last opened in each section, so a tab goes back to it
 function navHTML(mobile = false) {
   const w = S.world;
   const live = w.stage === 'live';
+  if (mobile) return tabbarHTML(live) + stripHTML();
   const groups = NAV.map(g => {
-    const items = g.items.filter(k => SCREENS[k] && (!SCREENS[k].when || SCREENS[k].when()));
+    const items = visibleItems(g);
     if (!items.length) return '';
-    return `${mobile ? '' : `<h4>${g.title}</h4>`}${items.map(k => { const s = SCREENS[k]; const b = s.badge?.(); return `<button class="${S.screen === k ? 'on' : ''}" data-act="go" data-screen="${k}">${esc(s.label)}${b ? `<span class="badge">${b}</span>` : ''}</button>`; }).join('')}`;
+    return `<h4>${g.title}</h4>${items.map(k => { const s = SCREENS[k]; const b = s.badge?.(); return `<button class="${S.screen === k ? 'on' : ''}" data-act="go" data-screen="${k}">${esc(s.label)}${b ? `<span class="badge">${b}</span>` : ''}</button>`; }).join('')}`;
   }).join('');
   const liveBtn = live ? `<button class="${S.screen === 'jogo' ? 'on' : ''}" data-act="go" data-screen="jogo">⚽ Jogo ao vivo</button>` : '';
-  if (mobile) return `<nav class="mobile-nav" aria-label="Menu do jogo">${liveBtn}${groups}<button data-act="leave">Menu principal</button></nav>`;
   return `<nav class="sidenav" aria-label="Menu do jogo">${liveBtn}${groups}<div class="back"><button data-act="leave">← Menu principal</button></div></nav>`;
 }
+// phone: a fixed bar of sections at the bottom...
+function tabbarHTML(live) {
+  const cur = groupOf(S.screen);
+  const tabs = NAV.map(g => {
+    const items = visibleItems(g); if (!items.length) return '';
+    const badge = items.some(k => SCREENS[k].badge?.());
+    return `<button class="${cur === g ? 'on' : ''}" data-act="go-group" data-group="${g.icon}">${icon(g.icon)}<span>${g.short}</span>${badge ? '<i class="dot"></i>' : ''}</button>`;
+  }).join('');
+  const liveTab = live ? `<button class="live-tab ${S.screen === 'jogo' ? 'on' : ''}" data-act="go" data-screen="jogo">${icon('live')}<span>Ao vivo</span></button>` : '';
+  return `<nav class="tabbar" aria-label="Secções do jogo">${liveTab}${tabs}</nav>`;
+}
+// ...and, at the top, the pages of the section that is open
+function stripHTML() {
+  const g = groupOf(S.screen);
+  if (!g) return '<nav class="mobile-nav" hidden></nav>';
+  const items = visibleItems(g);
+  const btns = items.map(k => { const s = SCREENS[k]; const b = s.badge?.(); return `<button class="${S.screen === k ? 'on' : ''}" data-act="go" data-screen="${k}">${esc(s.label)}${b ? `<span class="badge">${b}</span>` : ''}</button>`; }).join('');
+  const leave = g.icon === 'world' ? '<button data-act="leave">← Menu principal</button>' : '';
+  return `<nav class="mobile-nav" aria-label="${esc(g.title)}">${btns}${leave}</nav>`;
+}
+actions['go-group'] = el => {
+  const g = NAV.find(x => x.icon === el.dataset.group); if (!g) return;
+  const items = visibleItems(g); if (!items.length) return;
+  S.screen = items.includes(lastIn[g.icon]) ? lastIn[g.icon] : items[0];
+  refreshChrome(); renderScreen();
+};
+// the section strip sticks right under the top bar, whose height changes with the text
+const topObs = typeof ResizeObserver !== 'undefined' ? new ResizeObserver(([e]) => document.documentElement.style.setProperty('--topbar-h', Math.round(e.target.getBoundingClientRect().height) + 'px')) : null;
+function watchTop() { const t = document.querySelector('.topbar'); if (t && topObs) { topObs.disconnect(); topObs.observe(t); } }
 export function renderShell() {
   const w = S.world; if (!w) return;
   if (!SCREENS[S.screen] || (SCREENS[S.screen].when && !SCREENS[S.screen].when())) S.screen = myClub() ? 'inicio' : 'clubes';
-  app.innerHTML = `<div class="shell">${topbarHTML()}${navHTML()}<main class="content" id="content">${navHTML(true)}<div id="screen"></div></main></div>`;
+  app.innerHTML = `<div class="shell">${topbarHTML()}${navHTML()}<main class="content" id="content">${stripHTML()}<div id="screen"></div></main>${tabbarHTML(w.stage === 'live')}</div>`;
+  watchTop();
   renderScreen();
 }
 let pendingRender = false;
 export function renderScreen(keepScroll = false) {
   const box = document.getElementById('screen'); if (!box || !S.world) return;
   const s = SCREENS[S.screen] || SCREENS.inicio;
+  const grp = groupOf(S.screen); if (grp) lastIn[grp.icon] = S.screen;
   const y = window.scrollY;
   box.innerHTML = s.render();
   s.mounted?.(box);
@@ -270,9 +313,10 @@ export function renderScreen(keepScroll = false) {
   try { sessionStorage.setItem('rf14-screen', JSON.stringify({ world: S.world.id, screen: S.screen, params: S.params })); } catch { /* ignore */ }
 }
 function refreshChrome() {
-  const top = document.querySelector('.topbar'); if (top) top.outerHTML = topbarHTML();
+  const top = document.querySelector('.topbar'); if (top) { top.outerHTML = topbarHTML(); watchTop(); }
   const nav = document.querySelector('.sidenav'); if (nav) nav.outerHTML = navHTML();
-  const mnav = document.querySelector('.mobile-nav'); if (mnav) mnav.outerHTML = navHTML(true);
+  const mnav = document.querySelector('.mobile-nav'); if (mnav) mnav.outerHTML = stripHTML();
+  const tb = document.querySelector('.tabbar'); if (tb) tb.outerHTML = tabbarHTML(S.world.stage === 'live');
 }
 function editing() {
   const a = document.activeElement;

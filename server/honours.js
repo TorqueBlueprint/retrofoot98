@@ -77,7 +77,7 @@ function afterRound(w, results, events) {
 /** Season over (called with the final table, before divisions change). */
 function closeSeason(w, pre) {
   const season = pre.season;
-  const table = d => w.clubs.filter(c => (pre.div[c.id] || c.div) === d).sort((a, b) => { const x = w.standings[a.id], y = w.standings[b.id]; return y.pts - x.pts || (y.gf - y.ga) - (x.gf - x.ga) || y.gf - x.gf; });
+  const table = d => w.clubs.filter(c => (pre.div[c.id] || c.div) === d).sort(core.tableCmp(w));
   const champions = {}; for (const d of [1, 2, 3, 4]) champions[d] = table(d)[0]?.id;
   const sc = Object.entries(w.scorers?.[season] || {}).map(([id, r]) => ({ id, ...r })).sort((a, b) => b.goals - a.goals)[0] || null;
   const cups = Object.fromEntries(Object.values(w.cups?.list || {}).filter(c => c.season === season).map(c => [c.key, c.champion]));
@@ -87,7 +87,8 @@ function closeSeason(w, pre) {
   w.honours.unshift({ season, champions, cups, topScorer: sc && { name: sc.name, clubId: sc.clubId, goals: sc.goals }, coachOfYear: coach });
   w.honours = w.honours.slice(0, 30);
   for (const d of [1, 2, 3, 4]) { const mm = memberOfClub(w, champions[d]); if (mm) { unlock(w, mm, 'campeao'); if (Object.values(cups).includes(champions[d])) unlock(w, mm, 'dobradinha'); } }
-  for (const mm of w.members) if (mm.clubId && pre.div[mm.clubId] && core.club(w, mm.clubId).div < pre.div[mm.clubId]) unlock(w, mm, 'subida');
+  // promotion: winner of every division below the first (divisions only change after this, so judge by the table)
+  for (const d of [2, 3, 4]) { const mm = memberOfClub(w, champions[d]); if (mm) unlock(w, mm, 'subida'); }
   core.log(w, `📜 Quadro de honra ${season}/${String(season + 1).slice(-2)}: campeão ${core.club(w, champions[1])?.name}${sc ? ` · melhor marcador ${sc.name} (${sc.goals} golos)` : ''}.`);
 }
 

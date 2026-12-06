@@ -157,12 +157,15 @@ function afterLeagueRound(w, results, pre) {
   }
   // end of season: promotions, relegations and titles
   if (pre && pre.season !== w.season) {
+    // champions from the final table (the honours entry written when the season closed), not from before round 24
+    const hon = (w.honours || []).find(h => h.season === pre.season);
+    const champs = hon ? Object.values(hon.champions) : [];
     for (const m of w.members) {
       if (!m.clubId) continue; ensureMember(m);
       const t = core.club(w, m.clubId), before = pre.div[m.clubId];
       if (before && t.div < before) { m.rep = clamp(m.rep + 10, 0, 100); careerEvent(w, m, `Subiu à ${t.div}.ª Divisão com o ${t.name}`); }
       if (before && t.div > before) { m.rep = clamp(m.rep - 10, 0, 100); careerEvent(w, m, `Desceu à ${t.div}.ª Divisão com o ${t.name}`); }
-      if (pre.champions.includes(m.clubId)) { m.rep = clamp(m.rep + 8, 0, 100); careerEvent(w, m, `Campeão da ${before}.ª Divisão com o ${t.name}`); m.trophies.push(`Campeão ${before}.ª Divisão ${pre.season}/${String(pre.season + 1).slice(-2)}`); }
+      if (champs.includes(m.clubId)) { m.rep = clamp(m.rep + 8, 0, 100); careerEvent(w, m, `Campeão da ${before}.ª Divisão com o ${t.name}`); m.trophies.push(`Campeão ${before}.ª Divisão ${pre.season}/${String(pre.season + 1).slice(-2)}`); }
     }
     ensureCups(w);
   }
@@ -200,8 +203,7 @@ function randomWorldEvents(w) {
   }
 }
 function preRoundSnapshot(w) {
-  const champions = [1, 2, 3, 4].map(d => w.clubs.filter(c => c.div === d).sort((a, b) => { const x = w.standings[a.id], y = w.standings[b.id]; return y.pts - x.pts || (y.gf - y.ga) - (x.gf - x.ga); })[0]?.id);
-  return { season: w.season, div: Object.fromEntries(w.clubs.map(c => [c.id, c.div])), champions: w.round === 23 ? champions : [] };
+  return { season: w.season, div: Object.fromEntries(w.clubs.map(c => [c.id, c.div])) };
 }
 function careerAction(w, mm, action) {
   ensureMember(mm);

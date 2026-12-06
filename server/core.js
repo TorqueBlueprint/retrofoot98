@@ -379,11 +379,7 @@ function nextSeason(w) {
   const byDiv = (d) =>
     w.clubs
       .filter((c) => c.div === d)
-      .sort((a, b) => {
-        const x = w.standings[a.id],
-          y = w.standings[b.id];
-        return y.pts - x.pts || y.gf - y.ga - (x.gf - x.ga);
-      });
+      .sort(tableCmp(w));
   const groups = [1, 2, 3, 4].map(byDiv);
   for (let d = 0; d < 3; d++) {
     groups[d].at(-1).div = d + 2;
@@ -611,7 +607,15 @@ function snapshot(w, uid, account) {
     trainingFocus: TRAINING_FOCUS,
   };
 }
+/** The one league-table order used everywhere: points, goal difference, goals scored, then name. */
+function tableCmp(w) {
+  return (a, b) => {
+    const x = w.standings[a.id] || { pts: 0, gf: 0, ga: 0 }, y = w.standings[b.id] || { pts: 0, gf: 0, ga: 0 };
+    return y.pts - x.pts || (y.gf - y.ga) - (x.gf - x.ga) || y.gf - x.gf || String(a.name).localeCompare(String(b.name));
+  };
+}
 module.exports = {
+  tableCmp,
   ledger,
   transfer,
   repairLineup,

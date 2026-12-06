@@ -151,7 +151,7 @@ function newSeason(w) {
 function evaluateSponsors(w, finalDiv, cups) {
   for (const t of w.clubs) {
     const s = t.sponsor; if (!s?.goal || s.season !== w.season) continue;
-    const table = w.clubs.filter(c => c.div === t.div).sort((a, b) => { const x = w.standings[a.id], y = w.standings[b.id]; return y.pts - x.pts || (y.gf - y.ga) - (x.gf - x.ga); });
+    const table = w.clubs.filter(c => c.div === t.div).sort(core.tableCmp(w));
     const pos = table.findIndex(c => c.id === t.id);
     if (s.goal.key === 'promote') s.met = pos === 0;
     if (s.goal.key === 'top3') s.met = pos <= 2;
@@ -553,11 +553,7 @@ function nextSeason(w) {
   const byDiv = (d) =>
     w.clubs
       .filter((c) => c.div === d)
-      .sort((a, b) => {
-        const x = w.standings[a.id],
-          y = w.standings[b.id];
-        return y.pts - x.pts || y.gf - y.ga - (x.gf - x.ga);
-      });
+      .sort(tableCmp(w));
   const groups = [1, 2, 3, 4].map(byDiv);
   for (let d = 0; d < 3; d++) {
     groups[d].at(-1).div = d + 2;
@@ -785,7 +781,15 @@ function snapshot(w, uid, account) {
     trainingFocus: TRAINING_FOCUS,
   };
 }
+/** The one league-table order used everywhere: points, goal difference, goals scored, then name. */
+function tableCmp(w) {
+  return (a, b) => {
+    const x = w.standings[a.id] || { pts: 0, gf: 0, ga: 0 }, y = w.standings[b.id] || { pts: 0, gf: 0, ga: 0 };
+    return y.pts - x.pts || (y.gf - y.ga) - (x.gf - x.ga) || y.gf - x.gf || String(a.name).localeCompare(String(b.name));
+  };
+}
 module.exports = {
+  tableCmp,
   ledger,
   transfer,
   repairLineup,
@@ -1360,7 +1364,8 @@ function shoot(e, p, penalty, freeKick) {
   e.flight = null;
   // distance along the path at which the outcome happens (block point, save point or goal line)
   const ux = (tx - b.x) / d, uy = (ty - b.y) / d;
-  let rd = Math.abs((gx - b.x) / (ux || 1e-6));
+  // never further than the aim point: a shot from on the goal line has ux≈0 and would otherwise wait forever
+  let rd = Math.min(d, Math.abs((gx - b.x) / (ux || 1e-6)));
   if (outcome === 'blocked') rd = Math.max(0.5, (blocked.x - b.x) * ux + (blocked.y - b.y) * uy);
   if (outcome === 'saved' && keeper) rd = Math.max(0.5, Math.min(rd - 0.3, (keeper.x - b.x) * ux + (keeper.y - b.y) * uy));
   e.shot = { outcome, shooter: e.players.indexOf(p), side: s, keeper: keeper ? e.players.indexOf(keeper) : -1, blocker: blocked ? e.players.indexOf(blocked) : -1, tx, ty, penalty: !!penalty, header, over: outcome === 'off' && !!e._over, xg: raw, x0: b.x, y0: b.y, ux, uy, rd };
@@ -1371,7 +1376,9 @@ function resolveShot(e) {
   const sh = e.shot, b = e.ball, p = e.players[sh.shooter], s = sh.side, side = sideKey(s), gk = e.players[sh.keeper];
   const gx = goalX(e, s);
   const travelled = (b.x - sh.x0) * sh.ux + (b.y - sh.y0) * sh.uy;
-  if (travelled < sh.rd) return false;
+  // the ball can also die before reaching the point (slowed by the ground): resolve it where it is
+  if (travelled < sh.rd && hyp(b.vx, b.vy) > 0.6) return false;
+  if (travelled < sh.rd) sh.rd = Math.max(0, travelled);
   // put the ball exactly at the resolution point (no tunnelling through players/lines)
   b.x = sh.x0 + sh.ux * sh.rd; b.y = sh.y0 + sh.uy * sh.rd;
   if (sh.outcome === 'blocked') {
@@ -2118,12 +2125,15 @@ function afterLeagueRound(w, results, pre) {
   }
   // end of season: promotions, relegations and titles
   if (pre && pre.season !== w.season) {
+    // champions from the final table (the honours entry written when the season closed), not from before round 24
+    const hon = (w.honours || []).find(h => h.season === pre.season);
+    const champs = hon ? Object.values(hon.champions) : [];
     for (const m of w.members) {
       if (!m.clubId) continue; ensureMember(m);
       const t = core.club(w, m.clubId), before = pre.div[m.clubId];
       if (before && t.div < before) { m.rep = clamp(m.rep + 10, 0, 100); careerEvent(w, m, `Subiu à ${t.div}.ª Divisão com o ${t.name}`); }
       if (before && t.div > before) { m.rep = clamp(m.rep - 10, 0, 100); careerEvent(w, m, `Desceu à ${t.div}.ª Divisão com o ${t.name}`); }
-      if (pre.champions.includes(m.clubId)) { m.rep = clamp(m.rep + 8, 0, 100); careerEvent(w, m, `Campeão da ${before}.ª Divisão com o ${t.name}`); m.trophies.push(`Campeão ${before}.ª Divisão ${pre.season}/${String(pre.season + 1).slice(-2)}`); }
+      if (champs.includes(m.clubId)) { m.rep = clamp(m.rep + 8, 0, 100); careerEvent(w, m, `Campeão da ${before}.ª Divisão com o ${t.name}`); m.trophies.push(`Campeão ${before}.ª Divisão ${pre.season}/${String(pre.season + 1).slice(-2)}`); }
     }
     ensureCups(w);
   }
@@ -2161,8 +2171,7 @@ function randomWorldEvents(w) {
   }
 }
 function preRoundSnapshot(w) {
-  const champions = [1, 2, 3, 4].map(d => w.clubs.filter(c => c.div === d).sort((a, b) => { const x = w.standings[a.id], y = w.standings[b.id]; return y.pts - x.pts || (y.gf - y.ga) - (x.gf - x.ga); })[0]?.id);
-  return { season: w.season, div: Object.fromEntries(w.clubs.map(c => [c.id, c.div])), champions: w.round === 23 ? champions : [] };
+  return { season: w.season, div: Object.fromEntries(w.clubs.map(c => [c.id, c.div])) };
 }
 function careerAction(w, mm, action) {
   ensureMember(mm);
@@ -2348,7 +2357,7 @@ function afterRound(w, results, events) {
 /** Season over (called with the final table, before divisions change). */
 function closeSeason(w, pre) {
   const season = pre.season;
-  const table = d => w.clubs.filter(c => (pre.div[c.id] || c.div) === d).sort((a, b) => { const x = w.standings[a.id], y = w.standings[b.id]; return y.pts - x.pts || (y.gf - y.ga) - (x.gf - x.ga) || y.gf - x.gf; });
+  const table = d => w.clubs.filter(c => (pre.div[c.id] || c.div) === d).sort(core.tableCmp(w));
   const champions = {}; for (const d of [1, 2, 3, 4]) champions[d] = table(d)[0]?.id;
   const sc = Object.entries(w.scorers?.[season] || {}).map(([id, r]) => ({ id, ...r })).sort((a, b) => b.goals - a.goals)[0] || null;
   const cups = Object.fromEntries(Object.values(w.cups?.list || {}).filter(c => c.season === season).map(c => [c.key, c.champion]));
@@ -2358,7 +2367,8 @@ function closeSeason(w, pre) {
   w.honours.unshift({ season, champions, cups, topScorer: sc && { name: sc.name, clubId: sc.clubId, goals: sc.goals }, coachOfYear: coach });
   w.honours = w.honours.slice(0, 30);
   for (const d of [1, 2, 3, 4]) { const mm = memberOfClub(w, champions[d]); if (mm) { unlock(w, mm, 'campeao'); if (Object.values(cups).includes(champions[d])) unlock(w, mm, 'dobradinha'); } }
-  for (const mm of w.members) if (mm.clubId && pre.div[mm.clubId] && core.club(w, mm.clubId).div < pre.div[mm.clubId]) unlock(w, mm, 'subida');
+  // promotion: winner of every division below the first (divisions only change after this, so judge by the table)
+  for (const d of [2, 3, 4]) { const mm = memberOfClub(w, champions[d]); if (mm) unlock(w, mm, 'subida'); }
   core.log(w, `📜 Quadro de honra ${season}/${String(season + 1).slice(-2)}: campeão ${core.club(w, champions[1])?.name}${sc ? ` · melhor marcador ${sc.name} (${sc.goals} golos)` : ''}.`);
 }
 

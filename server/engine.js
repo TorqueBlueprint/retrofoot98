@@ -541,7 +541,8 @@ function shoot(e, p, penalty, freeKick) {
   e.flight = null;
   // distance along the path at which the outcome happens (block point, save point or goal line)
   const ux = (tx - b.x) / d, uy = (ty - b.y) / d;
-  let rd = Math.abs((gx - b.x) / (ux || 1e-6));
+  // never further than the aim point: a shot from on the goal line has ux≈0 and would otherwise wait forever
+  let rd = Math.min(d, Math.abs((gx - b.x) / (ux || 1e-6)));
   if (outcome === 'blocked') rd = Math.max(0.5, (blocked.x - b.x) * ux + (blocked.y - b.y) * uy);
   if (outcome === 'saved' && keeper) rd = Math.max(0.5, Math.min(rd - 0.3, (keeper.x - b.x) * ux + (keeper.y - b.y) * uy));
   e.shot = { outcome, shooter: e.players.indexOf(p), side: s, keeper: keeper ? e.players.indexOf(keeper) : -1, blocker: blocked ? e.players.indexOf(blocked) : -1, tx, ty, penalty: !!penalty, header, over: outcome === 'off' && !!e._over, xg: raw, x0: b.x, y0: b.y, ux, uy, rd };
@@ -552,7 +553,9 @@ function resolveShot(e) {
   const sh = e.shot, b = e.ball, p = e.players[sh.shooter], s = sh.side, side = sideKey(s), gk = e.players[sh.keeper];
   const gx = goalX(e, s);
   const travelled = (b.x - sh.x0) * sh.ux + (b.y - sh.y0) * sh.uy;
-  if (travelled < sh.rd) return false;
+  // the ball can also die before reaching the point (slowed by the ground): resolve it where it is
+  if (travelled < sh.rd && hyp(b.vx, b.vy) > 0.6) return false;
+  if (travelled < sh.rd) sh.rd = Math.max(0, travelled);
   // put the ball exactly at the resolution point (no tunnelling through players/lines)
   b.x = sh.x0 + sh.ux * sh.rd; b.y = sh.y0 + sh.uy * sh.rd;
   if (sh.outcome === 'blocked') {

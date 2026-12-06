@@ -146,7 +146,7 @@ function newSeason(w) {
 function evaluateSponsors(w, finalDiv, cups) {
   for (const t of w.clubs) {
     const s = t.sponsor; if (!s?.goal || s.season !== w.season) continue;
-    const table = w.clubs.filter(c => c.div === t.div).sort((a, b) => { const x = w.standings[a.id], y = w.standings[b.id]; return y.pts - x.pts || (y.gf - y.ga) - (x.gf - x.ga); });
+    const table = w.clubs.filter(c => c.div === t.div).sort(core.tableCmp(w));
     const pos = table.findIndex(c => c.id === t.id);
     if (s.goal.key === 'promote') s.met = pos === 0;
     if (s.goal.key === 'top3') s.met = pos <= 2;

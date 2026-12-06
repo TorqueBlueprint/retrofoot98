@@ -648,8 +648,8 @@ function buildStadium(scene, renderer, opts) {
     if (night) {
       const halo = new THREE.Sprite(new THREE.SpriteMaterial({ map: haloTex, color: 0xfff4dd, transparent: true, opacity: 0.75, blending: THREE.AdditiveBlending, depthWrite: false, fog: false }));
       const small = hd.w < 4;
-      halo.material.opacity = small ? 0.45 : 0.75;
-      halo.scale.set(small ? 6 : hd.w * 2.9, small ? 5 : hd.h * 3.9 + 4, 1); halo.position.set(x, y, z);
+      halo.material.opacity = small ? 0.3 : 0.5;
+      halo.scale.set(small ? 4.8 : hd.w * 2.4, small ? 4 : hd.h * 3.2 + 3, 1); halo.position.set(x, y, z);
       halo.layers.set(2);   // glows live on layer 2: the ambient-occlusion pass does not see them (no dark box around)
       scene.add(halo);
     }
@@ -660,7 +660,7 @@ function buildStadium(scene, renderer, opts) {
     for (const hd of new Set(corners)) {
       // the old towers stood ~100 m from the centre spot at 1700: nearer, lower lamps get weaker so the pitch is lit the same
       const dist = Math.hypot(hd.x, hd.y, hd.z), k = Math.min(1, Math.pow(dist / 102, 2));
-      const l = new THREE.SpotLight(0xfff8ee, 1700 * k * (heads.length > 4 ? 0.85 : 1), 280, 0.95, 0.65, 1.2);
+      const l = new THREE.SpotLight(0xfff8ee, 1700 * 0.82 * k * (heads.length > 4 ? 0.85 : 1), 280, 0.95, 0.65, 1.2);
       l.position.set(hd.x * 0.97, hd.y - 1, hd.z * 0.96); l.target.position.set(-Math.sign(hd.x) * 8, 0, -Math.sign(hd.z || 1) * 6); scene.add(l); scene.add(l.target);
     }
   }
@@ -704,6 +704,7 @@ export function createStadium3D(container, opts = {}) {
   if (!['alta', 'media', 'baixa'].includes(gfx)) gfx = 'alta';
   opts = { ...opts, night: opts.night ?? true, gfx };
   const renderer = new THREE.WebGLRenderer({ antialias: true, powerPreference: 'high-performance' });
+  renderer.localClippingEnabled = true;
   renderer.setPixelRatio(Math.min(Math.max(window.devicePixelRatio || 1, lowSpec ? 1 : 1.25), lowSpec ? 1.5 : 2));
   renderer.shadowMap.enabled = true; renderer.shadowMap.type = THREE.PCFSoftShadowMap;
   renderer.toneMapping = THREE.ACESFilmicToneMapping; renderer.toneMappingExposure = opts.night ? 1.12 : 1.05;
@@ -737,7 +738,7 @@ export function createStadium3D(container, opts = {}) {
       composer.addPass(gtao);
     }
     let POST = window.__rfPost || 'bgo'; try { POST = localStorage.getItem('rf14-post') || POST; } catch { /* ignore */ } // test hook: which passes (b bloom, g grade, o output)
-    if (POST.includes('b') && half) composer.addPass(new UnrealBloomPass(new THREE.Vector2(256, 256), opts.night ? 0.42 : 0.18, 0.55, opts.night ? 0.92 : 0.98));
+    if (POST.includes('b') && half) composer.addPass(new UnrealBloomPass(new THREE.Vector2(256, 256), opts.night ? 0.3 : 0.16, 0.5, opts.night ? 0.95 : 0.98));
     if (POST.includes('g')) composer.addPass(new ShaderPass({
       uniforms: { tDiffuse: { value: null }, uSat: { value: 1.1 }, uCon: { value: 1.08 }, uVig: { value: 0.22 } },
       vertexShader: 'varying vec2 vUv; void main(){ vUv = uv; gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0); }',
@@ -1393,6 +1394,8 @@ export function createStadium3D(container, opts = {}) {
     const k = opts.demo || snap ? 1 : Math.min(1, dt * (st.cam === 'tv' ? 2.2 : 3));
     st.camPos.lerp(desired, k); st.camLook.lerp(look, snap ? 1 : Math.min(1, dt * 4));
     camera.position.copy(st.camPos); camera.lookAt(st.camLook);
+    // the stand on the camera's side would hide the players near the touchline: cut it away while the camera is behind it
+    nearCut.constant = !opts.demo && camera.position.z < nearEdge ? -nearEdge : 1e6;
     // the ball is drawn bigger when the camera is far away, so it never disappears on screen
     ball.scale.setScalar(1.35); // always the same size (slightly larger than real so it reads on TV shots)
     if (st.slow < 0.9 && !opts.demo) camera.fov = lerp(camera.fov, Math.max(18, camera.fov - 6), dt * 2);
@@ -1426,6 +1429,24 @@ export function createStadium3D(container, opts = {}) {
     c.uniforms.uTime.value = now / 1000;
   }
 
+  // ---------------------------------------------------------------- near stand cut-away
+  // everything standing behind the front of the camera-side stand (its steps, fans, seats, poles, the houses behind)
+  // is clipped from the picture; the ground stays, so the bottom of the screen is grass and track, not a hole
+  const NS = STADIUMS[stadium.level].stands.find(q => q.side === 'N');
+  const nearEdge = -(H / 2 + (NS ? NS.off : 4) + 0.2);
+  const nearCut = new THREE.Plane(new THREE.Vector3(0, 0, 1), 1e6);
+  function applyNearCut() {
+    const box = new THREE.Box3();
+    scene.traverse(o => {
+      if (!(o.isMesh || o.isSprite || o.isInstancedMesh) || o.isSkinnedMesh) return;
+      const mats = Array.isArray(o.material) ? o.material : [o.material];
+      if (mats.some(m => !m || m.side === THREE.BackSide || /Ground|Asphalt|Gravel|Grass|Pitch/.test(m.name || ''))) return;
+      if (o.isInstancedMesh) { o.computeBoundingBox(); box.copy(o.boundingBox).applyMatrix4(o.matrixWorld); }
+      else box.setFromObject(o);
+      if (box.isEmpty() || box.min.z > nearEdge || box.max.y - box.min.y < 0.3) return;
+      for (const m of mats) { m.clippingPlanes = [nearCut]; m.needsUpdate = true; }
+    });
+  }
   // ---------------------------------------------------------------- render loop
   let raf = 0, info = null;
   function resize() {
@@ -1461,7 +1482,7 @@ export function createStadium3D(container, opts = {}) {
   raf = requestAnimationFrame(loop);
 
   return {
-    push, latestTick, ready: Promise.all([playersReady, stadium.model]).then(([r]) => r),
+    push, latestTick, ready: Promise.all([playersReady, stadium.model]).then(([r]) => { applyNearCut(); return r; }),
     get canvas() { return renderer.domElement; },
     setCamera(mode) { if (st.cam !== mode) st.camSnap = false; st.cam = mode; },
     get camera() { return st.cam; },

@@ -47,7 +47,7 @@ export const locked = () => !!me()?.ready || S.world?.stage === 'live';
 export const isLocal = () => S.world?.type === 'local';
 export function standingsOf(div) {
   const w = S.world;
-  return w.clubs.filter(c => c.div === div).sort((a, b) => { const x = w.standings[a.id], y = w.standings[b.id]; return y.pts - x.pts || (y.gf - y.ga) - (x.gf - x.ga) || y.gf - x.gf; });
+  return w.clubs.filter(c => c.div === div).sort((a, b) => { const x = w.standings[a.id], y = w.standings[b.id]; return y.pts - x.pts || (y.gf - y.ga) - (x.gf - x.ga) || y.gf - x.gf || String(a.name).localeCompare(String(b.name)); });
 }
 
 // ---------------------------------------------------------------- club colours and crests

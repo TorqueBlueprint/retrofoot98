@@ -1,11 +1,11 @@
 /* Ecrãs do jogo: cada módulo regista os seus aqui. */
 export const SCREENS = {};
 export const NAV = [
-  { title: 'O clube', items: ['clubes', 'inicio', 'carreira', 'financas', 'staff', 'formacao'] },
-  { title: 'A equipa', items: ['plantel', 'tatica', 'treino'] },
-  { title: 'Mercado', items: ['mercado', 'negociacoes', 'livres', 'leiloes', 'vender'] },
-  { title: 'Competições', items: ['classificacao', 'jornada', 'tacas', 'honra'] },
-  { title: 'Mundo', items: ['noticias', 'conversa', 'opcoes'] }
+  { title: 'O clube', short: 'Clube', icon: 'club', items: ['clubes', 'inicio', 'carreira', 'financas', 'staff', 'formacao'] },
+  { title: 'A equipa', short: 'Equipa', icon: 'team', items: ['plantel', 'tatica', 'treino'] },
+  { title: 'Mercado', short: 'Mercado', icon: 'market', items: ['mercado', 'negociacoes', 'livres', 'leiloes', 'vender'] },
+  { title: 'Competições', short: 'Provas', icon: 'cup', items: ['classificacao', 'jornada', 'tacas', 'honra'] },
+  { title: 'Mundo', short: 'Mundo', icon: 'world', items: ['noticias', 'conversa', 'opcoes'] }
 ];
 export function register(key, def) { SCREENS[key] = def; }
 export const panel = (title, body, extra = '', flush = false) => `<section class="panel"><header><h3>${title}</h3>${extra ? `<div class="row">${extra}</div>` : ''}</header><div class="body ${flush ? 'flush' : ''}">${body}</div></section>`;
