@@ -1054,16 +1054,17 @@ export function createStadium3D(container, opts = {}) {
   }
   function trotBlend(p, target, dt) {
     const t = p.A.Trot_Base; if (!t) return;
-    const w = t.getEffectiveWeight(); t.setEffectiveWeight(w + (target - w) * Math.min(1, dt * 8));
+    const w = t.getEffectiveWeight(); t.setEffectiveWeight(w + (target - w) * Math.min(1, dt * 20));
   }
   // test helper (window.__rfSlide = {}): counts frames where the legs do not match how fast the player moves
+  const OWN_FEET = new Set(['Strike_Run', 'Run_Turn_180', 'Turn_L90', 'Turn_R90', 'Slide_Tackle', 'Run_Stop', 'Idle_Sprint', 'Soccer_Tackle', 'Header_Jump']);
   function slideCheck(p, speed) {
     const S = window.__rfSlide; S.n = (S.n || 0) + 1; (S.use ||= {})[p.cur] = (S.use[p.cur] || 0) + 1;
     const tb = p.A.Trot_Base ? p.A.Trot_Base.getEffectiveWeight() : 0;
     const ref = STRIDE[p.cur] ? strideOf(p, p.cur) / (1 + tb) : 0;
     let bad = false;
     if (ref) { const legs = ref * (p.A[p.cur].timeScale || 1); bad = speed > 0.3 && Math.abs(legs - speed) / Math.max(speed, legs) > 0.35; }
-    else bad = speed > 0.6; // standing animation (idle, celebration…) while the body moves
+    else bad = speed > 0.6 && !OWN_FEET.has(p.cur); // standing animation (idle, celebration…) while the body moves
     if (bad && ref && (S.ex ||= []).length < 12) S.ex.push([p.cur, +speed.toFixed(2), +(p.A[p.cur].timeScale || 0).toFixed(2), +(st.hz / 10 * (st.slow || 1)).toFixed(2), p.busy > 0, p.A[p.cur].getEffectiveWeight().toFixed(2), +tb.toFixed(2), !!p.A.Trot_Base, p.A.Trot_Base?.isRunning?.()]);
     if (bad) { S.bad = (S.bad || 0) + 1; const k = (ref ? 'pernas:' : 'parado:') + p.cur; (S.by ||= {})[k] = (S.by[k] || 0) + 1; }
   }
@@ -1145,8 +1146,9 @@ export function createStadium3D(container, opts = {}) {
     if (d >= 3.5) return null;
     const shot = st.moments.some(mo => mo.res && !NOT_SHOT.has(mo.res) && near(mo));
     const pen = st.moments.some(mo => near(mo) && /pen[aá]lti/i.test(mo.text || ''));
-    const running = p.vel.length() / Math.max(0.3, (st.hz / 10) * (st.slow || 1)) > 2.6 && p.A.Strike_Run;
-    if (!pen && running && (shot || fast > 14)) return ['Strike_Run', shot ? 0.8 : 0.6, 'Kick_Soccerball', 0.45];
+    // on the move he kicks in stride (the jogging kick), standing still he plants and passes
+    const running = p.vel.length() / Math.max(0.3, (st.hz / 10) * (st.slow || 1)) > 1.8 && p.A.Strike_Run;
+    if (!pen && running) return ['Strike_Run', shot ? 0.8 : 0.6, 'Kick_Soccerball', 0.45];
     return [pen ? 'Penalty_Kick' : shot ? 'Strike' : 'Soccer_Pass', shot ? 0.8 : 0.6, 'Kick_Soccerball', 0.45];
   }
   // V15: the view plays ~2 s behind the match, so it can see a pass or shot coming. The kick starts early enough
