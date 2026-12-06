@@ -975,6 +975,18 @@ export function createStadium3D(container, opts = {}) {
     trotBlend(p, trot, dt);
   }
 
+  // V15: the body leans into a curve (more when faster) and a little forward when speeding up, back when braking,
+  // the way a runner does; nothing while a kick, tackle or fall is playing
+  function bodyLean(p, dt, rate) {
+    const k = Math.max(dt, 1e-3), sp = p.vel.length() / Math.max(rate, 0.3);
+    const om = Math.atan2(Math.sin(p.yaw - (p.lastYaw ?? p.yaw)), Math.cos(p.yaw - (p.lastYaw ?? p.yaw))) / k * Math.max(rate, 0.3) ** -1;
+    const acc = (sp - (p.lastSp ?? sp)) / k;
+    p.lastYaw = p.yaw; p.lastSp = sp;
+    const free = p.busy <= 0;
+    const roll = free ? clamp(-om * sp * 0.032, -0.24, 0.24) : 0, pitch = free ? clamp(acc * 0.015, -0.07, 0.1) : 0;
+    p.lean = lerp(p.lean || 0, roll, Math.min(1, dt * 5)); p.tilt = lerp(p.tilt || 0, pitch, Math.min(1, dt * 4));
+    p.model.rotation.z = p.lean; p.model.rotation.x = p.tilt;
+  }
   function trotBlend(p, target, dt) {
     const t = p.A.Trot_Base; if (!t) return;
     const w = t.getEffectiveWeight(); t.setEffectiveWeight(w + (target - w) * Math.min(1, dt * 8));
@@ -1059,7 +1071,42 @@ export function createStadium3D(container, opts = {}) {
   }
 
   // ---------------------------------------------------------------- match playback
-  const tmp = new THREE.Vector3(), ballV = new THREE.Vector3();
+  // which move sends the ball away: [animation, duration, fallback, fallback duration]
+  function kickFor(p, bx, by, bz, fast, tick = st.playhead) {
+    const d = p.pos.distanceTo(tmp2.set(toX(bx), 0, toZ(by)));
+    const near = mo => mo.tick >= tick - 2 && mo.tick <= tick + 16;
+    if (p.gk && d < 4) return [fast > 15 ? 'GK_Drop_Kick' : 'GK_Throw', 1.0, 'Kick_Soccerball', 0.45];
+    if (bz > 1.2 && d < 2.5) return [bz > 1.9 ? 'Header_Jump' : 'Header_Stand', 1.0, 'Soccer_Header', 1.1];
+    if (d >= 3.5) return null;
+    const shot = st.moments.some(mo => mo.res && !NOT_SHOT.has(mo.res) && near(mo));
+    const pen = st.moments.some(mo => near(mo) && /pen[aá]lti/i.test(mo.text || ''));
+    return [pen ? 'Penalty_Kick' : shot ? 'Strike' : 'Soccer_Pass', shot ? 0.8 : 0.6, 'Kick_Soccerball', 0.45];
+  }
+  // V15: the view plays ~2 s behind the match, so it can see a pass or shot coming. The kick starts early enough
+  // for the foot to reach the ball at the very moment it leaves, instead of starting at the contact pose afterwards.
+  function planKick(owner) {
+    const p = st.players[owner]; if (!p || p.busy > 0 || p.kickPlanned != null) return;
+    const rate = Math.max(1, st.hz * (st.slow || 1));                 // match ticks per real second right now
+    const fs = st.frames; let i = fs.length - 1;
+    while (i > 0 && fs[i - 1][0] > st.playhead) i--;
+    for (; i < fs.length && fs[i][0] <= st.playhead + rate * 0.7; i++) {
+      const f = fs[i]; if (f[0] <= st.playhead || f[5] === owner) continue;
+      const nxt = st.players[f[5]];
+      if (f[5] >= 0 && (!nxt || nxt.side !== p.side)) return;           // lost to an opponent: no kick
+      const g = fs[Math.min(fs.length - 1, i + 3)], span = Math.max(1, g[0] - f[0]) / rate;
+      const fast = Math.hypot(g[2] - f[2], g[3] - f[3]) / 10 / span / Math.max(0.3, (st.hz / 10) * (st.slow || 1));
+      const k = kickFor(p, f[2] / 10, f[3] / 10, g[4] / 10, fast, f[0]); if (!k) return;
+      const name = p.A[k[0]] ? k[0] : k[2], contact = CONTACT[name] ?? 0.2;
+      const ts = clamp((st.hz / 10) * (st.slow || 1) * 0.55, 1, 2), until = (f[0] - st.playhead) / rate;
+      if (until * ts > contact) return;                                  // not yet: wind-up starts later
+      if (!oneShot(p, name, name === k[0] ? k[1] : k[3])) return;
+      p.A[name].time = Math.max(0, contact - until * ts);
+      p.busy += until; p.kickPlanned = f[0];
+      return;
+    }
+  }
+
+  const tmp = new THREE.Vector3(), tmp2 = new THREE.Vector3(), ballV = new THREE.Vector3();
   function stepMatch(dt, now) {
     const latest = latestTick();
     const target = latest - DELAY * st.hz;
@@ -1105,22 +1152,18 @@ export function createStadium3D(container, opts = {}) {
       p.owner = i === owner;
       locomotion(p, p.vel.length(), dt, ball.position);
       if (window.__rfSlide) slideCheck(p, p.vel.length());
+      bodyLean(p, dt, rateNow);
     }
+    if (owner >= 0 && !st.paused && !st.free) planKick(owner);
     // actions derived from possession changes and ball speed
     if (owner !== st.lastOwner) {
       const prev = st.players[st.lastOwner], next = st.players[owner];
       if (prev && (owner < 0 || (next && next.side === prev.side))) {
-        // ball left the player: pass, cross or shot (header if it was in the air near the head)
-        const d = prev.pos.distanceTo(tmp.set(toX(bx), 0, toZ(by)));
-        const shot = st.moments.some(mo => mo.res && !NOT_SHOT.has(mo.res) && mo.tick >= st.playhead - 2 && mo.tick <= st.playhead + 16);
-        const fast = ballSpeed / Math.max(0.3, (st.hz / 10) * (st.slow || 1));
-        if (prev.gk && d < 4) { if (!oneShot(prev, fast > 15 ? 'GK_Drop_Kick' : 'GK_Throw', 1.0)) oneShot(prev, 'Kick_Soccerball', 0.45); }
-        else if (bz > 1.2 && d < 2.5) { if (!oneShot(prev, bz > 1.9 ? 'Header_Jump' : 'Header_Stand', 1.0)) oneShot(prev, 'Soccer_Header', 1.1); }
-        else if (d < 3.5) {
-          const pen = st.moments.some(mo => mo.tick >= st.playhead - 2 && mo.tick <= st.playhead + 16 && /pen[aá]lti/i.test(mo.text || ''));
-          const kick = pen ? 'Penalty_Kick' : shot ? 'Strike' : 'Soccer_Pass';
-          if (!oneShot(prev, kick, shot ? 0.8 : 0.6)) oneShot(prev, 'Kick_Soccerball', 0.45);
-        }
+        // ball left the player: pass, cross or shot (header if it was in the air near the head). Usually the kick was
+        // already started a moment earlier (see planKick below) so the foot meets the ball now; if not, start it here.
+        const planned = prev.kickPlanned != null && Math.abs(prev.kickPlanned - st.playhead) < st.hz * 0.8;
+        prev.kickPlanned = null;
+        if (!planned) { const k = kickFor(prev, bx, by, bz, ballSpeed / Math.max(0.3, (st.hz / 10) * (st.slow || 1))); if (k && !oneShot(prev, k[0], k[1])) oneShot(prev, k[2], k[3]); }
       }
       if (prev && next && next.side !== prev.side && next.pos.distanceTo(prev.pos) < 2.2 && !next.gk) { if (!(Math.random() < 0.3 && oneShot(next, 'Slide_Tackle', 1.2))) oneShot(next, 'Soccer_Tackle', 1.0); }
       if (next?.gk && next.busy <= 0 && bz > 0.4 && ballSpeed > 8) oneShot(next, bz > 1.8 && next.vel.length() > 2 ? 'GK_Catch_Run' : bz > 1.4 ? 'GK_Catch_Stand' : 'Goalkeeper_Catch', 1.2);
