@@ -14,7 +14,7 @@ const [g,a]=await Promise.all([L.loadAsync('assets/player.glb'),L.loadAsync('ass
 const names=a.animations.map(c=>c.name);
 const models=[],mixers=[];
 const pick=(new URLSearchParams(location.search).get('c')||names.slice(0,6).join(',')).split(',');
-pick.forEach((n,i)=>{const m=SkeletonUtils.clone(g.scene);const b=new THREE.Box3().setFromObject(m);const s=1.8/(b.max.y-b.min.y);m.scale.setScalar(s);m.position.x=(i-(pick.length-1)/2)*1.6;sc.add(m);
+pick.forEach((n,i)=>{const m=SkeletonUtils.clone(g.scene);m.updateMatrixWorld(true);let body=null;m.traverse(o=>{if(o.isMesh&&(!body||o.name==="Player"))body=o;});const b=new THREE.Box3().setFromObject(body,true);const s=1.8/(b.max.y-b.min.y);m.scale.setScalar(s);m.position.x=(i-(pick.length-1)/2)*1.6;sc.add(m);
  const mx=new THREE.AnimationMixer(m);const c=a.animations.find(x=>x.name===n);if(c){const act=mx.clipAction(c);act.play();}mixers.push(mx);
  const d=document.createElement('div');d.textContent=n+(c?'':' (missing)');document.getElementById('ui').appendChild(d);});
 window.__names=names;window.__set=t=>mixers.forEach(m=>m.setTime(t));
