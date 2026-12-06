@@ -1086,12 +1086,15 @@ export function createStadium3D(container, opts = {}) {
   // for the foot to reach the ball at the very moment it leaves, instead of starting at the contact pose afterwards.
   function planKick(owner) {
     const p = st.players[owner]; const why = r => { if (window.__rfKickWhy) window.__rfKickWhy[r] = (window.__rfKickWhy[r] || 0) + 1; };
-    if (!p) return; if (p.kickPlanned != null) return why('ja');
+    if (!p) return;
+    if (p.kickPlanned != null && st.playhead > p.kickPlanned + st.hz * 0.6) p.kickPlanned = null;   // that kick never came
+    if (p.kickPlanned != null) return why('ja');
     const rate = Math.max(1, st.hz * (st.slow || 1));                 // match ticks per real second right now
     const fs = st.frames; let i = fs.length - 1;
     while (i > 0 && fs[i - 1][0] > st.playhead) i--;
     for (; i < fs.length && fs[i][0] <= st.playhead + rate * 0.7; i++) {
       const f = fs[i]; if (f[0] <= st.playhead || f[5] === owner) continue;
+      if (fs[i + 1] && fs[i + 1][5] === owner) continue;                 // a one-frame flicker (a dribble touch), not a kick
       const nxt = st.players[f[5]];
       if (f[5] >= 0 && (!nxt || nxt.side !== p.side)) return why('perdeu');           // lost to an opponent: no kick
       const g = fs[Math.min(fs.length - 1, i + 3)], span = Math.max(1, g[0] - f[0]) / rate;
