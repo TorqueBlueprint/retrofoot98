@@ -1085,21 +1085,24 @@ export function createStadium3D(container, opts = {}) {
   // V15: the view plays ~2 s behind the match, so it can see a pass or shot coming. The kick starts early enough
   // for the foot to reach the ball at the very moment it leaves, instead of starting at the contact pose afterwards.
   function planKick(owner) {
-    const p = st.players[owner]; if (!p || p.busy > 0 || p.kickPlanned != null) return;
+    const p = st.players[owner]; const why = r => { if (window.__rfKickWhy) window.__rfKickWhy[r] = (window.__rfKickWhy[r] || 0) + 1; };
+    if (!p) return; if (p.busy > 0) return why('ocupado'); if (p.kickPlanned != null) return why('ja');
     const rate = Math.max(1, st.hz * (st.slow || 1));                 // match ticks per real second right now
     const fs = st.frames; let i = fs.length - 1;
     while (i > 0 && fs[i - 1][0] > st.playhead) i--;
     for (; i < fs.length && fs[i][0] <= st.playhead + rate * 0.7; i++) {
       const f = fs[i]; if (f[0] <= st.playhead || f[5] === owner) continue;
       const nxt = st.players[f[5]];
-      if (f[5] >= 0 && (!nxt || nxt.side !== p.side)) return;           // lost to an opponent: no kick
+      if (f[5] >= 0 && (!nxt || nxt.side !== p.side)) return why('perdeu');           // lost to an opponent: no kick
       const g = fs[Math.min(fs.length - 1, i + 3)], span = Math.max(1, g[0] - f[0]) / rate;
       const fast = Math.hypot(g[2] - f[2], g[3] - f[3]) / 10 / span / Math.max(0.3, (st.hz / 10) * (st.slow || 1));
-      const k = kickFor(p, f[2] / 10, f[3] / 10, g[4] / 10, fast, f[0]); if (!k) return;
+      const k = kickFor(p, f[2] / 10, f[3] / 10, g[4] / 10, fast, f[0]); if (!k) return why('longe');
       const name = p.A[k[0]] ? k[0] : k[2], contact = CONTACT[name] ?? 0.2;
-      const ts = clamp((st.hz / 10) * (st.slow || 1) * 0.55, 1, 2), until = (f[0] - st.playhead) / rate;
+      const pf = fs[Math.max(0, i - 1)], leave = (pf[0] + f[0]) / 2;
+      const ts = clamp((st.hz / 10) * (st.slow || 1) * 0.55, 1, 2), until = (leave - st.playhead) / rate;
+      if (until < 0) return why('passou');
       if (until * ts > contact) return;                                  // not yet: wind-up starts later
-      if (!oneShot(p, name, name === k[0] ? k[1] : k[3])) return;
+      if (!oneShot(p, name, name === k[0] ? k[1] : k[3])) return why('semanim');
       p.A[name].time = Math.max(0, contact - until * ts);
       p.busy += until; p.kickPlanned = f[0];
       return;
