@@ -644,14 +644,18 @@ function buildStadium(scene, renderer, opts) {
     }
     if (night) {
       const halo = new THREE.Sprite(new THREE.SpriteMaterial({ map: haloTex, color: 0xfff4dd, transparent: true, opacity: 0.75, blending: THREE.AdditiveBlending, depthWrite: false, fog: false }));
-      halo.scale.set(hd.w * 2.9, hd.h * 3.9 + 4, 1); halo.position.set(x, y, z); scene.add(halo);
+      const small = hd.w < 4;
+      halo.material.opacity = small ? 0.45 : 0.75;
+      halo.scale.set(small ? 6 : hd.w * 2.9, small ? 5 : hd.h * 3.9 + 4, 1); halo.position.set(x, y, z); scene.add(halo);
     }
   }
   if (night) {
     // at most four real spotlights (the GPU cost grows with each): the four heads nearest the corners
     const corners = [[1, 1], [1, -1], [-1, 1], [-1, -1]].map(([a, b]) => heads.slice().sort((p, q) => Math.hypot(p.x - a * 80, p.z - b * 60) - Math.hypot(q.x - a * 80, q.z - b * 60))[0]);
     for (const hd of new Set(corners)) {
-      const l = new THREE.SpotLight(0xfff8ee, 1700 * (heads.length > 4 ? 0.8 : 1), 280, 0.95, 0.65, 1.2);
+      // the old towers stood ~100 m from the centre spot at 1700: nearer, lower lamps get weaker so the pitch is lit the same
+      const dist = Math.hypot(hd.x, hd.y, hd.z), k = Math.min(1, Math.pow(dist / 102, 2));
+      const l = new THREE.SpotLight(0xfff8ee, 1700 * k * (heads.length > 4 ? 0.85 : 1), 280, 0.95, 0.65, 1.2);
       l.position.set(hd.x * 0.97, hd.y - 1, hd.z * 0.96); l.target.position.set(-Math.sign(hd.x) * 8, 0, -Math.sign(hd.z || 1) * 6); scene.add(l); scene.add(l.target);
     }
   }
