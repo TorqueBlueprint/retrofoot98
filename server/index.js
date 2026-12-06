@@ -20,8 +20,22 @@ const DATA_FILE = path.resolve(process.env.DATA_FILE || path.join(__dirname, '..
 const ROOT = path.resolve(__dirname, '../public');
 const empty = () => ({ accounts: [], sessions: [], worlds: [] });
 
-let db;
-try { db = JSON.parse(fs.readFileSync(DATA_FILE, 'utf8')); } catch (e) { if (e.code === 'ENOENT') db = empty(); else throw e; }
+// V15: a save broken by a crash or power cut no longer stops the game: fall back to the backup (or the last temp file)
+const BACKUP = DATA_FILE.replace(/\.json$/, '') + '.bak.json';
+function loadDB() {
+  let firstErr = null;
+  for (const f of [DATA_FILE, BACKUP, DATA_FILE + '.tmp']) {
+    try { const v = JSON.parse(fs.readFileSync(f, 'utf8')); if (f !== DATA_FILE) console.warn(`Gravação principal ilegível: recuperada a partir de ${path.basename(f)}.`); return v; }
+    catch (e) { if (f === DATA_FILE) { if (e.code === 'ENOENT') { if (!fs.existsSync(BACKUP)) return empty(); } else firstErr = e; } }
+  }
+  if (firstErr) {
+    // nothing readable: keep the broken file aside (never overwrite it) and start clean
+    try { fs.copyFileSync(DATA_FILE, DATA_FILE.replace(/\.json$/, '') + '.estragado-' + Date.now() + '.json'); } catch { /* ignore */ }
+    console.error('Não foi possível ler a gravação; foi guardada uma cópia e o jogo começa vazio.', firstErr.message);
+  }
+  return empty();
+}
+let db = loadDB();
 for (const k of ['accounts', 'sessions', 'worlds']) db[k] ||= [];
 
 // V13: saves from older versions contained real 1998/99 footballers. Rename them once (stats are kept).
@@ -41,7 +55,21 @@ for (const k of ['accounts', 'sessions', 'worlds']) db[k] ||= [];
 
 const streams = new Map();
 const lobbyStreams = new Set();
-function save() { fs.mkdirSync(path.dirname(DATA_FILE), { recursive: true }); const temp = DATA_FILE + '.tmp'; fs.writeFileSync(temp, JSON.stringify(db), 'utf8'); fs.renameSync(temp, DATA_FILE); }
+let lastBackup = 0;
+function save() {
+  fs.mkdirSync(path.dirname(DATA_FILE), { recursive: true });
+  const temp = DATA_FILE + '.tmp', text = JSON.stringify(db);
+  // write the whole file and flush it to the disk before it replaces the old one
+  if (fs.openSync && fs.fsyncSync) { const fd = fs.openSync(temp, 'w'); try { fs.writeSync(fd, text, null, 'utf8'); fs.fsyncSync(fd); } finally { fs.closeSync(fd); } }
+  else fs.writeFileSync(temp, text, 'utf8');
+  // a backup copy every few minutes (the previous good save)
+  if (Date.now() - lastBackup > 180000 && fs.existsSync(DATA_FILE)) { try { fs.copyFileSync(DATA_FILE, BACKUP); lastBackup = Date.now(); } catch { /* ignore */ } }
+  // Windows: an antivirus holding the file makes the rename fail for a moment; try again
+  for (let k = 0; ; k++) {
+    try { fs.renameSync(temp, DATA_FILE); break; }
+    catch (e) { if (k >= 4 || !['EPERM', 'EBUSY', 'EACCES'].includes(e.code)) throw e; const until = Date.now() + 40 * (k + 1); while (Date.now() < until) { /* short wait */ } }
+  }
+}
 function send(res, code, data, headers = {}) { if (res.writableEnded) return; res.writeHead(code, { 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store', 'X-Content-Type-Options': 'nosniff', ...headers }); res.end(JSON.stringify(data)); }
 const fail = (code, message) => { const e = new Error(message); e.code = code; throw e; };
 const cookieToken = req => (req.headers.cookie || '').split(';').map(x => x.trim()).find(x => x.startsWith('sid='))?.slice(4);

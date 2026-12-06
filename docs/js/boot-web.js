@@ -23,11 +23,29 @@
     clearTimeout(flushTimer);
     flushTimer = setTimeout(flush, 400);
   }
+  // V15: a write only counts as saved when the browser confirms it; a failure (full storage) is shown and retried
+  let failed = 0;
   function flush() {
     if (!db || !pending.size) return;
-    const tx = db.transaction(STORE, 'readwrite'), st = tx.objectStore(STORE);
-    for (const [k, v] of pending) { if (v === null) st.delete(k); else st.put(v, k); }
-    pending.clear();
+    const batch = new Map(pending); pending.clear();
+    let tx;
+    try {
+      tx = db.transaction(STORE, 'readwrite'); const st = tx.objectStore(STORE);
+      for (const [k, v] of batch) { if (v === null) st.delete(k); else st.put(v, k); }
+    } catch (e) { return retry(batch, e); }
+    tx.oncomplete = () => { if (failed) { failed = 0; note('Jogo guardado de novo.'); } };
+    tx.onerror = tx.onabort = () => retry(batch, tx.error);
+  }
+  function retry(batch, err) {
+    for (const [k, v] of batch) if (!pending.has(k)) pending.set(k, v);
+    failed++;
+    if (failed === 1 || failed % 10 === 0) note('Não foi possível guardar o jogo neste navegador' + (err?.name === 'QuotaExceededError' ? ' (espaço cheio)' : '') + '. Vamos tentar outra vez.', true);
+    clearTimeout(flushTimer); flushTimer = setTimeout(flush, Math.min(30000, 2000 * failed));
+  }
+  function note(text, err) {
+    const t = document.getElementById('toast'); if (!t) return;
+    t.textContent = text; t.className = 'toast' + (err ? ' err' : ''); t.hidden = false;
+    clearTimeout(note.timer); note.timer = setTimeout(() => { t.hidden = true; }, 5000);
   }
   window.addEventListener('pagehide', flush);
   document.addEventListener('visibilitychange', () => { if (document.hidden) flush(); });
@@ -171,7 +189,22 @@
   window.EventSource = LocalEventSource;
 
   // ---------------------------------------------------------------- start
+  // only one open copy of the game per browser: two tabs would overwrite each other's progress
+  function oneTab() {
+    if (!navigator.locks?.request) return Promise.resolve(true);
+    return new Promise(resolve => {
+      navigator.locks.request('rf-game-' + DB_NAME, { ifAvailable: true }, lock => {
+        if (!lock) { resolve(false); return null; }
+        resolve(true); return new Promise(() => {});   // held while this page is open
+      }).catch(() => resolve(true));
+    });
+  }
   window.RFWebReady = (async () => {
+    if (!(await oneTab())) {
+      document.getElementById('app').innerHTML = '<div class="boot"><div><h2>O RetroFoot já está aberto noutra janela.</h2><p class="muted">Fecha a outra janela (ou separador) e recarrega esta página. Assim nenhuma das duas apaga o progresso da outra.</p></div></div>';
+      throw Object.assign(new Error('open elsewhere'), { shown: true });
+    }
+    try { navigator.storage?.persist?.(); } catch { /* ask the browser not to clear the saves when space runs low */ }
     try {
       db = await openDB();
       await new Promise((resolve) => {

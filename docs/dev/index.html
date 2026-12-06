@@ -17,6 +17,6 @@
 <script src="js/boot-web.js"></script>
 <script src="portraits.js"></script>
 <script src="match2d.js"></script>
-<script>window.RFWebReady.then(function () { var s = document.createElement("script"); s.type = "module"; s.src = "js/main.js"; document.body.appendChild(s); });</script>
+<script>window.RFWebReady.then(function () { var s = document.createElement("script"); s.type = "module"; s.src = "js/main.js"; document.body.appendChild(s); }).catch(function (e) { if (e && e.shown) return; document.getElementById("app").innerHTML = "<div class=\"boot\"><div><h2>O jogo não conseguiu arrancar.</h2><p class=\"muted\">" + String((e && e.message) || e).replace(/</g, "&lt;") + "</p><p class=\"muted\">Recarrega a página. Se continuar, a gravação pode estar danificada: o jogo tenta usar a cópia de segurança automaticamente.</p></div></div>"; });</script>
 </body>
 </html>

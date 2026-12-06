@@ -37,7 +37,7 @@ fs.writeFileSync(path.join(OUT, 'js', 'server-web.js'), bundle);
 // ---- index.html: start the in-page server before the game
 let html = fs.readFileSync(path.join(OUT, 'index.html'), 'utf8');
 html = html.replace('<script src="portraits.js"></script>', '<script src="js/server-web.js"></script>\n<script src="js/boot-web.js"></script>\n<script src="portraits.js"></script>');
-html = html.replace('<script type="module" src="js/main.js"></script>', '<script>window.RFWebReady.then(function () { var s = document.createElement("script"); s.type = "module"; s.src = "js/main.js"; document.body.appendChild(s); });</script>');
+html = html.replace('<script type="module" src="js/main.js"></script>', '<script>window.RFWebReady.then(function () { var s = document.createElement("script"); s.type = "module"; s.src = "js/main.js"; document.body.appendChild(s); }).catch(function (e) { if (e && e.shown) return; document.getElementById("app").innerHTML = "<div class=\\"boot\\"><div><h2>O jogo não conseguiu arrancar.</h2><p class=\\"muted\\">" + String((e && e.message) || e).replace(/</g, "&lt;") + "</p><p class=\\"muted\\">Recarrega a página. Se continuar, a gravação pode estar danificada: o jogo tenta usar a cópia de segurança automaticamente.</p></div></div>"; });</script>');
 fs.writeFileSync(path.join(OUT, 'index.html'), html);
 fs.copyFileSync(path.join(__dirname, 'boot-web.js'), path.join(OUT, 'js', 'boot-web.js'));
 fs.writeFileSync(path.join(OUT, '.nojekyll'), '');
