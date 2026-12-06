@@ -1057,7 +1057,7 @@ export function createStadium3D(container, opts = {}) {
   }
   // test helper (window.__rfSlide = {}): counts frames where the legs do not match how fast the player moves
   function slideCheck(p, speed) {
-    const S = window.__rfSlide; S.n = (S.n || 0) + 1;
+    const S = window.__rfSlide; S.n = (S.n || 0) + 1; (S.use ||= {})[p.cur] = (S.use[p.cur] || 0) + 1;
     const tb = p.A.Trot_Base ? p.A.Trot_Base.getEffectiveWeight() : 0;
     const ref = STRIDE[p.cur] ? strideOf(p, p.cur) / (1 + tb) : 0;
     let bad = false;
