@@ -265,6 +265,7 @@ function physio(w, t, { kind, playerId }) {
 function setListing(w, t, playerId, price) {
   const p = t.players.find(x => x.id === playerId); if (!p) throw Error('Jogador inválido.');
   if (p.loan) throw Error('Um jogador emprestado não pode ser posto à venda.');
+  if ((w.auctions || []).some(a => a.status === 'open' && a.playerId === p.id)) throw Error('Este jogador está em leilão.');
   const n = Number(price);
   if (!n) { p.listPrice = null; return; }
   if (!Number.isFinite(n) || n < 50 || n > 99999999) throw Error('Indica um preço válido.');

@@ -15,9 +15,11 @@ function clauseOf(w, c, p) {
 function setClause(w, t, playerId, level) {
   const p = t.players.find(x => x.id === playerId); if (!p) throw Error('Jogador inválido.');
   if (!CLAUSE[level]) throw Error('Nível de cláusula inválido.');
-  p.baseWage ??= p.wage;
+  // work from the wage the player earns now (it may have grown since signing), not an old base
+  const base = p.wage / (CLAUSE[p.clauseLevel || 'Normal']?.wage || 1);
+  p.baseWage = Math.round(base);
   p.clauseLevel = level;
-  p.wage = Math.max(7, Math.round(p.baseWage * CLAUSE[level].wage));
+  p.wage = Math.max(7, Math.round(base * CLAUSE[level].wage));
 }
 function payClause(w, buyer, playerId) {
   const f = findPlayer(w, playerId); if (!f) throw Error('Jogador não encontrado.');
@@ -50,11 +52,15 @@ function createAuction(w, t, playerId, start, rounds) {
   require('./transfers').requireWindow(w);
   const p = t.players.find(x => x.id === playerId); if (!p) throw Error('Jogador inválido.');
   if (p.loan) throw Error('Um jogador emprestado não pode ir a leilão.');
+  if ((p.noResaleUntil || 0) > w.roundsPlayed) throw Error(`${p.name} foi contratado há pouco e ainda não pode ser revendido.`);
   if (t.players.length <= 15) throw Error('Plantel curto demais para leiloar jogadores.');
   if (w.auctions.some(a => a.status === 'open' && a.playerId === p.id)) throw Error('Este jogador já está em leilão.');
   if (w.auctions.filter(a => a.status === 'open' && a.sellerId === t.id).length >= 3) throw Error('Máximo de 3 leilões abertos por clube.');
   const s = Math.round(Number(start)); if (!Number.isFinite(s) || s < 100 || s > 5e6) throw Error('Base de licitação inválida (entre 100 e 5 000 000 contos).');
-  const r = clamp(Number(rounds) | 0 || 1, 1, 3);
+  let r = clamp(Number(rounds) | 0 || 1, 1, 3);
+  // the auction has to end while the transfer window is still open
+  const T = require('./transfers'), win = T.windowInfo(w);
+  if (win.closesAfter) r = Math.max(1, Math.min(r, win.closesAfter - w.round));
   const a = { id: core.id(), playerId: p.id, playerName: p.name, pos: p.pos, skill: p.skill, age: p.age, sellerId: t.id, start: s, bid: 0, bidderId: null, bids: [], endsAt: w.roundsPlayed + r, status: 'open', createdAt: Date.now() };
   w.auctions.unshift(a); w.auctions = w.auctions.slice(0, 120);
   p.listPrice = null;
@@ -68,6 +74,7 @@ function bid(w, t, auctionId, amount) {
   const f = findPlayer(w, a.playerId); if (!f || f.c.id !== a.sellerId) throw Error('Jogador já indisponível.');
   const v = Math.round(Number(amount)); if (!Number.isFinite(v) || v < minNext(a)) throw Error(`A licitação mínima é ${minNext(a).toLocaleString('pt-PT')} contos.`);
   if (f.p.skill > CAP[t.div]) throw Error('Força acima do teto da tua divisão.');
+  if (isHuman(w, a.sellerId) && isHuman(w, t.id)) { const floor = require('./transfers').minHumanPrice(w, t, f.c, f.p); if (v < floor) throw Error(`Entre treinadores a licitação mínima é metade do valor de mercado (${floor.toLocaleString('pt-PT')} contos).`); }
   const why = require('./transfers').refusal(f.p, t, core.club(w, a.sellerId)); if (why) throw Error(why);
   if (t.players.length >= 25) throw Error('Plantel cheio.');
   if (t.budget < v + 600 + leadingTotal(w, t.id, a.id)) throw Error('Saldo insuficiente (conta também com as tuas licitações a ganhar noutros leilões).');
@@ -117,6 +124,7 @@ function settle(w, onWin) {
       const buyer = core.club(w, b.clubId);
       try {
         const T = require('./transfers'); if (T.refusal(f.p, buyer, seller)) throw Error('recusa');
+        if (isHuman(w, seller.id) && isHuman(w, buyer.id) && b.amount < T.minHumanPrice(w, buyer, seller, f.p)) throw Error('abaixo do mínimo');
         const newWage = T.wageDemand(f.p, buyer, seller); T.checkWages(w, buyer, newWage);
         core.transfer(w, seller, buyer, f.p, b.amount);
         f.p.wage = newWage; f.p.baseWage = newWage; f.p.contract = Math.max(f.p.contract ?? 2, 3);

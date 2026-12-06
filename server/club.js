@@ -59,6 +59,7 @@ function sponsorOffers(w, t) {
 }
 function chooseSponsor(w, t, kind) {
   if (t.sponsor?.season === w.season && !t.sponsor.auto) throw Error('Já tens patrocinador nesta época.');
+  if (w.round >= 3) throw Error('As propostas de patrocínio só se aceitam até à jornada 3. Na próxima época há novas propostas.');
   const o = sponsorOffers(w, t).find(x => x.kind === kind); if (!o) throw Error('Proposta inválida.');
   t.sponsor = { ...o, season: w.season };
   core.log(w, `🤝 ${t.name} assinou com o patrocinador ${o.name}.`);

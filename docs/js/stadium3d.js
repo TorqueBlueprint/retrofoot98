@@ -1434,7 +1434,7 @@ export function createStadium3D(container, opts = {}) {
   // is clipped from the picture; the ground stays, so the bottom of the screen is grass and track, not a hole
   const NS = STADIUMS[stadium.level].stands.find(q => q.side === 'N');
   const nearEdge = -(H / 2 + (NS ? NS.off : 4) + 0.2);
-  const nearCut = new THREE.Plane(new THREE.Vector3(0, 0, 1), opts.demo ? 1e6 : -nearEdge)  // the first camera already stands behind the near stand;
+  const nearCut = new THREE.Plane(new THREE.Vector3(0, 0, 1), opts.demo ? 1e6 : -nearEdge);  // the first camera already stands behind the near stand
   function applyNearCut() {
     const box = new THREE.Box3();
     scene.traverse(o => {

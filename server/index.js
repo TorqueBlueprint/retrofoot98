@@ -447,8 +447,13 @@ async function api(req, res, url) {
     if (!pl) fail(404, 'Jogador indisponível.');
     guard(() => { transfers.requireWindow(w); const why = transfers.refusal(pl, team, seller); if (why) throw Error(why); });
     if (team.budget < l.option + 600) fail(400, 'Saldo insuficiente.');
+    if (game.owner(w, seller.id) && game.owner(w, team.id) && l.option < transfers.minHumanPrice(w, team, seller, pl)) fail(400, 'Entre treinadores a opção de compra tem de ser pelo menos metade do valor de mercado.');
     team.budget -= l.option; seller.budget += l.option;
     game.ledger(w, team, -l.option, 'Opção de compra: ' + pl.name); game.ledger(w, seller, l.option, 'Opção de compra: ' + pl.name);
+    // same rules as a normal transfer: 5% tax for a coach who sells, no instant resale to another coach
+    if (game.owner(w, seller.id)) { const tax = Math.round(l.option * game.TRANSFER_TAX); seller.budget -= tax; game.ledger(w, seller, -tax, 'Taxa de transferência (5%): ' + pl.name); }
+    if (game.owner(w, team.id)) pl.noResaleUntil = w.roundsPlayed + 6;
+    pl.protectedUntil = w.roundsPlayed + 4;
     pl.loan = null; w.loans = w.loans.filter(x => x !== l);
     game.log(w, `${team.name} exerceu a opção de compra de ${pl.name}.`);
     return ok();
@@ -465,6 +470,7 @@ function releasePlayer(w, t, playerId) {
   if (t.budget < cost + 600) throw Error(`A rescisão custa ${cost.toLocaleString('pt-PT')} contos e não tens saldo suficiente.`);
   t.budget -= cost; game.ledger(w, t, -cost, `Rescisão: ${pl.name}`);
   t.players = t.players.filter(x => x !== pl); game.repairLineup(w, t);
+  pl.releasedBy = t.id; pl.releasedUntil = w.roundsPlayed + Math.max(6, 24 - w.round); // no cheap re-signing straight away
   transfers.seasonRelease(w, t, pl);
   game.log(w, `✂ ${t.name} rescindiu com ${pl.name} (custo ${cost.toLocaleString('pt-PT')} contos). Agora é agente livre.`);
   return { cost };

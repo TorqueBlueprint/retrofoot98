@@ -17,6 +17,10 @@ const r50 = x => Math.max(50, Math.round(x / 50) * 50);
 const rnd = (a, b) => a + Math.random() * (b - a);
 const fmt = n => Math.round(n).toLocaleString('pt-PT');
 
+/** Instalments a club still has to pay for earlier purchases. */
+function owedInstalments(w, clubId) {
+  return (w.transferNews || []).filter(x => x.type === 'instalment' && x.buyer === clubId).reduce((a, x) => a + (x.amount || 0), 0);
+}
 // ---------------------------------------------------------------- windows
 function windowOpen(w) {
   if (w.options?.windows === false) return true;
@@ -77,6 +81,7 @@ function aiSellBlock(w, seller, p) {
   return null;
 }
 function settle(w, o) {
+  if (!windowOpen(w)) { o.status = 'expired'; o.turn = 'none'; o.note = 'O mercado fechou antes de o negócio ficar fechado.'; return; }
   const buyer = core.club(w, o.buyerId), seller = core.club(w, o.sellerId);
   const p = seller?.players.find(x => x.id === o.playerId);
   if (!buyer || !p) throw Error('O jogador deixou de estar disponível.');
@@ -181,7 +186,10 @@ function buildOffer(w, team, data) {
   const option = kind === 'loan' ? core.number(data.option, 0, 99999999) : 0;
   if (amount <= 0) throw Error('Indica um valor.');
   if (installments > amount * 0.5) throw Error('No máximo metade do valor pode ficar para pagar mais tarde.');
-  if (team.budget < amount - installments + 600) throw Error('Orçamento insuficiente para esta proposta e a reserva mínima.');
+  const owed = owedInstalments(w, team.id);
+  if (team.budget - owed < amount - installments + 600) throw Error(owed ? `Orçamento insuficiente: ainda deves ${fmt(owed)} contos em prestações.` : 'Orçamento insuficiente para esta proposta e a reserva mínima.');
+  // what is left after paying now must cover at least half of everything still to be paid later
+  if (installments && team.budget - (amount - installments) - 600 < (owed + installments) * 0.5) throw Error('Dívida a prestações demasiado alta para o teu saldo. Paga mais agora ou espera pelas prestações em curso.');
   if (p.skill > CAP[team.div] + (kind === 'loan' ? 4 : 0)) throw Error('Força acima do teto desta divisão.');
   if (team.players.length >= 25) throw Error('Plantel cheio (máximo 25).');
   if (seller.players.length <= 14) throw Error('O clube vendedor tem poucos jogadores.');
@@ -190,6 +198,7 @@ function buildOffer(w, team, data) {
   if (isHuman(w, seller.id)) {
     const floor = minHumanPrice(w, team, seller, p);
     if (kind === 'buy' && amount < floor) throw Error(`Entre treinadores o preço mínimo é metade do valor de mercado (${fmt(floor)} contos).`);
+    if (kind === 'loan' && option && amount + option < floor) throw Error(`Entre treinadores, empréstimo + opção de compra têm de somar pelo menos metade do valor de mercado (${fmt(floor)} contos).`);
     if ((p.noResaleUntil || 0) > w.roundsPlayed) throw Error(`${p.name} foi contratado há pouco e não pode ser revendido a outro treinador antes da jornada ${p.noResaleUntil - w.roundsPlayed + w.round + 1}.`);
   }
   const why = refusal(p, team, seller); if (why) throw Error(why);
@@ -211,7 +220,7 @@ function respond(w, team, data) {
   if (data.decision === 'counter') {
     const next = core.number(data.amount, 0, 99999999); if (next <= 0) throw Error('Indica um valor válido.');
     const p = core.club(w, o.sellerId)?.players.find(x => x.id === o.playerId);
-    if (p && isHuman(w, o.buyerId) && isHuman(w, o.sellerId) && o.kind === 'buy' && next < minHumanPrice(w, core.club(w, o.buyerId), core.club(w, o.sellerId), p)) throw Error('Entre treinadores o preço mínimo é metade do valor de mercado.');
+    if (p && isHuman(w, o.buyerId) && isHuman(w, o.sellerId) && (o.kind === 'buy' || o.option) && next + (o.kind === 'loan' ? o.option || 0 : 0) < minHumanPrice(w, core.club(w, o.buyerId), core.club(w, o.sellerId), p)) throw Error('Entre treinadores o preço mínimo é metade do valor de mercado.');
     o.amount = next; o.turn = o.turn === 'buyer' ? 'seller' : 'buyer'; o.note = 'Nova contraproposta.';
     aiTurn(w, o); return;
   }
@@ -245,7 +254,8 @@ function signFree(w, t, playerId, wage) {
   const p = w.freeAgents.find(x => x.id === playerId); if (!p) throw Error('Agente livre já não está disponível.');
   if (t.players.length >= 25) throw Error('Plantel cheio (máximo 25).');
   if (p.skill > CAP[t.div]) throw Error(`Força acima do teto da ${t.div}.ª Divisão.`);
-  wage = Math.round(Number(wage)); if (!(wage > 0)) throw Error('Indica um salário.');
+  wage = Math.round(Number(wage)); if (!Number.isFinite(wage) || !(wage > 0)) throw Error('Indica um salário.');
+  if (p.releasedBy === t.id && (p.releasedUntil || 0) > w.roundsPlayed) throw Error(`${p.name} saiu do teu clube há pouco e não quer voltar esta época.`);
   p.tries ||= {}; const tries = p.tries[t.id] || 0;
   if (tries >= 3) throw Error(`${p.name} já não quer negociar contigo.`);
   const bonus = wage * 6;
@@ -308,4 +318,4 @@ function view(w, me) {
   };
 }
 
-module.exports = { aiOffersForHumans, WINDOWS, CAP, windowOpen, windowInfo, requireWindow, wageDemand, wageBill, wageCap, refusal, askingPrice, aiAsSeller, aiAsBuyer, aiTurn, buildOffer, respond, settle, signFree, ensureFreeAgents, seasonRelease, aiSeasonClearOut, afterLeagueRound, playerMarket, view, checkWages };
+module.exports = { owedInstalments, minHumanPrice, aiOffersForHumans, WINDOWS, CAP, windowOpen, windowInfo, requireWindow, wageDemand, wageBill, wageCap, refusal, askingPrice, aiAsSeller, aiAsBuyer, aiTurn, buildOffer, respond, settle, signFree, ensureFreeAgents, seasonRelease, aiSeasonClearOut, afterLeagueRound, playerMarket, view, checkWages };
