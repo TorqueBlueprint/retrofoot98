@@ -25,6 +25,19 @@ const ONE_SHOTS = ['GK_Dive_Right', 'GK_Dive_Left', 'GK_Block', 'GK_Catch_Stand'
 const CONTACT = { Soccer_Pass: 0.41, Strike: 0.45, Strike_Run: 0.43, Kick_Soccerball: 0.4, GK_Drop_Kick: 1.85, GK_Throw: 1.35, Penalty_Kick: 0.35, Header_Jump: 0.5, GK_Dive_Right: 0.35, GK_Dive_Left: 0.35 };
 const NOT_SHOT = new Set(['foul', 'offside', 'injury', 'card', 'red']); // moments that are not shots (no slow motion)
 const CELEBRATIONS = ['Victory', 'Celebrate_Victory', 'Celebrate_Fist_Pump'];
+// V16: ball actions sent by the engine (server/engine.js ACT_FIELDS):
+//   [tick, f, kind, player, side, x0, y0, x1, y1, apex, speed, curve, outcome, restart] (lengths in decimetres)
+// The action happens at (tick - 1 + f) on the frame timeline; trailing empty fields may be missing.
+const A_TICK = 0, A_F = 1, A_KIND = 2, A_P = 3, A_X0 = 5, A_Y0 = 6, A_X1 = 7, A_Y1 = 8, A_APEX = 9, A_OUT = 12, A_RS = 13;
+const actTime = a => a[A_TICK] - 1 + (a[A_F] || 0);
+const KICK_KINDS = new Set(['pass', 'long', 'through', 'cross', 'clear', 'throw', 'shot', 'header', 'volley', 'pen']);
+// kinds whose apex is the top of the ball's flight (for ctrl, int and save it is the height of the ball at the touch)
+const FLIGHT_KINDS = new Set(['long', 'cross', 'clear', 'shot', 'header', 'volley', 'pen', 'block', 'pass', 'through']);
+// contact moments not in CONTACT (estimated, used only when an action schedules the clip)
+const ACT_CONTACT = { Throw_In: 1.25, Soccer_Header: 0.9, Header_Stand: 0.45, Soccer_Tackle: 0.45, Slide_Tackle: 0.4, GK_Catch_Stand: 0.55, GK_Catch_Run: 0.6, GK_Scoop: 0.6, GK_Block: 0.35, Goalkeeper_Catch: 0.6, Goalkeeper_Diving_Save: 0.6 };
+const ENGINE_DT = 0.1, GRAVITY = 9.8;
+const ACTION_CLIPS = new Set(['Soccer_Pass', 'Strike', 'Strike_Run', 'Kick_Soccerball', 'Penalty_Kick', 'Throw_In', 'GK_Throw', 'GK_Drop_Kick', 'Header_Jump', 'Header_Stand', 'Soccer_Header',
+  'Soccer_Tackle', 'Slide_Tackle', 'GK_Dive_Left', 'GK_Dive_Right', 'Goalkeeper_Diving_Save', 'GK_Block', 'GK_Catch_Stand', 'GK_Catch_Run', 'GK_Scoop', 'Goalkeeper_Catch']);
 
 export function webglAvailable() {
   try { const c = document.createElement('canvas'); return !!(c.getContext('webgl2') || c.getContext('webgl')); } catch { return false; }
@@ -761,7 +774,7 @@ export function createStadium3D(container, opts = {}) {
   }
 
   const st = {
-    frames: [], roster: [], moments: [], hz: 15, playhead: null, alive: true, last: performance.now(), phase: 'first',
+    frames: [], roster: [], moments: [], acts: [], hasActs: false, actDone: new Set(), hz: 15, playhead: null, alive: true, last: performance.now(), phase: 'first',
     players: [], officials: [], dived: new Set(), ball: null, ready: false, cam: opts.camera || 'tv', camPos: new THREE.Vector3(0, 19, -H / 2 - 25), camLook: new THREE.Vector3(0, 0, 0), camSnap: false,
     lastOwner: -1, prevBall: null, prevBallV: new THREE.Vector3(), lastScore: null, cheer: 0, shownMoment: new Set(),
     names: opts.names || ['Casa', 'Fora'], short: opts.short || ['CAS', 'FOR'], fps: 0, fpsAcc: 0, fpsN: 0, paused: false, free: false
@@ -939,6 +952,31 @@ export function createStadium3D(container, opts = {}) {
     }
     const keep = opts.keep || 1500;
     if (st.frames.length > keep) st.frames.splice(0, st.frames.length - keep);
+    // V16: the engine's ball actions, in time order (a server without them sends no "acts": the old guesses stay)
+    if (Array.isArray(data.acts)) {
+      st.hasActs = true;
+      for (const a of data.acts) {
+        const t = actTime(a), last = st.acts[st.acts.length - 1];
+        if (last && (t < actTime(last) || (t === actTime(last) && st.acts.some(x => x[A_TICK] === a[A_TICK] && x[A_KIND] === a[A_KIND] && x[A_P] === a[A_P] && x[A_F] === a[A_F])))) continue;
+        st.acts.push(a);
+      }
+      const t0 = st.frames.length ? st.frames[0][0] : 0;
+      let k = 0; while (k < st.acts.length && st.acts[k][A_TICK] < t0) k++;
+      if (k) { for (const a of st.acts.slice(0, k)) st.actDone.delete(actKey(a)); st.acts.splice(0, k); }
+    }
+  }
+  const actKey = a => a[A_TICK] + ':' + a[A_F] + ':' + a[A_KIND] + ':' + a[A_P];
+  /** Actions whose moment lies in [from, to] (frame ticks, fractional). */
+  function actsBetween(from, to) {
+    const out = [];
+    for (const a of st.acts) { const t = actTime(a); if (t > to) break; if (t >= from) out.push(a); }
+    return out;
+  }
+  /** The last action at or before tick t (frame ticks, fractional). */
+  function actAt(t) {
+    let best = null;
+    for (const a of st.acts) { if (actTime(a) > t) break; best = a; }
+    return best;
   }
   const latestTick = () => st.frames.length ? st.frames[st.frames.length - 1][0] : 0;
   // which half a frame belongs to (the clock passes 45:00 in first-half added time, so it is not enough)
@@ -1257,6 +1295,87 @@ export function createStadium3D(container, opts = {}) {
     }
   }
 
+  // ---------------------------------------------------------------- V16: moves from the engine's action stream
+  // did the keeper have the ball in his hands (he caught it or claimed it) before this action?
+  function inHands(a) {
+    for (let k = st.acts.indexOf(a) - 1; k >= 0; k--) {
+      const b = st.acts[k]; if (b[A_P] !== a[A_P]) { if (KICK_KINDS.has(b[A_KIND]) || b[A_KIND] === 'ctrl' || b[A_KIND] === 'int') return false; continue; }
+      return (b[A_KIND] === 'save' && /^(catch|claim)/.test(b[A_OUT] || '')) || (b[A_KIND] === 'int' && b[A_OUT] === 'gk');
+    }
+    return false;
+  }
+  /** The clip for an action: [animation, duration, fallback, fallback duration] or null (no suitable clip). */
+  function clipForAct(p, a) {
+    const kind = a[A_KIND], o = String(a[A_OUT] || ''), rs = a[A_RS] || '', apex = (a[A_APEX] || 0) / 10;
+    const running = p.vel.length() / Math.max(0.3, (st.hz / 10) * (st.slow || 1)) > 1.8 && !!p.A.Strike_Run;
+    if (kind === 'throw' || rs === 'throw') return ['Throw_In', 1.6, 'Soccer_Pass', 0.6];
+    if (kind === 'pen') return ['Penalty_Kick', 0.8, 'Strike', 0.8];
+    if (kind === 'header') return o === 'knock' || o === 'corner' ? ['Header_Stand', 1.0, 'Soccer_Header', 1.1] : ['Header_Jump', 1.0, 'Soccer_Header', 1.1];
+    if (kind === 'save') {
+      const [how, dir, ht] = o.split('.');
+      if (how === 'claim') return [p.vel.length() > 2 ? 'GK_Catch_Run' : 'GK_Catch_Stand', 1.3, 'Goalkeeper_Catch', 1.3];
+      if (dir === 'left' || dir === 'right') return [dir === 'left' ? 'GK_Dive_Left' : 'GK_Dive_Right', 1.8, 'Goalkeeper_Diving_Save', 1.6];
+      if (ht === 'high') return ['GK_Catch_Stand', 1.3, 'Goalkeeper_Catch', 1.3];
+      if (ht === 'low') return ['GK_Scoop', 1.3, 'Goalkeeper_Catch', 1.3];
+      return how === 'catch' ? ['Goalkeeper_Catch', 1.3, 'GK_Block', 1.3] : ['GK_Block', 1.3, 'Goalkeeper_Catch', 1.3];
+    }
+    if (kind === 'tackle') return o === 'lost' ? ['Soccer_Tackle', 1.0, 'Slide_Tackle', 1.2] : (o === 'foul' || (a[A_TICK] % 3 === 0)) && p.A.Slide_Tackle ? ['Slide_Tackle', 1.2, 'Soccer_Tackle', 1.0] : ['Soccer_Tackle', 1.0, 'Slide_Tackle', 1.2];
+    if (!KICK_KINDS.has(kind)) return null;                              // ctrl, int, block, dribble: no clip of their own
+    // the keeper with the ball in his hands throws it or kicks it from his hands
+    if (p.gk && rs !== 'gk' && rs !== 'fk' && inHands(a)) return kind === 'pass' && Math.hypot(a[A_X1] - a[A_X0], a[A_Y1] - a[A_Y0]) < 300 ? ['GK_Throw', 1.0, 'Soccer_Pass', 0.6] : ['GK_Drop_Kick', 1.0, 'Strike', 0.8];
+    const shot = kind === 'shot' || kind === 'volley';
+    const big = shot || kind === 'long' || kind === 'cross' || kind === 'clear' || apex > 1.5;
+    if (running && !rs) return ['Strike_Run', big ? 0.8 : 0.6, 'Kick_Soccerball', 0.45];
+    return [big ? 'Strike' : 'Soccer_Pass', big ? 0.8 : 0.6, 'Kick_Soccerball', 0.45];
+  }
+  // starts each action's clip early enough that the contact frame (foot on the ball, gloves on the ball) lands on the
+  // action's exact moment; replaces the guesses from possession changes when the server sends actions
+  function planActions() {
+    const rate = Math.max(1, st.hz * (st.slow || 1));                 // match ticks per real second right now
+    const ts = clamp((st.hz / 10) * (st.slow || 1) * 0.55, 1, 2);
+    // test helper (window.__rfActWhy = {}): why an action did or did not start its clip
+    const why = r => { if (window.__rfActWhy) window.__rfActWhy[r] = (window.__rfActWhy[r] || 0) + 1; };
+    for (const a of actsBetween(st.playhead - 1, st.playhead + rate * 2)) {
+      const key = actKey(a); if (st.actDone.has(key)) continue;
+      const p = st.players[a[A_P]], clip = p && p.holder.visible ? clipForAct(p, a) : null;
+      if (!clip) { st.actDone.add(key); why('semclip:' + a[A_KIND]); continue; }
+      const name = p.A[clip[0]] ? clip[0] : p.A[clip[2]] ? clip[2] : null;
+      if (!name) { st.actDone.add(key); why('semanim:' + clip[0]); continue; }
+      const contact = CONTACT[name] ?? ACT_CONTACT[name] ?? 0.2, until = (actTime(a) - st.playhead) / rate;
+      if (until * ts > contact) continue;                                // not yet: the wind-up starts later
+      st.actDone.add(key);
+      if (until < -0.25) { why('passou'); continue; }                     // already past (a jump in the picture)
+      const urgent = a[A_KIND] === 'save' || a[A_KIND] === 'tackle';
+      // still finishing the last ball move (one-touch play); a run flourish (burst, stop, turn) gives way to the kick
+      if (!urgent && p.busy > Math.max(0, until) * 0.5 && ACTION_CLIPS.has(p.cur)) { why('ocupado:' + p.cur); continue; }
+      if (!oneShot(p, name, name === clip[0] ? clip[1] : clip[3])) { why('falhou'); continue; }
+      why('ok');
+      p.A[name].time = Math.max(0, contact - Math.max(0, until) * ts);
+      p.busy += Math.max(0, until);
+      if (KICK_KINDS.has(a[A_KIND])) p.kickPlanned = a[A_TICK];
+      if (a[A_KIND] === 'save') st.dived.add(a[A_TICK]);                // the moment's own keeper reaction is not needed
+      if (window.__rfActs) (window.__rfActs[a[A_KIND] + '>' + name] = (window.__rfActs[a[A_KIND] + '>' + name] || 0) + 1);
+    }
+  }
+  // height of a lofted ball on its arc. The engine integrates z with vz -= g·dt; z += vz·dt every 0.1 s, so after
+  // k ticks z = z0 + vz·k·dt − g·dt²·k(k+1)/2: the same curve, here with a fractional k, passes through every frame
+  // and gives a smooth parabola between them. vz comes from the action's apex. Returns null when the frames rule.
+  function arcHeight(t, frameZ, owner) {
+    if (owner >= 0) return null;
+    const a = actAt(t); if (!a || !FLIGHT_KINDS.has(a[A_KIND])) return null;
+    const apex = (a[A_APEX] || 0) / 10; if (apex < 0.5) return null;
+    const f = a[A_F] || 0, start = f === 0 ? a[A_TICK] - 1 : a[A_TICK];   // decision before the step (kick) or touch after it
+    let z0;
+    if (f === 0) z0 = a[A_KIND] === 'shot' || a[A_KIND] === 'volley' || a[A_KIND] === 'pen' ? 0.15 : 0.2;
+    else { const s0 = sample(start); if (!s0) return null; z0 = s0.a[4] / 10; }
+    if (apex <= z0) return null;
+    const vz = Math.sqrt(2 * GRAVITY * (apex - z0)), k = t - start;
+    if (k < 0) return null;
+    const z = z0 + vz * k * ENGINE_DT - GRAVITY * ENGINE_DT * ENGINE_DT * k * (k + 1) / 2;
+    if (z <= 0 || Math.abs(z - frameZ) > 1.2) return null;               // landed, or the frames show something else
+    return z;
+  }
+
   const tmp = new THREE.Vector3(), tmp2 = new THREE.Vector3(), tmp3 = new THREE.Vector3(), ballV = new THREE.Vector3();
   function stepMatch(dt, now) {
     const latest = latestTick();
@@ -1274,7 +1393,10 @@ export function createStadium3D(container, opts = {}) {
     if (!s) return null;
     const { a, b, t } = s, L = k => (a[k] + (b[k] - a[k]) * t) / 10;
     const owner = t < 0.5 ? a[5] : b[5];
-    const bx = L(2), by = L(3), bz = L(4);
+    const bx = L(2), by = L(3);
+    let bz = L(4);
+    // V16: a lofted ball follows its parabola between frames (straight lines between 10 Hz samples looked kinked)
+    if (st.hasActs) { const z = arcHeight(st.playhead, bz, owner); if (z != null) bz = z; }
     // ball
     const newPos = tmp.set(toX(bx), 0.11 + Math.max(0, bz), toZ(by));
     if (st.prevBall) { ballV.copy(newPos).sub(st.prevBall).divideScalar(Math.max(dt, 0.001)); }
@@ -1306,7 +1428,8 @@ export function createStadium3D(container, opts = {}) {
       if (window.__rfSlide) slideCheck(p, p.vel.length());
       bodyLean(p, dt, rateNow);
     }
-    if (owner >= 0 && !st.paused && !st.free) planKick(owner);
+    if (st.hasActs && !st.paused && !st.free) planActions();
+    else if (owner >= 0 && !st.paused && !st.free) planKick(owner);
     // actions derived from possession changes and ball speed
     if (owner !== st.lastOwner) {
       const prev = st.players[st.lastOwner], next = st.players[owner];
@@ -1318,12 +1441,15 @@ export function createStadium3D(container, opts = {}) {
         // test helper (window.__rfKick = []): how far the kick animation is from its contact frame when the ball leaves
         if (window.__rfKick && planned && CONTACT[prev.cur] != null) window.__rfKick.push([prev.cur, +(prev.A[prev.cur].time - CONTACT[prev.cur]).toFixed(3)]);
         else if (window.__rfKick) window.__rfKick.push(['tarde', 0]);
-        if (!planned) { const k = kickFor(prev, bx, by, bz, ballSpeed / Math.max(0.3, (st.hz / 10) * (st.slow || 1))); if (k && !oneShot(prev, k[0], k[1])) oneShot(prev, k[2], k[3]); }
+        if (!planned && !st.hasActs) { const k = kickFor(prev, bx, by, bz, ballSpeed / Math.max(0.3, (st.hz / 10) * (st.slow || 1))); if (k && !oneShot(prev, k[0], k[1])) oneShot(prev, k[2], k[3]); }
       }
-      if (prev && next && next.side !== prev.side && next.pos.distanceTo(prev.pos) < 2.2 && !next.gk) { if (!(Math.random() < 0.3 && oneShot(next, 'Slide_Tackle', 1.2))) oneShot(next, 'Soccer_Tackle', 1.0); }
-      if (next?.gk && next.busy <= 0 && bz > 0.4 && ballSpeed > 8) oneShot(next, bz > 1.8 && next.vel.length() > 2 ? 'GK_Catch_Run' : bz > 1.4 ? 'GK_Catch_Stand' : 'Goalkeeper_Catch', 1.2);
-      // throw-in: the new owner stands on the touchline with the ball still
-      if (next && !next.gk && (by < 0.8 || by > H - 0.8)) next.throwIn = true;
+      // without the engine's actions (older server) tackles, catches and throw-ins are guessed from possession changes
+      if (!st.hasActs) {
+        if (prev && next && next.side !== prev.side && next.pos.distanceTo(prev.pos) < 2.2 && !next.gk) { if (!(Math.random() < 0.3 && oneShot(next, 'Slide_Tackle', 1.2))) oneShot(next, 'Soccer_Tackle', 1.0); }
+        if (next?.gk && next.busy <= 0 && bz > 0.4 && ballSpeed > 8) oneShot(next, bz > 1.8 && next.vel.length() > 2 ? 'GK_Catch_Run' : bz > 1.4 ? 'GK_Catch_Stand' : 'Goalkeeper_Catch', 1.2);
+        // throw-in: the new owner stands on the touchline with the ball still
+        if (next && !next.gk && (by < 0.8 || by > H - 0.8)) next.throwIn = true;
+      }
       st.lastOwner = owner;
     }
     const ownerP = st.players[owner];
@@ -1333,6 +1459,7 @@ export function createStadium3D(container, opts = {}) {
     // the keeper reacts a little before the ball arrives: dive left/right, block, catch or scoop
     for (const mo of st.moments) {
       if ((mo.res !== 'save' && mo.res !== 'goal') || st.dived.has(mo.tick) || st.playhead < mo.tick - 4 || st.playhead > mo.tick + 2) continue;
+      if (st.hasActs && mo.res === 'save' && st.acts.some(a => a[A_KIND] === 'save' && Math.abs(a[A_TICK] - mo.tick) <= 1)) continue;
       st.dived.add(mo.tick);
       keeperReact(mo);
     }
@@ -1346,7 +1473,7 @@ export function createStadium3D(container, opts = {}) {
         if (!oneShot(who, Math.random() < 0.5 && who.A.Tripping ? 'Tripping' : 'Fall_Flat', 2.0)) oneShot(who, 'Fall_Flat', 2.0);
         // the player who made the foul went to ground with a slide tackle, the referee points to the spot
         const foe = st.players.filter(q => q.side !== who.side && !q.gk && q.holder.visible).sort((x, y) => x.pos.distanceTo(who.pos) - y.pos.distanceTo(who.pos))[0];
-        if (foe && foe.pos.distanceTo(who.pos) < 3) oneShot(foe, 'Slide_Tackle', 1.3);
+        if (foe && foe.pos.distanceTo(who.pos) < 3 && !st.hasActs) oneShot(foe, 'Slide_Tackle', 1.3); // with actions the tackle already played
         refAct('Ref_Point', 2.2, who.pos);
       }
       if ((mo.res === 'card' || mo.res === 'red') && who) { oneShot(who, 'Arguing', 2.6); refAct('Ref_Card', 2.4, who.pos, mo.res === 'red' ? 0xd81e1e : 0xffd400); }
@@ -1537,6 +1664,10 @@ export function createStadium3D(container, opts = {}) {
     get fps() { return st.fps; },
     /** Current positions in pitch metres (for the tactical radar). */
     snapshot() { return st.cur || null; },
+    /** V16: the engine's ball actions received so far (see ACT_FIELDS in server/engine.js), in time order. */
+    actions() { return st.acts; },
+    /** V16: actions whose moment is in [from, to] (frame ticks, fractional). */
+    actionsBetween(from, to) { return actsBetween(from, to); },
     /** Engine roster (n, nm, s, yc, off…) in the same order as snapshot().players. */
     roster() { return st.roster || []; },
     officials() { return st.officials.map(o => [o.role, +o.pos.x.toFixed(1), +o.pos.z.toFixed(1), o.cur]); },

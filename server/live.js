@@ -26,7 +26,7 @@ const FRAME_KEEP = 900;
 
 // In-memory frame buffers (never written to disk).
 const frameStore = new Map();
-function store(mid) { let s = frameStore.get(mid); if (!s) { s = { frames: [] }; frameStore.set(mid, s); } return s; }
+function store(mid) { let s = frameStore.get(mid); if (!s) { s = { frames: [], acts: [] }; frameStore.set(mid, s); } if (!s.acts) s.acts = []; return s; }
 
 function clubForSide(w, m, side) { return core.club(w, m[side]); }
 function opponent(side) { return side === 'home' ? 'away' : 'home'; }
@@ -123,6 +123,9 @@ function runTick(w, m, now) {
   if (e.restart && m.pendingSubs?.length) flushSubs(w, m); // ball out of play: make the changes now
   const fr = engine.frame(e);
   store(m.id).frames.push(fr);
+  // V16: the ball actions of this tick (kick, touch, save, tackle…), kept next to the frames and keyed by tick
+  const acts = engine.drainActions(e);
+  if (acts.length) { const sa = store(m.id).acts; for (const a of acts) sa.push(a); }
   social.feed(w, m, fr);
   for (let k = m.events.lastIndexOf(lastEv) + 1; k < m.events.length; k++) {
     const ev = m.events[k];
@@ -135,6 +138,7 @@ function runTick(w, m, now) {
     }
   }
   const fs = store(m.id).frames; if (fs.length > FRAME_KEEP) fs.splice(0, fs.length - FRAME_KEEP);
+  { const sa = store(m.id).acts, t0 = fs[0]?.[0] ?? 0; let k = 0; while (k < sa.length && sa[k][0] < t0) k++; if (k) sa.splice(0, k); }
   const half = e.half;
   m.minute = Math.min(half === 1 ? 45 : 90, Math.floor(e.clock / 60));
   // compat fields for older clients / tests
@@ -405,7 +409,10 @@ function framesSince(m, since, w) {
   if (!out.length && m.eng && (!fs.length || !(since > 0))) out = [engine.frame(m.eng)];
   const from = out.length ? out[0][0] - 40 : (m.eng?.tick || 0) - 40;
   const moments = m.events.filter(e => e.res && e.tick >= from).map(e => ({ tick: e.tick, res: e.res, text: e.text, pid: e.playerId || undefined }));
-  return { frames: out, moments, roster: m.eng ? engine.roster(m.eng) : [], hz: TICK_HZ * speedFor(w), half: m.eng?.half || 1, phase: m.phase, hg: m.hg, ag: m.ag, minute: m.minute, possession: m.possession };
+  // V16: ball actions inside the frames sent (same ticks), see engine.ACT_FIELDS; older clients ignore them
+  const t0 = out.length ? out[0][0] : Infinity, t1 = out.length ? out[out.length - 1][0] : -Infinity;
+  const acts = (store(m.id).acts || []).filter(a => a[0] >= t0 && a[0] <= t1 && !(since > 0 && a[0] <= since));
+  return { frames: out, moments, acts, roster: m.eng ? engine.roster(m.eng) : [], hz: TICK_HZ * speedFor(w), half: m.eng?.half || 1, phase: m.phase, hg: m.hg, ag: m.ag, minute: m.minute, possession: m.possession };
 }
 function clearFrames(w) { for (const m of w.live?.matches || []) frameStore.delete(m.id); }
 
