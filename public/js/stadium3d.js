@@ -415,13 +415,13 @@ function buildStadium(scene, renderer, opts) {
           for (let x = -st.len / 2 + 0.4; x < st.len / 2 - 0.3; x += 0.75) {
             if (isAisle(st, x)) continue;
             seats.push({ g, seat: seatColour, x, y: top, z: z + t.depth * 0.36 });
-            if (Math.random() < fill) crowd.push({ g, len: st.len, x, y: top + 0.6, z: z + t.depth * 0.4 });
+            if (Math.random() < fill * (opts.lowSpec ? 0.55 : 1)) crowd.push({ g, len: st.len, x, y: top + 0.6, z: z + t.depth * 0.4 });
           }
         } else {
           // standing terrace: fans packed a little closer, standing on the step
           for (let x = -st.len / 2 + 0.5; x < st.len / 2 - 0.4; x += 0.62) {
             if (isAisle(st, x)) continue;
-            if (Math.random() < fill * 0.95) crowd.push({ g, len: st.len, x: x + (Math.random() - 0.5) * 0.2, y: top + 0.95, z: z + t.depth * (0.35 + Math.random() * 0.3) });
+            if (Math.random() < fill * 0.95 * (opts.lowSpec ? 0.55 : 1)) crowd.push({ g, len: st.len, x: x + (Math.random() - 0.5) * 0.2, y: top + 0.95, z: z + t.depth * (0.35 + Math.random() * 0.3) });
           }
         }
       }
@@ -492,11 +492,12 @@ function buildStadium(scene, renderer, opts) {
   };
   const cyl = (rt, rb, h, x, y, z, seg = 6) => { const g = new THREE.CylinderGeometry(rt, rb, h, seg, 1, true); g.translate(x, y, z); return g; };
   const O = -0.55; // body origin (hips) relative to the seat point
-  const torsoG = new THREE.CylinderGeometry(0.17, 0.14, 0.5, 8, 1, true); torsoG.scale(1, 1, 0.62); torsoG.translate(0, 0.72 + O, 0);
-  const shoulders = new THREE.SphereGeometry(0.17, 8, 3, 0, Math.PI * 2, 0, Math.PI / 2); shoulders.scale(1, 0.35, 0.62); shoulders.translate(0, 0.96 + O, 0);
+  const SG = opts.lowSpec ? 5 : 8;  // fewer sides per body part on phones
+  const torsoG = new THREE.CylinderGeometry(0.17, 0.14, 0.5, SG, 1, true); torsoG.scale(1, 1, 0.62); torsoG.translate(0, 0.72 + O, 0);
+  const shoulders = new THREE.SphereGeometry(0.17, SG, opts.lowSpec ? 2 : 3, 0, Math.PI * 2, 0, Math.PI / 2); shoulders.scale(1, 0.35, 0.62); shoulders.translate(0, 0.96 + O, 0);
   const neckG = cyl(0.045, 0.05, 0.08, 0, 1.03 + O, 0, 5);
-  const headG = new THREE.SphereGeometry(0.105, 8, 6); headG.scale(0.92, 1.08, 1); headG.translate(0, 1.16 + O, 0.005);
-  const hairG = new THREE.SphereGeometry(0.112, 8, 4, 0, Math.PI * 2, 0, Math.PI * 0.55); hairG.scale(0.94, 1.05, 1.02); hairG.translate(0, 1.175 + O, -0.008);
+  const headG = new THREE.SphereGeometry(0.105, SG, opts.lowSpec ? 4 : 6); headG.scale(0.92, 1.08, 1); headG.translate(0, 1.16 + O, 0.005);
+  const hairG = new THREE.SphereGeometry(0.112, SG, opts.lowSpec ? 3 : 4, 0, Math.PI * 2, 0, Math.PI * 0.55); hairG.scale(0.94, 1.05, 1.02); hairG.translate(0, 1.175 + O, -0.008);
   const legL = cyl(0.07, 0.06, 0.48, -0.08, 0.24 + O, 0, 5), legR = cyl(0.07, 0.06, 0.48, 0.08, 0.24 + O, 0, 5);
   const shoeL = new THREE.BoxGeometry(0.1, 0.06, 0.2); shoeL.translate(-0.08, 0.03 + O, 0.04); const shoeR = shoeL.clone(); shoeR.translate(0.16, 0, 0);
   // arms hang from the shoulders (pivot at ±0.2, 0.93): sleeve + bare forearm + hand
@@ -541,6 +542,7 @@ function buildStadium(scene, renderer, opts) {
       }`);
   };
   const IM = new THREE.InstancedMesh(body, cm, crowd.length);
+  IM.layers.set(3);
   const mtx = new THREE.Matrix4(), v = new THREE.Vector3(), q = new THREE.Quaternion(), s1 = new THREE.Vector3(1, 1, 1), col = new THREE.Color();
   const pal = [0xd93a2f, 0x2f6fd9, 0xf4f1e6, 0x222428, 0xf2b81d, 0x3ee08f, 0x7a3fb0, 0xff7a1a, 0x8c5a3c, 0xe8c39e, 0x9aa3ad, 0x14365e];
   const homeHex = new THREE.Color(opts.homeKit || '#d93a2f').getHex(), awayHex = new THREE.Color(opts.awayKit || '#2f6fd9').getHex();
@@ -703,10 +705,12 @@ export function createStadium3D(container, opts = {}) {
   let gfx = 'alta'; try { gfx = localStorage.getItem('rf14-gfx') || (lowSpec ? 'baixa' : 'alta'); } catch { gfx = lowSpec ? 'baixa' : 'alta'; }
   if (!['alta', 'media', 'baixa'].includes(gfx)) gfx = 'alta';
   opts = { ...opts, night: opts.night ?? true, gfx };
-  const renderer = new THREE.WebGLRenderer({ antialias: true, powerPreference: 'high-performance' });
+  const renderer = new THREE.WebGLRenderer({ antialias: gfx !== 'baixa', powerPreference: 'high-performance' });
   renderer.localClippingEnabled = true;
-  renderer.setPixelRatio(Math.min(Math.max(window.devicePixelRatio || 1, lowSpec ? 1 : 1.25), lowSpec ? 1.5 : 2));
-  renderer.shadowMap.enabled = true; renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+  renderer.setPixelRatio(gfx === 'baixa' ? 1 : Math.min(Math.max(window.devicePixelRatio || 1, lowSpec ? 1 : 1.25), lowSpec ? 1.5 : 2));
+  renderer.shadowMap.enabled = true; renderer.shadowMap.type = gfx === 'baixa' ? THREE.PCFShadowMap : THREE.PCFSoftShadowMap;
+  // phones drop the GPU context when the app goes to the background: fall back instead of a black picture
+  renderer.domElement.addEventListener('webglcontextlost', ev => { ev.preventDefault(); if (st?.alive) opts.onContextLost?.(); });
   renderer.toneMapping = THREE.ACESFilmicToneMapping; renderer.toneMappingExposure = opts.night ? 1.12 : 1.05;
   renderer.domElement.className = 'rf3d-canvas';
   container.appendChild(renderer.domElement);
@@ -717,7 +721,7 @@ export function createStadium3D(container, opts = {}) {
   window.__rf3dDebug = () => ({ composer, renderer, camera, scene, size: renderer.getSize(new THREE.Vector2()), pr: renderer.getPixelRatio(), rt: composer ? [composer.renderTarget1.width, composer.renderTarget1.height] : null, canvas: [renderer.domElement.width, renderer.domElement.height] });
   // post-processing: TV-style picture (contact shadows, floodlight glow, broadcast colour)
   let composer = null, gtao = null, aoCam = null;
-  camera.layers.enable(2);
+  camera.layers.enable(2); camera.layers.enable(3);
   if (gfx !== 'baixa') {
     // high-precision picture with anti-aliasing when the graphics card supports it (falls back gracefully)
     const gl = renderer.getContext(), ext = n => !!gl.getExtension(n);
@@ -911,7 +915,12 @@ export function createStadium3D(container, opts = {}) {
   // ---------------------------------------------------------------- frames from the server
   function push(data) {
     if (!data) return;
-    if (data.roster?.length) { st.roster = data.roster; applyLooks(); }
+    // V15: a new roster (substitution, card) is the server's present; the picture shows it when it gets there
+    if (data.roster?.length) {
+      const sig = JSON.stringify(data.roster);
+      if (!st.roster.length || st.playhead === null) { st.roster = data.roster; st.rosterSig = sig; applyLooks(); }
+      else if (sig !== st.rosterSig && sig !== st.rosterQ?.at(-1)?.[2]) (st.rosterQ ||= []).push([st.frames.length ? st.frames[st.frames.length - 1][0] : 0, data.roster, sig]);
+    }
     if (data.hz) st.hz = data.hz;
     if (data.phase) st.phase = data.phase;
     for (const mo of data.moments || []) if (!st.moments.some(x => x.tick === mo.tick && x.text === mo.text)) st.moments.push(mo);
@@ -1253,8 +1262,9 @@ export function createStadium3D(container, opts = {}) {
     if (st.paused) { /* replay seek */ }
     else if (st.free) st.playhead += (st.playDt ?? dt) * st.hz;
     else if (st.playhead === null && st.frames[0] && st.frames[0][0] <= 2 && target - st.frames[0][0] < st.hz * 6) st.playhead = st.frames[0][0]; // opened at the start: show the kick-off
-    else if (st.playhead === null || target - st.playhead > st.hz * 6 || st.playhead > latest + 2) { if (window.__rfSlide && st.playhead !== null) (window.__rfSlide.snaps ||= []).push([Math.round(st.playhead), Math.round(target), latest, st.hz]); st.playhead = Math.max(st.frames[0]?.[0] || 0, target); }
+    else if (st.playhead === null || target - st.playhead > st.hz * 6 || st.playhead > latest + 2) { if (window.__rfSlide && st.playhead !== null) (window.__rfSlide.snaps ||= []).push([Math.round(st.playhead), Math.round(target), latest, st.hz]); st.playhead = Math.max(st.frames[0]?.[0] || 0, target); st.lastScore = null; }  // a jump (hidden tab, late open): no celebration for goals scored meanwhile
     else { const lag = target - st.playhead; const k = st.slow < 0.98 ? st.slow : clamp(1 + lag / (st.hz * 4), 0.85, 1.25); st.playhead = Math.min(latest, st.playhead + (st.playDt ?? dt) * st.hz * k); }
+    while (st.rosterQ?.length && st.rosterQ[0][0] <= st.playhead) { const [, r, sig] = st.rosterQ.shift(); st.roster = r; st.rosterSig = sig; applyLooks(); }
     const s = sample(st.playhead);
     if (!s) return null;
     const { a, b, t } = s, L = k => (a[k] + (b[k] - a[k]) * t) / 10;

@@ -13,6 +13,8 @@ const clockLabel = (c, first) => { const end = first ? 45 : 90, min = Math.floor
 const ownMatch = () => { const id = myClub()?.id; return S.world.live?.matches.find(m => m.home === id || m.away === id) || null; };
 const watched = () => { const own = ownMatch(); const id = L.pick || own?.id; return S.world.live?.matches.find(m => m.id === id) || own || null; };
 const sideOf = m => m.home === myClub()?.id ? 'home' : m.away === myClub()?.id ? 'away' : null;
+// the picture plays ~2 s behind the match: the end of a half / the match is only shown once the picture got there
+const caughtUp = m => !L.view || L.matchId !== m.id || L.shownTick >= (L.view.latestTick?.() || 0) - 2;
 const phaseLabel = m => m.phase === 'halftime' ? 'Intervalo' : m.phase === 'injury' ? 'Assistência' : m.phase === 'finished' ? 'Final' : `${Math.max(1, m.minute)}'`;
 const progress = () => { const ms = S.world.live?.matches || []; return `${ms.filter(m => m.phase === 'finished').length} de ${ms.length} jogos terminados`; };
 // V15: "Saltar" — the coach has nothing to play (no match this round, or his is over): the other matches run to the end fast
@@ -123,7 +125,7 @@ function scoresHTML(withWatch) {
 // the live score (the one on screen follows the picture, the others the server) and whether it just changed
 function shownScore(m) {
   const ownId = L.view && L.matchId;
-  const shown = ownId === m.id && L.shownScore && m.phase !== 'finished' ? L.shownScore : [m.hg, m.ag];
+  const shown = ownId === m.id && L.shownScore && (m.phase !== 'finished' || !caughtUp(m)) ? L.shownScore : [m.hg, m.ag];
   const key = shown.join(':'), flash = L.seen[m.id] !== undefined && L.seen[m.id] !== key; L.seen[m.id] = key;
   return { text: `${shown[0]} – ${shown[1]}${m.pens ? ` <small>(${m.pens.home}-${m.pens.away} gp)</small>` : ''}`, flash };
 }
@@ -207,7 +209,7 @@ function playersHTML(m) {
 }
 function visibleEvents(m) {
   const ev = m.events || [];
-  if (m.phase === 'finished' || !L.view || L.matchId !== m.id) return ev;
+  if ((m.phase === 'finished' && caughtUp(m)) || !L.view || L.matchId !== m.id) return ev;
   return ev.filter(e => e.tick === undefined ? e.minute <= minuteOf(L.shownClock) : e.tick <= L.shownTick || e.type === 'subwait' || e.type === 'tactics');
 }
 // V14.4: real yellow/red cards drawn by the game (emoji cards are tiny or missing on many Windows PCs)
@@ -222,7 +224,7 @@ function eventsHTML(m) {
 }
 function controlsHTML(m, side) {
   const c = curTac();
-  if (m.phase === 'finished') return `<p><b>Fim do teu jogo: ${m.hg} – ${m.ag}.</b></p><p class="muted">Quando os outros jogos acabarem, voltas à preparação da próxima jornada. <span id="liveWait">${progress()}</span></p><div class="row" id="skipBox">${skipBtn()}</div>`;
+  if (m.phase === 'finished' && caughtUp(m)) return `<p><b>Fim do teu jogo: ${m.hg} – ${m.ag}.</b></p><p class="muted">Quando os outros jogos acabarem, voltas à preparação da próxima jornada. <span id="liveWait">${progress()}</span></p><div class="row" id="skipBox">${skipBtn()}</div>`;
   const o = (list, v) => list.map(k => `<option ${k === v ? 'selected' : ''}>${k}</option>`).join('');
   const sel = (id, list, v) => `<select id="${id}" data-change="live-tac">${o(list, v)}</select>`;
   const club_ = club(m[side]), ids = m.lineups[side], off = new Set(m.sentOff || []), used = new Set(m.subbedOut || []);
@@ -269,7 +271,7 @@ async function mount() {
         // V15: the home club's stadium (its level) and a crowd that fits its size and the division
         const lvl = home.stadium?.level || ({ 1: 4, 2: 3, 3: 2, 4: 1 }[home.div] || 2);
         const fill = Math.max(0.35, Math.min(0.95, 0.95 - (lvl - (5 - (home.div || 4))) * 0.12));
-        L.view = mod.createStadium3D(stage, { level: lvl, crowd: fill, colors: kits, names: [home.name, away.name], short: [shortName(home), shortName(away)], camera: localStorage.getItem('rf14-cam') || 'tv', side: side === 'away' ? 1 : 0, seatA: kits.home[0], seatB: kits.away[0], onFrame, onMoment, onGoal, onError: () => { toast('O 3D não carregou neste computador: a mostrar em 2D.', 'err'); localStorage.setItem('rf14-view', '2d'); emit('rerender'); } });
+        L.view = mod.createStadium3D(stage, { level: lvl, crowd: fill, colors: kits, names: [home.name, away.name], short: [shortName(home), shortName(away)], camera: localStorage.getItem('rf14-cam') || 'tv', side: side === 'away' ? 1 : 0, seatA: kits.home[0], seatB: kits.away[0], onFrame, onMoment, onGoal, onError: () => { toast('O 3D não carregou neste computador: a mostrar em 2D.', 'err'); localStorage.setItem('rf14-view', '2d'); emit('rerender'); }, onContextLost: () => { toast('A imagem 3D foi interrompida pelo sistema: a mostrar em 2D. Podes voltar ao 3D no botão 3D.'); destroyView(); localStorage.setItem('rf14-view', '2d'); emit('rerender'); } });
         L.kind = '3d'; made = true;
       }
     } catch (e) { console.warn(e); }
@@ -359,7 +361,7 @@ actions['final-close'] = () => { const m = watched(); L.finalClosed = m?.id; con
 function onFrame(f) {
   L.shownClock = f.clock; L.shownTick = f.playhead;
   const m = watched(); if (!m) return;
-  const running = m.phase === 'first' || m.phase === 'second';
+  const running = m.phase === 'first' || m.phase === 'second' || ((m.phase === 'finished' || m.phase === 'halftime') && !caughtUp(m));
   const set = (id, v) => { const el = document.getElementById(id); if (el && el.textContent !== v) el.textContent = v; };
   set('sbClock', running ? `${clockLabel(f.clock, f.second === undefined ? m.phase === 'first' : !f.second)}'` : phaseLabel(m));
   if (!L.shownScore || L.shownScore[0] !== f.hg || L.shownScore[1] !== f.ag) { L.shownScore = [f.hg, f.ag]; set('sbScore', `${f.hg} – ${f.ag}`); }
