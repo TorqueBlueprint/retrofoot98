@@ -1072,8 +1072,8 @@ export function createStadium3D(container, opts = {}) {
 
   // ---------------------------------------------------------------- match playback
   // which move sends the ball away: [animation, duration, fallback, fallback duration]
-  function kickFor(p, bx, by, bz, fast, tick = st.playhead) {
-    const d = p.pos.distanceTo(tmp2.set(toX(bx), 0, toZ(by)));
+  function kickFor(p, bx, by, bz, fast, tick = st.playhead, at = p.pos) {
+    const d = at.distanceTo(tmp2.set(toX(bx), 0, toZ(by)));
     const near = mo => mo.tick >= tick - 2 && mo.tick <= tick + 16;
     if (p.gk && d < 4) return [fast > 15 ? 'GK_Drop_Kick' : 'GK_Throw', 1.0, 'Kick_Soccerball', 0.45];
     if (bz > 1.2 && d < 2.5) return [bz > 1.9 ? 'Header_Jump' : 'Header_Stand', 1.0, 'Soccer_Header', 1.1];
@@ -1086,7 +1086,7 @@ export function createStadium3D(container, opts = {}) {
   // for the foot to reach the ball at the very moment it leaves, instead of starting at the contact pose afterwards.
   function planKick(owner) {
     const p = st.players[owner]; const why = r => { if (window.__rfKickWhy) window.__rfKickWhy[r] = (window.__rfKickWhy[r] || 0) + 1; };
-    if (!p) return; if (p.busy > 0) return why('ocupado'); if (p.kickPlanned != null) return why('ja');
+    if (!p) return; if (p.kickPlanned != null) return why('ja');
     const rate = Math.max(1, st.hz * (st.slow || 1));                 // match ticks per real second right now
     const fs = st.frames; let i = fs.length - 1;
     while (i > 0 && fs[i - 1][0] > st.playhead) i--;
@@ -1096,12 +1096,14 @@ export function createStadium3D(container, opts = {}) {
       if (f[5] >= 0 && (!nxt || nxt.side !== p.side)) return why('perdeu');           // lost to an opponent: no kick
       const g = fs[Math.min(fs.length - 1, i + 3)], span = Math.max(1, g[0] - f[0]) / rate;
       const fast = Math.hypot(g[2] - f[2], g[3] - f[3]) / 10 / span / Math.max(0.3, (st.hz / 10) * (st.slow || 1));
-      const k = kickFor(p, f[2] / 10, f[3] / 10, g[4] / 10, fast, f[0]); if (!k) return why('longe');
+      const at = tmp3.set(toX(f[IDX0 + 2 * owner] / 10), 0, toZ(f[IDX0 + 2 * owner + 1] / 10));   // where he will be then
+      const k = kickFor(p, f[2] / 10, f[3] / 10, g[4] / 10, fast, f[0], at); if (!k) return why('longe');
       const name = p.A[k[0]] ? k[0] : k[2], contact = CONTACT[name] ?? 0.2;
       const pf = fs[Math.max(0, i - 1)], leave = (pf[0] + f[0]) / 2;
       const ts = clamp((st.hz / 10) * (st.slow || 1) * 0.55, 1, 2), until = (leave - st.playhead) / rate;
       if (until < 0) return why('passou');
       if (until * ts > contact) return;                                  // not yet: wind-up starts later
+      if (p.busy > until * 0.5) return why('ocupado');                   // still finishing the last move (one-touch play)
       if (!oneShot(p, name, name === k[0] ? k[1] : k[3])) return why('semanim');
       p.A[name].time = Math.max(0, contact - until * ts);
       p.busy += until; p.kickPlanned = f[0];
@@ -1109,7 +1111,7 @@ export function createStadium3D(container, opts = {}) {
     }
   }
 
-  const tmp = new THREE.Vector3(), tmp2 = new THREE.Vector3(), ballV = new THREE.Vector3();
+  const tmp = new THREE.Vector3(), tmp2 = new THREE.Vector3(), tmp3 = new THREE.Vector3(), ballV = new THREE.Vector3();
   function stepMatch(dt, now) {
     const latest = latestTick();
     const target = latest - DELAY * st.hz;
