@@ -10,5 +10,5 @@ export const NAV = [
 export function register(key, def) { SCREENS[key] = def; }
 export const panel = (title, body, extra = '', flush = false) => `<section class="panel"><header><h3>${title}</h3>${extra ? `<div class="row">${extra}</div>` : ''}</header><div class="body ${flush ? 'flush' : ''}">${body}</div></section>`;
 export const head = (title, text = '', right = '') => `<div class="page-head"><div><h1>${title}</h1>${text ? `<p>${text}</p>` : ''}</div>${right ? `<div class="row">${right}</div>` : ''}</div>`;
-export const tabs = (screen, list, cur) => `<div class="tabs" role="tablist">${list.map(([k, l]) => `<button role="tab" class="${cur === k ? 'on' : ''}" data-act="tab" data-screen="${screen}" data-tab="${k}">${l}</button>`).join('')}</div>`;
+export const tabs = (screen, list, cur) => `<div class="tabs" role="tablist">${list.map(([k, l]) => `<button role="tab" aria-selected="${cur === k}" class="${cur === k ? 'on' : ''}" data-act="tab" data-screen="${screen}" data-tab="${k}">${l}</button>`).join('')}</div>`;
 export const empty = (title, text = '') => `<div class="empty"><b>${title}</b>${text}</div>`;

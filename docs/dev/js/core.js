@@ -106,15 +106,27 @@ export function toast(msg, kind = '') {
 }
 export function modal(title, html, opts = {}) {
   const box = document.getElementById('modal');
+  const wasOpen = !box.hidden;
+  if (!wasOpen) modal.opener = document.activeElement;   // focus goes back here when the window closes
   box.querySelector('.dialog').className = 'dialog ' + (opts.wide ? 'wide' : '');
   box.querySelector('#modalTitle').textContent = title;
   box.querySelector('#modalBody').innerHTML = html;
   box.hidden = false;
+  document.getElementById('app')?.setAttribute('inert', '');
+  // phone back button closes the window: give it its own history step
+  if (!wasOpen) { try { history.pushState({ ...(history.state || {}), modal: true }, ''); modal.pushed = true; } catch { modal.pushed = false; } }
   box.querySelector('#modalBody').querySelector('input,select,button')?.focus({ preventScroll: true });
   modal.onClose = opts.onClose || null;
   return box.querySelector('#modalBody');
 }
-export function closeModal() { const box = document.getElementById('modal'); if (box.hidden) return; box.hidden = true; box.querySelector('#modalBody').innerHTML = ''; const f = modal.onClose; modal.onClose = null; f?.(); }
+export function closeModal(fromHistory = false) {
+  const box = document.getElementById('modal'); if (box.hidden) return;
+  box.hidden = true; box.querySelector('#modalBody').innerHTML = '';
+  document.getElementById('app')?.removeAttribute('inert');
+  const f = modal.onClose; modal.onClose = null; f?.();
+  if (modal.pushed && fromHistory !== true) { modal.pushed = false; history.back(); } else modal.pushed = false;
+  const o = modal.opener; modal.opener = null; if (o?.isConnected) o.focus?.({ preventScroll: true });
+}
 export function confirmBox(title, text, okLabel = 'Confirmar') {
   return new Promise(resolve => {
     const body = modal(title, `<p>${text}</p><div class="row end"><button class="btn ghost" data-act="modal-no">Cancelar</button><button class="btn primary" data-act="modal-yes">${esc(okLabel)}</button></div>`, { onClose: () => resolve(false) });

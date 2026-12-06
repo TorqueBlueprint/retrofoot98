@@ -20,8 +20,8 @@ export const PARTS = [
     { screen: 'formacao', target: nav('formacao'), title: 'Formação e olheiros', text: 'A escola de formação dá-te jovens no início de cada época. Os olheiros fazem relatórios sobre jogadores de outros clubes, para saberes quanto valem antes de comprar.' }
   ] },
   { key: 'equipa', title: 'A equipa', steps: [
-    { screen: 'plantel', target: nav('plantel'), title: 'Plantel e onze', text: 'Todos os teus jogadores, com força, forma, condição física, contrato e salário. Escolhe aqui o onze titular e os suplentes, e renova contratos.' },
-    { screen: 'tatica', target: nav('tatica'), title: 'Tática', text: 'A formação, a mentalidade, a intensidade, o ritmo, a linha defensiva, o tipo de passe e a largura. Também escolhes o capitão e os marcadores de bolas paradas.' },
+    { screen: 'plantel', target: nav('plantel'), title: 'Plantel e onze', text: 'Todos os teus jogadores, com força, forma, condição física, contrato e salário. Escolhe aqui o onze titular, os suplentes e o capitão.' },
+    { screen: 'tatica', target: nav('tatica'), title: 'Tática', text: 'A formação, a mentalidade, a intensidade, o ritmo, a linha defensiva, o tipo de passe e a largura. Também escolhes os marcadores de bolas paradas.' },
     { screen: 'treino', target: nav('treino'), title: 'Treino', text: 'Define o que a equipa treina entre jornadas. Treino forte melhora os jogadores, mas cansa e aumenta o risco de lesões.' }
   ] },
   { key: 'mercado', title: 'O mercado', steps: [

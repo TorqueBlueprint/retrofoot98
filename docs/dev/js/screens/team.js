@@ -173,7 +173,7 @@ function arrowBoardHTML(t, d, lock) {
   }).join('');
   const dots = spots.map(({ p, x, y, moved }) => `<button class="dot ${p.pos} ${selId === p.id ? 'sel' : ''} ${moved ? 'moved' : ''}" style="left:${x}%;top:${y}%" ${p.pos === 'G' || lock ? 'disabled' : ''} data-arrow-id="${p.id}" data-x="${x}" data-y="${y}" title="${esc(p.name)} · ${zoneName(p, x, y)}"><i>${p.skill}</i><span>${esc(p.name.split(' ').slice(-1)[0])}</span></button>`).join('');
   const sp = spots.find(q => q.p.id === selId);
-  let knob = '', info = '<p class="muted">Arrasta um jogador para o mudar de sítio. Clica num jogador para lhe pôr uma seta.</p>';
+  let knob = '', info = '<p class="muted">Arrasta um jogador para o mudar de sítio. Toca num jogador para lhe pôr uma seta.</p>';
   if (sp && sp.p.pos !== 'G') {
     const [ax, ay] = arrowOf(ins[selId]), has = ax || ay;
     const kx = has ? sp.x + ax : sp.x, ky = has ? sp.y + ay : sp.y - 9;
@@ -260,10 +260,10 @@ register('tatica', {
       <label class="field"><span>Mentalidade</span>${sel('planB.set.m', ['Defender', 'Normal', 'Atacar'], ps.m || 'Atacar', lock)}</label><label class="field"><span>Intensidade</span>${sel('planB.set.i', ['Baixa', 'Normal', 'Alta'], ps.i || 'Alta', lock)}</label>
       ${Object.entries({ line: 'Linha', tempo: 'Ritmo', width: 'Largura', pass: 'Passe' }).map(([k, l]) => `<label class="field"><span>${l}</span>${sel('planB.set.' + k, T_OPTS[k], ps[k] || 'Normal', lock)}</label>`).join('')}</div>`;
     const ins = d.instructions;
-    const rowSel = (pid, key, list, val) => `<select data-change="ins" data-id="${pid}" data-key="${key}" ${lock ? 'disabled' : ''}>${list.map(([v, l]) => `<option value="${v}" ${String(val) === String(v) ? 'selected' : ''}>${l}</option>`).join('')}</select>`;
+    const rowSel = (pid, key, list, val) => `<select data-change="ins" data-id="${pid}" data-key="${key}" aria-label="${key}" ${lock ? 'disabled' : ''}>${list.map(([v, l]) => `<option value="${v}" ${String(val) === String(v) ? 'selected' : ''}>${l}</option>`).join('')}</select>`;
     const players = `<div class="table-wrap"><table><thead><tr><th>Jogador</th><th>Pos.</th><th>Subir no ataque</th><th>Rematar</th><th>Fica atrás</th><th>Homem a homem</th></tr></thead><tbody>${xi.filter(p => p.pos !== 'G').map(p => { const v = ins[p.id] || {}; return `<tr><td>${esc(p.name)}</td><td>${posChip(p)}</td><td>${rowSel(p.id, 'run', [[-1, 'Menos'], [0, 'Normal'], [1, 'Mais']], v.run || 0)}</td><td>${rowSel(p.id, 'shoot', [[-1, 'Menos'], [0, 'Normal'], [1, 'Mais']], v.shoot || 0)}</td><td><input type="checkbox" data-change="ins" data-id="${p.id}" data-key="stay" ${v.stay ? 'checked' : ''} ${lock ? 'disabled' : ''}></td><td><input type="checkbox" data-change="ins" data-id="${p.id}" data-key="mark" ${v.mark ? 'checked' : ''} ${lock ? 'disabled' : ''}></td></tr>`; }).join('')}</tbody></table></div>`;
     return head('Tática', 'Instruções de equipa, por jogador, bolas paradas e plano B. A formação e a mentalidade estão no Plantel.', `<button class="btn primary" data-act="save-tactics" ${lock ? 'disabled' : ''}>Guardar tática</button>`) +
-      panel('Quadro tático', arrowBoardHTML(t, d, lock) + '<p class="muted" style="padding:0 14px 12px">Arrasta um jogador para o pores onde quiseres. Clica num jogador e arrasta a bolinha amarela (ou clica no campo) para desenhar a seta: é para onde ele vai quando a tua equipa tem a bola. Ou escolhe uma tática pronta. No fim carrega em Guardar tática.</p>') +
+      panel('Quadro tático', arrowBoardHTML(t, d, lock) + '<p class="muted" style="padding:0 14px 12px">Arrasta um jogador para o pores onde quiseres. Toca num jogador e arrasta a bolinha amarela (ou toca no campo) para desenhar a seta: é para onde ele vai quando a tua equipa tem a bola. Ou escolhe uma tática pronta. No fim carrega em Guardar tática.</p>') +
       `<div class="cols">${panel('Instruções de equipa', `<div class="stack">${team}</div>`)}<div>${panel('Bolas paradas', setp)}${panel('Plano B', plan)}</div></div>` + panel('Instruções por jogador', players + '<p class="muted" style="padding:10px 14px">Homem a homem: segue o avançado mais perigoso do adversário (máximo de 2 jogadores).</p>', '', true);
   }
 });

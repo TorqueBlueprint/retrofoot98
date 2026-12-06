@@ -147,7 +147,9 @@ function fixtures(ids) {
     circle = [circle[0], circle[7], ...circle.slice(1, 7)];
   }
   const mir = (s) => s.map((round) => round.map((g) => ({ home: g.away, away: g.home })));
-  return [...seven, ...mir(seven), ...seven.slice(0, 5).map((x) => x.map((y) => ({ ...y }))), ...mir(seven.slice(0, 5))];
+  // V15: three full rounds of games (21) plus three more: everyone meets every rival 3 or 4 times (not 2 to 4),
+  // and still plays 12 at home and 12 away
+  return [...seven, ...mir(seven), ...seven.map((x) => x.map((y) => ({ ...y }))), ...mir(seven.slice(0, 3))];
 }
 const shuffle = (a) => { for (let i = a.length - 1; i > 0; i--) { const j = Math.floor(Math.random() * (i + 1)); [a[i], a[j]] = [a[j], a[i]]; } return a; };
 function makeFixtures(w) {

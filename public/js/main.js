@@ -128,7 +128,7 @@ function onlinePane() {
   const mine = S.worlds.filter(w => w.type !== 'local' && w.mine), pub = S.worlds.filter(w => w.type === 'public' && !w.mine);
   return `<div class="sheet"><h2>Online</h2><p class="lead">Cada treinador joga no seu PC. A jornada começa quando todos carregam em Continuar.</p>
     <h3>Os teus mundos</h3>${mine.length ? `<div class="save-list">${mine.map(saveRow).join('')}</div>` : '<p class="muted">Ainda não entraste em nenhum mundo online.</p>'}
-    <form class="row" data-form="join" style="margin:10px 0 18px"><input name="code" required maxlength="8" placeholder="Código de convite" style="max-width:220px;text-transform:uppercase"><button class="btn">Entrar com código</button></form>
+    <form class="row" data-form="join" style="margin:10px 0 18px"><input name="code" required maxlength="8" placeholder="Código de convite" aria-label="Código de convite" autocapitalize="characters" autocomplete="off" style="max-width:220px;text-transform:uppercase"><button class="btn">Entrar com código</button></form>
     ${pub.length ? `<h3>Mundos públicos</h3><div class="save-list">${pub.map(w => `<div class="save"><span class="tag">${w.players}/${w.capacity}</span><div><b>${esc(w.name)}</b><small>${COUNTRIES[w.country] || ''} · jornada ${w.round + 1}</small></div><button class="btn small" data-act="join-public" data-id="${w.id}">Participar</button></div>`).join('')}</div>` : ''}
     <h3 style="margin-top:18px">Criar mundo</h3>
     <form class="stack" data-form="new-online">
@@ -171,7 +171,7 @@ actions['add-friend'] = () => {
   const rows = document.getElementById('coachRows'); if (!rows) return;
   if (rows.querySelectorAll('input[name=coach]').length >= 7) return toast('Máximo de 8 treinadores no mesmo PC.');
   const div = document.createElement('div'); div.className = 'row';
-  div.innerHTML = `<input name="coach" required minlength="3" maxlength="24" placeholder="Nome do amigo"><button type="button" class="btn ghost small" data-act="remove-row">Remover</button>`;
+  div.innerHTML = `<input name="coach" required minlength="3" maxlength="24" placeholder="Nome do amigo" aria-label="Nome do amigo"><button type="button" class="btn ghost small" data-act="remove-row">Remover</button>`;
   rows.appendChild(div); div.querySelector('input').focus();
 };
 actions['remove-row'] = el => el.closest('.row')?.remove();
@@ -258,7 +258,7 @@ function navHTML(mobile = false) {
   const groups = NAV.map(g => {
     const items = visibleItems(g);
     if (!items.length) return '';
-    return `<h4>${g.title}</h4>${items.map(k => { const s = SCREENS[k]; const b = s.badge?.(); return `<button class="${S.screen === k ? 'on' : ''}" data-act="go" data-screen="${k}">${esc(s.label)}${b ? `<span class="badge">${b}</span>` : ''}</button>`; }).join('')}`;
+    return `<h4>${g.title}</h4>${items.map(k => { const s = SCREENS[k]; const b = s.badge?.(); return `<button class="${S.screen === k ? 'on' : ''}" ${S.screen === k ? 'aria-current="page"' : ''} data-act="go" data-screen="${k}">${esc(s.label)}${b ? `<span class="badge">${b}</span>` : ''}</button>`; }).join('')}`;
   }).join('');
   const liveBtn = live ? `<button class="${S.screen === 'jogo' ? 'on' : ''}" data-act="go" data-screen="jogo">⚽ Jogo ao vivo</button>` : '';
   return `<nav class="sidenav" aria-label="Menu do jogo">${liveBtn}${groups}<div class="back"><button data-act="leave">← Menu principal</button></div></nav>`;
@@ -269,7 +269,7 @@ function tabbarHTML(live) {
   const tabs = NAV.map(g => {
     const items = visibleItems(g); if (!items.length) return '';
     const badge = items.some(k => SCREENS[k].badge?.());
-    return `<button class="${cur === g ? 'on' : ''}" data-act="go-group" data-group="${g.icon}">${icon(g.icon)}<span>${g.short}</span>${badge ? '<i class="dot"></i>' : ''}</button>`;
+    return `<button class="${cur === g ? 'on' : ''}" ${cur === g ? 'aria-current="true"' : ''} data-act="go-group" data-group="${g.icon}">${icon(g.icon)}<span>${g.short}</span>${badge ? '<i class="dot"></i>' : ''}</button>`;
   }).join('');
   const liveTab = live ? `<button class="live-tab ${S.screen === 'jogo' ? 'on' : ''}" data-act="go" data-screen="jogo">${icon('live')}<span>Ao vivo</span></button>` : '';
   return `<nav class="tabbar" aria-label="Secções do jogo">${liveTab}${tabs}</nav>`;
@@ -279,15 +279,17 @@ function stripHTML() {
   const g = groupOf(S.screen);
   if (!g) return '<nav class="mobile-nav" hidden></nav>';
   const items = visibleItems(g);
-  const btns = items.map(k => { const s = SCREENS[k]; const b = s.badge?.(); return `<button class="${S.screen === k ? 'on' : ''}" data-act="go" data-screen="${k}">${esc(s.label)}${b ? `<span class="badge">${b}</span>` : ''}</button>`; }).join('');
+  const btns = items.map(k => { const s = SCREENS[k]; const b = s.badge?.(); return `<button class="${S.screen === k ? 'on' : ''}" ${S.screen === k ? 'aria-current="page"' : ''} data-act="go" data-screen="${k}">${esc(s.label)}${b ? `<span class="badge">${b}</span>` : ''}</button>`; }).join('');
   const leave = g.icon === 'world' ? '<button data-act="leave">← Menu principal</button>' : '';
   return `<nav class="mobile-nav" aria-label="${esc(g.title)}">${btns}${leave}</nav>`;
 }
 actions['go-group'] = el => {
   const g = NAV.find(x => x.icon === el.dataset.group); if (!g) return;
   const items = visibleItems(g); if (!items.length) return;
-  S.screen = items.includes(lastIn[g.icon]) ? lastIn[g.icon] : items[0];
-  refreshChrome(); renderScreen();
+  // tapping the section that is already open goes back to its first page (like phone apps)
+  const already = groupOf(S.screen) === g;
+  S.screen = already ? items[0] : items.includes(lastIn[g.icon]) ? lastIn[g.icon] : items[0];
+  refreshChrome(); renderScreen(); pushScreen();
 };
 // the section strip sticks right under the top bar, whose height changes with the text
 const topObs = typeof ResizeObserver !== 'undefined' ? new ResizeObserver(([e]) => document.documentElement.style.setProperty('--topbar-h', Math.round(e.target.getBoundingClientRect().height) + 'px')) : null;
@@ -317,6 +319,7 @@ function refreshChrome() {
   const nav = document.querySelector('.sidenav'); if (nav) nav.outerHTML = navHTML();
   const mnav = document.querySelector('.mobile-nav'); if (mnav) mnav.outerHTML = stripHTML();
   const tb = document.querySelector('.tabbar'); if (tb) tb.outerHTML = tabbarHTML(S.world.stage === 'live');
+  document.querySelector('.mobile-nav .on')?.scrollIntoView({ inline: 'nearest', block: 'nearest' });
 }
 function editing() {
   const a = document.activeElement;
@@ -346,7 +349,7 @@ on('refresh', () => refresh().catch(() => {}));
 on('rerender', () => renderScreen(true));
 on('shell', () => renderShell());
 
-actions.go = el => { S.screen = el.dataset.screen; if (el.dataset.tab) S.params[S.screen] = el.dataset.tab; refreshChrome(); renderScreen(); };
+actions.go = el => { closeModal(true); S.screen = el.dataset.screen; if (el.dataset.tab) S.params[S.screen] = el.dataset.tab; refreshChrome(); renderScreen(); pushScreen(); };
 actions.leave = () => leaveWorld();
 actions['goto-live'] = () => { S.screen = 'jogo'; renderShell(); };
 actions.unready = () => run(() => post('ready', { ready: false }), 'Voltaste a preparar a equipa.');
@@ -367,7 +370,7 @@ actions.ready = async () => {
 };
 function showTurn(coach) {
   const div = document.createElement('div'); div.className = 'turn-screen';
-  div.innerHTML = `<div><p>Passa o rato a</p><h2>${esc(coach.name)}</h2><p>${esc(S.world.clubs.find(c => c.id === coach.clubId)?.name || 'Ainda tem de escolher clube')}</p><button class="btn primary big" data-act="take-turn" data-id="${coach.userId}">Começar a minha vez</button></div>`;
+  div.innerHTML = `<div><p>Agora é a vez de</p><h2>${esc(coach.name)}</h2><p>${esc(S.world.clubs.find(c => c.id === coach.clubId)?.name || 'Ainda tem de escolher clube')}</p><button class="btn primary big" data-act="take-turn" data-id="${coach.userId}">Começar a minha vez</button></div>`;
   document.body.appendChild(div);
   div.querySelector('button').focus();
 }
@@ -393,8 +396,32 @@ changes.speedx = el => {
   speedTimer = setTimeout(async () => { try { await post('options', { speedX: Number(el.value) }); S.world.options = { ...S.world.options, speedX: Number(el.value) }; document.querySelectorAll('[data-input=speedx]').forEach(x => { if (x !== el) { x.value = el.value; x.parentElement.querySelector('b').textContent = `${String(el.value).replace('.', ',')}x`; } }); } catch (err) { toast(err.message, 'err'); } }, 150);
 };
 document.addEventListener('change', e => { const el = e.target.closest('[data-change]'); if (el) changes[el.dataset.change]?.(el, e); });
-document.getElementById('modalClose').addEventListener('click', closeModal);
+document.getElementById('modalClose').addEventListener('click', () => closeModal());
 document.getElementById('modal').addEventListener('click', e => { if (e.target.id === 'modal') closeModal(); });
-document.addEventListener('keydown', e => { if (e.key === 'Escape') closeModal(); });
+document.addEventListener('keydown', e => {
+  if (e.key === 'Escape') closeModal();
+  // keep Tab inside an open window
+  const box = document.getElementById('modal');
+  if (e.key === 'Tab' && !box.hidden) {
+    const f = [...box.querySelectorAll('button,input,select,textarea,a[href],[tabindex]:not([tabindex="-1"])')].filter(x => !x.disabled && x.offsetParent !== null);
+    if (!f.length) return;
+    const first = f[0], last = f[f.length - 1];
+    if (e.shiftKey && document.activeElement === first) { e.preventDefault(); last.focus(); }
+    else if (!e.shiftKey && document.activeElement === last) { e.preventDefault(); first.focus(); }
+  }
+});
+// ---------------------------------------------------------------- back button (Android / browser)
+// every screen change is a history step: Back closes a window, leaves full screen, or returns to the previous screen
+function pushScreen() { try { if (history.state?.screen !== S.screen) history.pushState({ screen: S.screen }, ''); } catch { /* ignore */ } }
+window.addEventListener('popstate', ev => {
+  const box = document.getElementById('modal');
+  if (!box.hidden) { closeModal(true); return; }
+  const root = document.documentElement;
+  if (root.classList.contains('immersive') || root.classList.contains('bench-open')) { actions['immersive-off']?.(); return; }
+  const st = ev.state;
+  if (S.world && st?.screen && SCREENS[st.screen] && st.screen !== S.screen && (!SCREENS[st.screen].when || SCREENS[st.screen].when())) {
+    S.screen = st.screen; refreshChrome(); renderScreen();
+  }
+});
 
 boot();
