@@ -2678,7 +2678,7 @@ function drawCareerClubs(w) {
 }
 const cleanName = (raw, min = 3, max = 24) => { const name = String(raw || '').trim().replace(/\s+/g, ' '); if (name.length < min || name.length > max || !/^[-\p{L}\p{N}_ .']+$/u.test(name)) fail(400, `Nome: ${min} a ${max} letras, números ou espaços.`); return name; };
 
-const WORLD_ROUTES = 'stream|revision|live-frames|live-frame|club|tactics|ready|staff|training|offers|respond|loan-buy|live-continue|live-sub|live-tactics|live-skip|captain|physio|listing|career|auction|clause|academy|youth|scout|stadium|sponsor|contract|chat|highlights|quick|options|coach-add|coach-remove|delete|free-agent|release';
+const WORLD_ROUTES = 'stream|revision|live-frames|live-frame|club|tactics|ready|staff|training|offers|respond|loan-buy|live-continue|live-sub|live-tactics|live-skip|captain|physio|listing|career|auction|clause|academy|youth|scout|stadium|sponsor|contract|chat|highlights|quick|options|coach-add|coach-remove|delete|free-agent|release|rename-club';
 
 async function api(req, res, url) {
   rateLimit(req);
@@ -2794,6 +2794,18 @@ async function api(req, res, url) {
     if (b.windows !== undefined) w.options.windows = !!b.windows;
     if (b.quick !== undefined) w.quick = !!b.quick;
     game.log(w, `⚙ Opções do mundo atualizadas${w.quick ? ' (modo rápido)' : ''}${w.options.windows === false ? ' (mercado sempre aberto)' : ''}.`);
+    return ok();
+  }
+  if (act === 'rename-club') {
+    // V15: the clubs have made-up names; whoever created the world can rename them (real names included, privately)
+    if (!isHost) fail(403, 'Só o criador do mundo pode mudar os nomes dos clubes.');
+    if (w.stage === 'live') fail(409, 'Espera pelo fim da jornada.');
+    const t = game.club(w, String(b.clubId || '')); if (!t) fail(404, 'Clube inválido.');
+    const name = String(b.name ?? '').replace(/[<>]/g, '').replace(/\s+/g, ' ').trim();
+    if (!name) { t.name = t.baseName || t.name; return ok(); }   // empty: back to the original made-up name
+    if (name.length < 2 || name.length > 26) fail(400, 'O nome tem de ter entre 2 e 26 letras.');
+    if (w.clubs.some(c => c !== t && c.name.toLowerCase() === name.toLowerCase())) fail(409, 'Já há um clube com esse nome.');
+    t.name = name;
     return ok();
   }
   if (act === 'quick') {
@@ -3747,13 +3759,13 @@ const core = require('./core');
 const clamp = core.clamp;
 
 const CITY_GROUPS = {
-  PT: [['FC Porto', 'Boavista', 'Salgueiros', 'Leça'], ['Benfica', 'Sporting CP', 'Belenenses', 'Estrela da Amadora'], ['Vitória SC', 'SC Braga', 'Gil Vicente', 'Moreirense'], ['Paços de Ferreira', 'Freamunde', 'Penafiel', 'Felgueiras'], ['Marítimo', 'Nacional', 'União da Madeira'], ['Rio Ave', 'Varzim'], ['Beira-Mar', 'Ovarense', 'Feirense'], ['Farense', 'Olhanense'], ['Académica', 'União de Leiria']],
-  EN: [['Liverpool', 'Everton'], ['Arsenal', 'Tottenham', 'Chelsea', 'West Ham United', 'Wimbledon', 'Crystal Palace', 'QPR', 'Charlton Athletic', 'Fulham'], ['Aston Villa', 'Birmingham City', 'Wolves'], ['Ipswich Town', 'Norwich City'], ['Newcastle United', 'Sunderland', 'Middlesbrough']],
-  ES: [['Real Madrid', 'Atlético Madrid', 'Rayo Vallecano', 'Getafe', 'Leganés'], ['FC Barcelona', 'Espanyol'], ['Sevilla', 'Real Betis'], ['Deportivo La Coruña', 'Celta Vigo', 'Compostela'], ['Athletic Bilbao', 'Real Sociedad', 'Alavés'], ['Oviedo', 'Sporting Gijón'], ['Tenerife', 'Las Palmas'], ['Valencia', 'Villarreal', 'Elche', 'Hércules']],
-  IT: [['Inter de Milão', 'AC Milan'], ['Roma', 'Lazio'], ['Juventus', 'Torino'], ['Genoa', 'Sampdoria'], ['Venezia', 'Vicenza', 'Verona', 'Padova']],
-  DE: [['Bayern Munique', '1860 Munique'], ['Borussia Dortmund', 'Schalke 04', 'Bochum', 'Duisburg'], ['Bayer Leverkusen', 'Colónia', 'Borussia Mönchengladbach', 'Fortuna Düsseldorf', 'Aachen'], ['Hamburgo', 'St. Pauli', 'Werder Bremen']],
-  FR: [['Paris Saint-Germain', 'Marselha'], ['Lyon', 'Saint-Étienne'], ['Lens', 'Lille'], ['Nice', 'Mónaco'], ['Rennes', 'Nantes', 'Guingamp', 'Lorient']],
-  BR: [['Vasco da Gama', 'Flamengo', 'Botafogo', 'Fluminense'], ['Corinthians', 'Palmeiras', 'São Paulo', 'Santos', 'Portuguesa'], ['Grêmio', 'Internacional'], ['Cruzeiro', 'Atlético Mineiro', 'América Mineiro'], ['Sport Recife', 'Santa Cruz', 'Náutico'], ['Coritiba', 'Atlético Paranaense', 'Paraná'], ['Guarani', 'Ponte Preta'], ['Bahia', 'Vitória']]
+  PT: [['Portucale FC', 'Foz do Douro FC', 'Paranhos FC', 'Matosinhos FC'], ['Lisboa Atlético', 'Tejo Sport', 'Restelo Clube', 'Amadora Sport'], ['Guimarães Berço SC', 'Bracarense AC', 'Barcelos Galo FC', 'Moreira de Cónegos AC'], ['Capital do Móvel FC', 'Freamunde AC', 'Sport Penafiel', 'Felgueiras Atlético'], ['Funchal Marinheiros', 'Choupana FC', 'Madeira Unidos'], ['Vila do Conde FC', 'Póvoa SC'], ['Aveiro Ria SC', 'Ovar Vareiros', 'Feira Fogaceiros'], ['Faro Atlético', 'Olhão Ria FC'], ['Coimbra Estudantes', 'Leiria Desportiva']],
+  EN: [['Merseyside Reds', 'Merseyside Blues'], ['North London Athletic', 'North London Cockerels', 'West London Blues', 'East London Irons', 'South London Dons', 'South London Eagles', 'West London Hoops', 'Charlton Addicks', 'Thames Cottagers'], ['Birmingham Claret', 'Birmingham Blues', 'Wolverhampton Gold'], ['Ipswich Tractor Boys', 'Norwich Canaries'], ['Tyneside United', 'Wearside Black Cats', 'Teesside Boro']],
+  ES: [['Madrid Merengue', 'Madrid Colchonero', 'Vallecas Franjirrojo', 'Getafe Azulón', 'Leganés Pepinero'], ['Barcelona Blaugrana', 'Barcelona Periquito'], ['Sevilla Nervión', 'Sevilla Verdiblanco'], ['La Coruña Blanquiazul', 'Vigo Celeste', 'Santiago Compostelano'], ['Bilbao Leones', 'San Sebastián Txuri', 'Vitoria Babazorro'], ['Oviedo Carbayón', 'Gijón Rojiblanco'], ['Tenerife Chicharrero', 'Las Palmas Amarillo'], ['Valencia Che', 'Villarreal Amarillo', 'Elche Franjiverde', 'Alicante Herculano']],
+  IT: [['Milano Nerazzurra', 'Milano Rossonera'], ['Roma Giallorossa', 'Roma Biancoceleste'], ['Torino Bianconera', 'Torino Granata'], ['Genova Grifone', 'Genova Blucerchiata'], ['Venezia Lagunare', 'Vicenza Berica', 'Verona Scaligera', 'Padova Biancoscudata']],
+  DE: [['München Rot', 'München Löwen'], ['Dortmund Schwarzgelb', 'Gelsenkirchen Knappen', 'Bochum Ruhr', 'Duisburg Zebras'], ['Leverkusen Chemie', 'Köln Geißböcke', 'Niederrhein Fohlen', 'Düsseldorf Rheinflanke', 'Aachen Alemannen'], ['Hamburg Rothosen', 'Hamburg Kiezkicker', 'Bremen Grün-Weiß']],
+  FR: [['Paris Capitale', 'Marseille Phocéens'], ['Lyon Gones', 'Saint-Étienne Verts'], ['Lens Sang et Or', 'Lille Dogues'], ['Nice Aiglons', 'Principauté FC'], ['Rennes Bretons', 'Nantes Canaris', 'Guingamp Armor', 'Lorient Merlus']],
+  BR: [['Cruzmaltino Carioca', 'Rubro-Negro Carioca', 'Estrela Solitária FC', 'Tricolor das Laranjeiras'], ['Paulistano Alvinegro', 'Alviverde Paulista', 'Tricolor do Morumbi', 'Praiano FC', 'Lusa Paulista'], ['Tricolor Gaúcho', 'Colorado Gaúcho'], ['Raposa Mineira', 'Galo Mineiro', 'Coelho Mineiro'], ['Leão da Ilha', 'Cobra Coral', 'Timbu Recifense'], ['Coxa Paranaense', 'Furacão Paranaense', 'Tricolor Paranaense'], ['Bugre Campineiro', 'Macaca Campineira'], ['Tricolor Baiano', 'Leão Baiano']]
 };
 const memberOf = (w, clubId) => w.members.find(m => m.clubId === clubId);
 function derbyOf(w, a, b) {
@@ -4409,87 +4421,7 @@ module.exports = { estimate, ensureWorld, ensureClub, upgradeAcademy, promote, r
 }
 };
 const JSONS = {
-"data/seed.json": {
-  "RETRO_DB": {
-    "PT": {
-      "name": "Portugal",
-      "adject": "português",
-      "money": "contos",
-      "flag": "🇵🇹",
-      "clubs": "FC Porto|Benfica|Sporting CP|Boavista|Vitória SC|SC Braga|Marítimo|Belenenses|União de Leiria|Salgueiros|Vitória de Setúbal|Gil Vicente|Farense|Beira-Mar|Rio Ave|Estrela da Amadora|Varzim|Chaves|Académica|União da Madeira|Campomaiorense|Leça|Paços de Ferreira|Nacional|Felgueiras|Penafiel|Moreirense|Santa Clara|Freamunde|Ovarense|Feirense|Olhanense",
-      "names": {
-        "first": "João|Pedro|Rui|Paulo|Luís|Nuno|Ricardo|Bruno|Hugo|Fernando|Jorge|Carlos|Sérgio|José|Vítor|Filipe|André|Miguel|Tiago|Artur|António|Daniel|José Carlos|Mário|Francisco|Dinis",
-        "last": "Silva|Sousa|Santos|Costa|Ferreira|Pereira|Martins|Oliveira|Rocha|Pinto|Barbosa|Gomes|Almeida|Carvalho|Rodrigues|Fernandes|Nunes|Teixeira|Vieira|Lopes|Leite|Azevedo|Moreira|Coelho|Reis|Tavares"
-      }
-    },
-    "BR": {
-      "name": "Brasil",
-      "adject": "brasileiro",
-      "money": "créditos",
-      "flag": "🇧🇷",
-      "clubs": "Corinthians|Vasco da Gama|Palmeiras|São Paulo|Flamengo|Santos|Grêmio|Botafogo|Cruzeiro|Internacional|Atlético Mineiro|Fluminense|Sport Recife|Bahia|Vitória|Coritiba|Atlético Paranaense|Guarani|Portuguesa|Goiás|Paraná|Ponte Preta|Juventude|Santa Cruz|Criciúma|América Mineiro|Náutico|Remo|Ceará|Bragantino|Londrina|América RN",
-      "names": {
-        "first": "José|Carlos|Ricardo|Ronaldo|Marcos|Renato|Edmundo|Gilberto|Roberto|Paulo|Juninho|André|Rafael|Diego|Marcelo|Eduardo|Bruno|Fabio|Alex|Leandro|Márcio|Luciano|Fernando|Wagner|Rodrigo|Danilo",
-        "last": "Silva|Souza|Santos|Oliveira|Costa|Pereira|Lima|Barbosa|Alves|Ribeiro|Ferreira|Carvalho|Araújo|Mendes|Rocha|Nascimento|Cardoso|Moreira|Fernandes|Monteiro|Batista|Teixeira"
-      }
-    },
-    "EN": {
-      "name": "Inglaterra",
-      "adject": "inglês",
-      "money": "créditos",
-      "flag": "🏴",
-      "clubs": "Arsenal|Manchester United|Liverpool|Chelsea|Newcastle United|Leeds United|Aston Villa|Blackburn Rovers|West Ham United|Tottenham|Derby County|Leicester City|Wimbledon|Sheffield Wednesday|Everton|Coventry City|Southampton|Middlesbrough|Nottingham Forest|Sunderland|Birmingham City|Ipswich Town|Norwich City|Watford|Wolves|Bolton|Crystal Palace|Portsmouth|QPR|Oxford United|Charlton Athletic|Fulham",
-      "names": {
-        "first": "David|Paul|Alan|James|Steve|Michael|Gary|John|Andrew|Martin|Peter|Daniel|Robert|Richard|Simon|Mark|Kevin|Ashley|Christopher|Wayne|Luke|Thomas|Steven|Neil",
-        "last": "Smith|Jones|Taylor|Brown|Johnson|Wilson|Walker|White|Robinson|Thompson|Wright|Wood|Green|Hall|Clark|Hughes|Baker|Cooper|King|Carter|Evans|Collins|Foster"
-      }
-    },
-    "ES": {
-      "name": "Espanha",
-      "adject": "espanhol",
-      "money": "créditos",
-      "flag": "🇪🇸",
-      "clubs": "Real Madrid|FC Barcelona|Atlético Madrid|Valencia|Deportivo La Coruña|Athletic Bilbao|Real Sociedad|Real Betis|Celta Vigo|Mallorca|Valladolid|Espanyol|Zaragoza|Oviedo|Racing Santander|Salamanca|Tenerife|Compostela|Extremadura|Villarreal|Sevilla|Málaga|Rayo Vallecano|Osasuna|Alavés|Sporting Gijón|Las Palmas|Elche|Getafe|Hércules|Leganés|Albacete",
-      "names": {
-        "first": "José|Juan|Carlos|David|Sergio|Raúl|Fernando|Javier|Antonio|Luis|Alberto|Miguel|Pedro|Francisco|Pablo|Joaquín|Ángel|Iván|Víctor|Rubén|Manuel|Óscar|Diego|Andrés",
-        "last": "García|Fernández|González|Rodríguez|López|Martínez|Sánchez|Pérez|Gómez|Martín|Jiménez|Ruiz|Hernández|Díaz|Moreno|Álvarez|Romero|Alonso|Navarro|Torres|Castro"
-      }
-    },
-    "IT": {
-      "name": "Itália",
-      "adject": "italiano",
-      "money": "créditos",
-      "flag": "🇮🇹",
-      "clubs": "Juventus|Inter de Milão|AC Milan|Lazio|Roma|Fiorentina|Parma|Sampdoria|Udinese|Bologna|Napoli|Torino|Atalanta|Bari|Piacenza|Empoli|Venezia|Vicenza|Perugia|Salernitana|Lecce|Cagliari|Genoa|Verona|Brescia|Reggina|Palermo|Pescara|Foggia|Padova|Ancona|Cesena",
-      "names": {
-        "first": "Marco|Andrea|Alessandro|Luca|Francesco|Giuseppe|Paolo|Antonio|Fabio|Gianluca|Roberto|Simone|Stefano|Carlo|Daniele|Massimo|Filippo|Nicola|Cristiano|Mauro|Enrico|Davide",
-        "last": "Rossi|Russo|Ferrari|Esposito|Bianchi|Romano|Colombo|Ricci|Marino|Greco|Bruno|Gallo|Conti|De Luca|Mancini|Costa|Giordano|Rizzo|Lombardi|Moretti|Barbieri"
-      }
-    },
-    "DE": {
-      "name": "Alemanha",
-      "adject": "alemão",
-      "money": "créditos",
-      "flag": "🇩🇪",
-      "clubs": "Bayern Munique|Borussia Dortmund|Bayer Leverkusen|Kaiserslautern|Schalke 04|VfB Stuttgart|Werder Bremen|Hamburgo|Hertha Berlim|Wolfsburgo|1860 Munique|Borussia Mönchengladbach|Eintracht Frankfurt|Colónia|Nuremberga|Bochum|Arminia Bielefeld|Hansa Rostock|Freiburg|Karlsruher SC|Mainz 05|Hannover 96|Duisburg|Fortuna Düsseldorf|St. Pauli|Energie Cottbus|Unterhaching|Ulm|Darmstadt|Aachen|Osnabrück|Greuther Fürth",
-      "names": {
-        "first": "Michael|Thomas|Stefan|Andreas|Markus|Oliver|Jürgen|Martin|Christian|Sebastian|Florian|Alexander|Torsten|Daniel|Matthias|Lukas|Frank|Marco|Tobias|Kevin|Ralf|Sven",
-        "last": "Müller|Schmidt|Schneider|Fischer|Weber|Meyer|Wagner|Becker|Schulz|Hoffmann|Koch|Richter|Bauer|Klein|Wolf|Schröder|Neumann|Zimmermann|Krüger|Hartmann|Werner"
-      }
-    },
-    "FR": {
-      "name": "França",
-      "adject": "francês",
-      "money": "créditos",
-      "flag": "🇫🇷",
-      "clubs": "Paris Saint-Germain|Marselha|Mónaco|Lens|Bordéus|Nantes|Lyon|Auxerre|Rennes|Montpellier|Strasbourg|Bastia|Metz|Lille|Toulouse|Le Havre|Sochaux|Nice|Saint-Étienne|Nancy|Guingamp|Caen|Lorient|Troyes|Nîmes|Valenciennes|Grenoble|Sedan|Le Mans|Angers|Créteil|Châteauroux",
-      "names": {
-        "first": "Jean|Pierre|François|Laurent|Michel|Thierry|David|Nicolas|Olivier|Christophe|Antoine|Stéphane|Julien|Karim|Romain|Mathieu|Benoît|Eric|Jérôme|Sébastien|Philippe|Gaël",
-        "last": "Martin|Bernard|Dubois|Thomas|Robert|Richard|Petit|Durand|Leroy|Moreau|Simon|Laurent|Michel|Lefebvre|Garcia|Roux|Vincent|Fournier|Girard|Lambert|Fontaine"
-      }
-    }
-  }
-},
+"data/seed.json": {"RETRO_DB":{"PT":{"name":"Portugal","adject":"português","money":"contos","flag":"🇵🇹","clubs":"Portucale FC|Lisboa Atlético|Tejo Sport|Foz do Douro FC|Guimarães Berço SC|Bracarense AC|Funchal Marinheiros|Restelo Clube|Leiria Desportiva|Paranhos FC|Sado FC|Barcelos Galo FC|Faro Atlético|Aveiro Ria SC|Vila do Conde FC|Amadora Sport|Póvoa SC|Aquae Flaviae FC|Coimbra Estudantes|Madeira Unidos|Campo Maior AC|Matosinhos FC|Capital do Móvel FC|Choupana FC|Felgueiras Atlético|Sport Penafiel|Moreira de Cónegos AC|Ponta Delgada FC|Freamunde AC|Ovar Vareiros|Feira Fogaceiros|Olhão Ria FC","names":{"first":"João|Pedro|Rui|Paulo|Luís|Nuno|Ricardo|Bruno|Hugo|Fernando|Jorge|Carlos|Sérgio|José|Vítor|Filipe|André|Miguel|Tiago|Artur|António|Daniel|José Carlos|Mário|Francisco|Dinis","last":"Silva|Sousa|Santos|Costa|Ferreira|Pereira|Martins|Oliveira|Rocha|Pinto|Barbosa|Gomes|Almeida|Carvalho|Rodrigues|Fernandes|Nunes|Teixeira|Vieira|Lopes|Leite|Azevedo|Moreira|Coelho|Reis|Tavares"}},"BR":{"name":"Brasil","adject":"brasileiro","money":"créditos","flag":"🇧🇷","clubs":"Paulistano Alvinegro|Cruzmaltino Carioca|Alviverde Paulista|Tricolor do Morumbi|Rubro-Negro Carioca|Praiano FC|Tricolor Gaúcho|Estrela Solitária FC|Raposa Mineira|Colorado Gaúcho|Galo Mineiro|Tricolor das Laranjeiras|Leão da Ilha|Tricolor Baiano|Leão Baiano|Coxa Paranaense|Furacão Paranaense|Bugre Campineiro|Lusa Paulista|Esmeraldino Goiano|Tricolor Paranaense|Macaca Campineira|Papo Serrano|Cobra Coral|Tigre Catarinense|Coelho Mineiro|Timbu Recifense|Leão Azul Paraense|Vozão Cearense|Massa Bruta FC|Tubarão Paranaense|Mecão Potiguar","names":{"first":"José|Carlos|Ricardo|Ronaldo|Marcos|Renato|Edmundo|Gilberto|Roberto|Paulo|Juninho|André|Rafael|Diego|Marcelo|Eduardo|Bruno|Fabio|Alex|Leandro|Márcio|Luciano|Fernando|Wagner|Rodrigo|Danilo","last":"Silva|Souza|Santos|Oliveira|Costa|Pereira|Lima|Barbosa|Alves|Ribeiro|Ferreira|Carvalho|Araújo|Mendes|Rocha|Nascimento|Cardoso|Moreira|Fernandes|Monteiro|Batista|Teixeira"}},"EN":{"name":"Inglaterra","adject":"inglês","money":"créditos","flag":"🏴","clubs":"North London Athletic|Manchester Red Star|Merseyside Reds|West London Blues|Tyneside United|Yorkshire Whites|Birmingham Claret|Lancashire Rovers|East London Irons|North London Cockerels|Derbyshire Rams|Leicester Foxes|South London Dons|Sheffield Owls|Merseyside Blues|Coventry Sky|Southampton Saints|Teesside Boro|Nottingham Reds|Wearside Black Cats|Birmingham Blues|Ipswich Tractor Boys|Norwich Canaries|Watford Hornets|Wolverhampton Gold|Bolton Trotters|South London Eagles|Portsmouth Pompey|West London Hoops|Oxford Yellows|Charlton Addicks|Thames Cottagers","names":{"first":"David|Paul|Alan|James|Steve|Michael|Gary|John|Andrew|Martin|Peter|Daniel|Robert|Richard|Simon|Mark|Kevin|Ashley|Christopher|Wayne|Luke|Thomas|Steven|Neil","last":"Smith|Jones|Taylor|Brown|Johnson|Wilson|Walker|White|Robinson|Thompson|Wright|Wood|Green|Hall|Clark|Hughes|Baker|Cooper|King|Carter|Evans|Collins|Foster"}},"ES":{"name":"Espanha","adject":"espanhol","money":"créditos","flag":"🇪🇸","clubs":"Madrid Merengue|Barcelona Blaugrana|Madrid Colchonero|Valencia Che|La Coruña Blanquiazul|Bilbao Leones|San Sebastián Txuri|Sevilla Verdiblanco|Vigo Celeste|Palma Bermellón|Valladolid Pucela|Barcelona Periquito|Zaragoza Maño|Oviedo Carbayón|Santander Racinguista|Salamanca Charro|Tenerife Chicharrero|Santiago Compostelano|Mérida Extremeño|Villarreal Amarillo|Sevilla Nervión|Málaga Boquerón|Vallecas Franjirrojo|Pamplona Rojillo|Vitoria Babazorro|Gijón Rojiblanco|Las Palmas Amarillo|Elche Franjiverde|Getafe Azulón|Alicante Herculano|Leganés Pepinero|Albacete Manchego","names":{"first":"José|Juan|Carlos|David|Sergio|Raúl|Fernando|Javier|Antonio|Luis|Alberto|Miguel|Pedro|Francisco|Pablo|Joaquín|Ángel|Iván|Víctor|Rubén|Manuel|Óscar|Diego|Andrés","last":"García|Fernández|González|Rodríguez|López|Martínez|Sánchez|Pérez|Gómez|Martín|Jiménez|Ruiz|Hernández|Díaz|Moreno|Álvarez|Romero|Alonso|Navarro|Torres|Castro"}},"IT":{"name":"Itália","adject":"italiano","money":"créditos","flag":"🇮🇹","clubs":"Torino Bianconera|Milano Nerazzurra|Milano Rossonera|Roma Biancoceleste|Roma Giallorossa|Firenze Viola|Parma Crociata|Genova Blucerchiata|Udine Friulana|Bologna Rossoblù|Napoli Partenopea|Torino Granata|Bergamo Orobica|Bari Galletti|Piacenza Biancorossa|Empoli Azzurra|Venezia Lagunare|Vicenza Berica|Perugia Grifone|Salerno Granata|Lecce Salentina|Cagliari Sarda|Genova Grifone|Verona Scaligera|Brescia Rondinelle|Reggio Amaranto|Palermo Rosanero|Pescara Delfino|Foggia Satanelli|Padova Biancoscudata|Ancona Dorica|Cesena Cavalluccio","names":{"first":"Marco|Andrea|Alessandro|Luca|Francesco|Giuseppe|Paolo|Antonio|Fabio|Gianluca|Roberto|Simone|Stefano|Carlo|Daniele|Massimo|Filippo|Nicola|Cristiano|Mauro|Enrico|Davide","last":"Rossi|Russo|Ferrari|Esposito|Bianchi|Romano|Colombo|Ricci|Marino|Greco|Bruno|Gallo|Conti|De Luca|Mancini|Costa|Giordano|Rizzo|Lombardi|Moretti|Barbieri"}},"DE":{"name":"Alemanha","adject":"alemão","money":"créditos","flag":"🇩🇪","clubs":"München Rot|Dortmund Schwarzgelb|Leverkusen Chemie|Pfalz Teufel|Gelsenkirchen Knappen|Stuttgart Schwaben|Bremen Grün-Weiß|Hamburg Rothosen|Berlin Alte Dame|Wolfsburg Wölfe|München Löwen|Niederrhein Fohlen|Frankfurt Adler|Köln Geißböcke|Nürnberg Club|Bochum Ruhr|Bielefeld Alm|Rostock Kogge|Breisgau SC|Karlsruhe Wildpark|Mainz Karneval|Hannover Rote|Duisburg Zebras|Düsseldorf Rheinflanke|Hamburg Kiezkicker|Cottbus Lausitz|Unterhaching Vorstadt|Ulm Spatzen|Darmstadt Lilien|Aachen Alemannen|Osnabrück Lila|Fürth Kleeblatt","names":{"first":"Michael|Thomas|Stefan|Andreas|Markus|Oliver|Jürgen|Martin|Christian|Sebastian|Florian|Alexander|Torsten|Daniel|Matthias|Lukas|Frank|Marco|Tobias|Kevin|Ralf|Sven","last":"Müller|Schmidt|Schneider|Fischer|Weber|Meyer|Wagner|Becker|Schulz|Hoffmann|Koch|Richter|Bauer|Klein|Wolf|Schröder|Neumann|Zimmermann|Krüger|Hartmann|Werner"}},"FR":{"name":"França","adject":"francês","money":"créditos","flag":"🇫🇷","clubs":"Paris Capitale|Marseille Phocéens|Principauté FC|Lens Sang et Or|Bordeaux Aquitaine|Nantes Canaris|Lyon Gones|Auxerre Bourguignons|Rennes Bretons|Montpellier Pailladins|Strasbourg Alsaciens|Bastia Corses|Metz Grenats|Lille Dogues|Toulouse Violets|Le Havre Ciel et Marine|Sochaux Lionceaux|Nice Aiglons|Saint-Étienne Verts|Nancy Chardons|Guingamp Armor|Caen Normands|Lorient Merlus|Troyes Aube|Nîmes Crocodiles|Valenciennes Hainaut|Grenoble Isère|Sedan Sangliers|Le Mans Sarthe|Angers Scos|Créteil Béliers|Châteauroux Berrichons","names":{"first":"Jean|Pierre|François|Laurent|Michel|Thierry|David|Nicolas|Olivier|Christophe|Antoine|Stéphane|Julien|Karim|Romain|Mathieu|Benoît|Eric|Jérôme|Sébastien|Philippe|Gaël","last":"Martin|Bernard|Dubois|Thomas|Robert|Richard|Petit|Durand|Leroy|Moreau|Simon|Laurent|Michel|Lefebvre|Garcia|Roux|Vincent|Fournier|Girard|Lambert|Fontaine"}}}},
 "package.json": {
   "name": "retrofoot98",
   "version": "14.3.0",

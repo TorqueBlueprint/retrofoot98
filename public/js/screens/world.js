@@ -42,6 +42,10 @@ register('opcoes', {
         <label class="check"><input type="checkbox" data-change="opt-windows" ${o.windows !== false ? 'checked' : ''} ${!host || live ? 'disabled' : ''}> Janelas de transferências (jornadas 1–5 e 12–15)</label>
         ${host ? '' : '<p class="muted">Só o criador do mundo muda estas regras.</p>'}</div>`)}
       ${local}
+      ${host ? panel('Nomes dos clubes', `<p class="muted">Os clubes têm nomes inventados. Podes mudá-los à tua vontade neste mundo (deixa em branco para voltar ao nome original).</p>
+        <form class="stack" data-form="rename-club"><label class="field"><span>Clube</span><select name="clubId">${[1, 2, 3, 4].map(d => `<optgroup label="${d}.ª Divisão">${w.clubs.filter(c => c.div === d).map(c => `<option value="${c.id}">${esc(c.name)}</option>`).join('')}</optgroup>`).join('')}</select></label>
+        <label class="field"><span>Novo nome</span><input name="name" maxlength="26" autocomplete="off" placeholder="Ex.: o nome verdadeiro do teu clube"></label>
+        <div><button class="btn" ${live ? 'disabled' : ''}>Mudar nome</button></div></form>`) : ''}
       ${panel('Mundo', `<dl class="kv"><dt>Tipo</dt><dd>${isLocal() ? 'Um jogador (neste PC)' : w.type === 'private' ? 'Online privado' : 'Online público'}</dd><dt>Época</dt><dd>${season(w)}</dd>${w.inviteCode ? `<dt>Código de convite</dt><dd>${esc(w.inviteCode)}</dd>` : ''}</dl><div class="row" style="margin-top:12px"><button class="btn" data-act="leave">Voltar ao menu principal</button>${host && (isLocal() || w.members.length === 1) ? '<button class="btn danger" data-act="delete-this">Apagar este mundo</button>' : ''}</div>`)}</div>`;
   }
 });
@@ -51,6 +55,7 @@ actions['view-mode'] = el => { localStorage.setItem('rf14-view', el.dataset.v); 
 changes.menu3d = el => localStorage.setItem('rf14-no3d', el.checked ? '0' : '1');
 changes['opt-quick'] = el => run(() => post('options', { quick: el.checked }), el.checked ? 'Modo rápido ativado.' : 'Modo normal ativado.');
 changes['opt-windows'] = el => run(() => post('options', { windows: el.checked }), el.checked ? 'Janelas de transferências ativadas.' : 'Mercado sempre aberto.');
+forms['rename-club'] = (f, d) => run(() => post('rename-club', { clubId: d.clubId, name: d.name }), d.name ? `Nome mudado para ${d.name}.` : 'Nome original reposto.');
 forms['coach-add'] = (f, d) => run(() => post('coach-add', { name: d.name }), `${d.name} juntou-se. Escolhe o treinador em cima para jogar a vez dele.`);
 actions['coach-remove'] = async el => { if (await confirmBox('Retirar treinador', 'O clube dele passa para a IA.', 'Retirar')) run(() => post('coach-remove', { userId: el.dataset.id }), 'Treinador retirado.'); };
 actions['delete-this'] = async () => {

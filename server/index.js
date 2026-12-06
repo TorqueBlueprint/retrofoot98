@@ -203,7 +203,7 @@ function drawCareerClubs(w) {
 }
 const cleanName = (raw, min = 3, max = 24) => { const name = String(raw || '').trim().replace(/\s+/g, ' '); if (name.length < min || name.length > max || !/^[-\p{L}\p{N}_ .']+$/u.test(name)) fail(400, `Nome: ${min} a ${max} letras, números ou espaços.`); return name; };
 
-const WORLD_ROUTES = 'stream|revision|live-frames|live-frame|club|tactics|ready|staff|training|offers|respond|loan-buy|live-continue|live-sub|live-tactics|live-skip|captain|physio|listing|career|auction|clause|academy|youth|scout|stadium|sponsor|contract|chat|highlights|quick|options|coach-add|coach-remove|delete|free-agent|release';
+const WORLD_ROUTES = 'stream|revision|live-frames|live-frame|club|tactics|ready|staff|training|offers|respond|loan-buy|live-continue|live-sub|live-tactics|live-skip|captain|physio|listing|career|auction|clause|academy|youth|scout|stadium|sponsor|contract|chat|highlights|quick|options|coach-add|coach-remove|delete|free-agent|release|rename-club';
 
 async function api(req, res, url) {
   rateLimit(req);
@@ -319,6 +319,18 @@ async function api(req, res, url) {
     if (b.windows !== undefined) w.options.windows = !!b.windows;
     if (b.quick !== undefined) w.quick = !!b.quick;
     game.log(w, `⚙ Opções do mundo atualizadas${w.quick ? ' (modo rápido)' : ''}${w.options.windows === false ? ' (mercado sempre aberto)' : ''}.`);
+    return ok();
+  }
+  if (act === 'rename-club') {
+    // V15: the clubs have made-up names; whoever created the world can rename them (real names included, privately)
+    if (!isHost) fail(403, 'Só o criador do mundo pode mudar os nomes dos clubes.');
+    if (w.stage === 'live') fail(409, 'Espera pelo fim da jornada.');
+    const t = game.club(w, String(b.clubId || '')); if (!t) fail(404, 'Clube inválido.');
+    const name = String(b.name ?? '').replace(/[<>]/g, '').replace(/\s+/g, ' ').trim();
+    if (!name) { t.name = t.baseName || t.name; return ok(); }   // empty: back to the original made-up name
+    if (name.length < 2 || name.length > 26) fail(400, 'O nome tem de ter entre 2 e 26 letras.');
+    if (w.clubs.some(c => c !== t && c.name.toLowerCase() === name.toLowerCase())) fail(409, 'Já há um clube com esse nome.');
+    t.name = name;
     return ok();
   }
   if (act === 'quick') {
