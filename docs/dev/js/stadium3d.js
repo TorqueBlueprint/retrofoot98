@@ -448,7 +448,7 @@ function buildStadium(scene, renderer, opts) {
         o.castShadow = /Roof|Steps|Facade|Concrete|Metal|Steel|Plaster|Brick|Tree/.test(n) && !/Ground|Asphalt|Gravel/.test(n);
         if (/RoofLight/.test(n)) {
           // the light strip under the roof: blazing at night, plain grey by day
-          o.material = new THREE.MeshBasicMaterial({ color: night ? new THREE.Color(2.4, 2.35, 2.2) : new THREE.Color(0.85, 0.86, 0.9), toneMapped: !night });
+          o.material = new THREE.MeshBasicMaterial({ color: night ? new THREE.Color(1.15, 1.13, 1.08) : new THREE.Color(0.85, 0.86, 0.9) });
         } else if (/Windows/.test(n) && night) {
           o.material = o.material.clone(); o.material.emissive = new THREE.Color(0xffc27a); o.material.emissiveIntensity = 0.55;
         } else if (/SeatsCorner/.test(n)) {
