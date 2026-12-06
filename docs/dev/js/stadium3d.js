@@ -1424,7 +1424,8 @@ export function createStadium3D(container, opts = {}) {
     // aim: the ball pulled a little towards the players around it (the action, not just the ball)
     let cx = 0, cz = 0, n = 0;
     for (const p of st.players) { if (!p.holder.visible || p.gk) continue; const dx = p.holder.position.x - bp.x, dz = p.holder.position.z - bp.z; if (dx * dx + dz * dz < 225) { cx += p.holder.position.x; cz += p.holder.position.z; n++; } }
-    const tx = n ? lerp(bp.x, cx / n, 0.3) : bp.x, tz = n ? lerp(bp.z, cz / n, 0.3) : bp.z;
+    // the aim never goes right onto the near touchline: the near side of the stadium stays out of the picture
+    const tx = n ? lerp(bp.x, cx / n, 0.3) : bp.x, tz = Math.max(-H / 2 + 13, n ? lerp(bp.z, cz / n, 0.3) : bp.z);
     const inFinal = Math.abs(tx) > W / 2 - 25, wide = Math.abs(tx) < 20;
     const setPiece = st.slow < 0.9;
     const wantD = setPiece && inFinal ? 42 : inFinal ? 46 : wide ? 72 : 60;
@@ -1484,10 +1485,11 @@ export function createStadium3D(container, opts = {}) {
     scene.traverse(o => {
       if (!(o.isMesh || o.isSprite || o.isInstancedMesh) || o.isSkinnedMesh) return;
       const mats = Array.isArray(o.material) ? o.material : [o.material];
-      if (mats.some(m => !m || m.side === THREE.BackSide || /Ground|Asphalt|Gravel|Grass|Pitch/.test(m.name || ''))) return;
+      if (mats.some(m => !m || m.side === THREE.BackSide || /Ground|Grass|Pitch/.test(m.name || ''))) return;
       if (o.isInstancedMesh) { o.computeBoundingBox(); box.copy(o.boundingBox).applyMatrix4(o.matrixWorld); }
       else box.setFromObject(o);
-      if (box.isEmpty() || box.min.z > nearEdge || (box.max.y - box.min.y < 0.3 && box.max.y < 0.6)) return;   // flat things on the ground stay (roofs do not)
+      // flat things on the ground stay (the grass around the pitch), except the concrete and asphalt of the cut-away stand
+      if (box.isEmpty() || box.min.z > nearEdge || (box.max.y - box.min.y < 0.3 && box.max.y < 0.6 && !mats.some(m => /Asphalt|Concrete|Gravel|Steps/.test(m.name || '')))) return;
       for (const m of mats) { if (m.clippingPlanes?.[0] === nearCut) continue; m.clippingPlanes = [nearCut]; m.needsUpdate = true; }
     });
   }
