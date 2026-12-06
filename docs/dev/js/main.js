@@ -40,7 +40,8 @@ async function startMenuBg() {
     const m = await import('./stadium3d.js');
     if (!m.webglAvailable() || localStorage.getItem('rf14-no3d') === '1') return;
     if (!document.getElementById('menuBg')) return;
-    menuBg = m.createStadium3D(holder, { demo: true, night: true, crowd: 0.7, level: 5 });
+    // phones get a small ground behind the menu (the national stadium is the heaviest scene in the game)
+    menuBg = m.createStadium3D(holder, { demo: true, night: true, crowd: 0.7, level: /Mobi|Android|iPhone|iPad/i.test(navigator.userAgent) ? 2 : 5 });
   } catch (e) { console.warn('Fundo 3D indisponível', e); }
 }
 function lastWorld() {
