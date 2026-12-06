@@ -1,0 +1,7 @@
+<!doctype html><html><body style="margin:0;background:#000"><div id="h" style="width:100vw;height:100vh"></div>
+<script type="module">
+import { createStadium3D } from './js/stadium3d.js';
+const q = new URLSearchParams(location.search);
+const v = createStadium3D(document.getElementById('h'), { demo: true, night: q.get('night') === '1', crowd: 0.8, level: +q.get('l') || 3, camera: q.get('cam') || 'tv' });
+window.__v = v; v.ready.then(() => { window.__ready = true; }).catch(e => { window.__err = String(e); });
+</script></body></html>
