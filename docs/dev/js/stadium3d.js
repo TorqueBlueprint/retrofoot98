@@ -646,7 +646,9 @@ function buildStadium(scene, renderer, opts) {
       const halo = new THREE.Sprite(new THREE.SpriteMaterial({ map: haloTex, color: 0xfff4dd, transparent: true, opacity: 0.75, blending: THREE.AdditiveBlending, depthWrite: false, fog: false }));
       const small = hd.w < 4;
       halo.material.opacity = small ? 0.45 : 0.75;
-      halo.scale.set(small ? 6 : hd.w * 2.9, small ? 5 : hd.h * 3.9 + 4, 1); halo.position.set(x, y, z); scene.add(halo);
+      halo.scale.set(small ? 6 : hd.w * 2.9, small ? 5 : hd.h * 3.9 + 4, 1); halo.position.set(x, y, z);
+      halo.layers.set(2);   // glows live on layer 2: the ambient-occlusion pass does not see them (no dark box around)
+      scene.add(halo);
     }
   }
   if (night) {
@@ -710,7 +712,8 @@ export function createStadium3D(container, opts = {}) {
   const stadium = buildStadium(scene, renderer, { ...opts, lowSpec, homeKit: colors.home[0], awayKit: colors.away[0] });
   window.__rf3dDebug = () => ({ composer, renderer, camera, scene, size: renderer.getSize(new THREE.Vector2()), pr: renderer.getPixelRatio(), rt: composer ? [composer.renderTarget1.width, composer.renderTarget1.height] : null, canvas: [renderer.domElement.width, renderer.domElement.height] });
   // post-processing: TV-style picture (contact shadows, floodlight glow, broadcast colour)
-  let composer = null, gtao = null;
+  let composer = null, gtao = null, aoCam = null;
+  camera.layers.enable(2);
   if (gfx !== 'baixa') {
     // high-precision picture with anti-aliasing when the graphics card supports it (falls back gracefully)
     const gl = renderer.getContext(), ext = n => !!gl.getExtension(n);
@@ -723,7 +726,8 @@ export function createStadium3D(container, opts = {}) {
       vertexShader: 'varying vec2 vUv; void main(){ vUv = uv; gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0); }',
       fragmentShader: 'uniform sampler2D tDiffuse; varying vec2 vUv; void main(){ vec4 c = texture2D(tDiffuse, vUv); vec3 v = c.rgb; if (any(isnan(v)) || any(isinf(v))) v = vec3(0.0); gl_FragColor = vec4(clamp(v, 0.0, 24.0), c.a); }' }));
     if (gfx === 'alta' && half) {
-      gtao = new GTAOPass(scene, camera, 16, 16);
+      aoCam = camera.clone(); aoCam.layers.set(0);
+      gtao = new GTAOPass(scene, aoCam, 16, 16);
       gtao.updateGtaoMaterial({ radius: 0.55, distanceExponent: 1.4, thickness: 1.2, scale: 1.0, samples: 12, distanceFallOff: 1.0 });
       gtao.updatePdMaterial({ lumaPhi: 10, depthPhi: 2, normalPhi: 3, radius: 6, rings: 2, samples: 12 });
       gtao.blendIntensity = 0.85;
@@ -1445,6 +1449,7 @@ export function createStadium3D(container, opts = {}) {
     animateCrowd(dt, now);
     animateNet(dt);
     updateCamera(dt, info, now);
+    if (aoCam) { aoCam.copy(camera); aoCam.layers.set(0); }
     if (composer) composer.render(dt); else renderer.render(scene, camera);
     // labels (names, cards) are placed after the camera moved, so they sit exactly on the picture just drawn
     if (st.ready && !opts.demo && info) opts.onFrame?.(info);
