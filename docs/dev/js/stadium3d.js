@@ -343,9 +343,11 @@ function buildStadium(scene, renderer, opts) {
   }
   // key light (casts the sharp shadow): at night it stands for the main-stand floodlights
   const sun = new THREE.DirectionalLight(night ? 0xf4f6ff : 0xfff1dc, night ? 2.1 : 1.9);
-  sun.position.set(night ? 18 : -40, night ? 70 : 75, night ? -48 : 45); sun.castShadow = true;
+  // V16: by day a low late-afternoon sun from behind the TV camera (left): long shadows away from the viewer and the
+  // main stand's shadow lying across the near part of the pitch, like a real broadcast
+  sun.position.set(night ? 18 : -48, night ? 70 : 52, night ? -48 : -78); sun.castShadow = true;
   sun.shadow.mapSize.set(opts.lowSpec ? 1024 : opts.gfx === 'alta' ? 4096 : 2048, opts.lowSpec ? 1024 : opts.gfx === 'alta' ? 4096 : 2048);
-  Object.assign(sun.shadow.camera, { left: -62, right: 62, top: 42, bottom: -42, near: 10, far: 200 });
+  Object.assign(sun.shadow.camera, night ? { left: -62, right: 62, top: 42, bottom: -42, near: 10, far: 200 } : { left: -78, right: 78, top: 58, bottom: -58, near: 10, far: 260 });
   sun.shadow.bias = -0.0004; sun.shadow.normalBias = 0.03;
   scene.add(sun);
 
@@ -1381,11 +1383,7 @@ export function createStadium3D(container, opts = {}) {
       desired.set(Math.sin(a) * 50, 13 + Math.sin(a * 1.7) * 2, Math.cos(a) * 33);
       look.set(-Math.sin(a) * 30, 7, -Math.cos(a) * 20);
     } else if (st.cam === 'tv') {
-      // broadcast camera on the main stand, following the ball; zooms in near the goals
-      const nearGoal = Math.abs(bp.x) > 30 ? (Math.abs(bp.x) - 30) / 22 : 0;
-      desired.set(bp.x * 0.78, TVC.y - nearGoal * 3 * (TVC.y / 19), TVC.z + nearGoal * 5 * (Math.abs(TVC.z) / 59) + bp.z * 0.1);
-      look.set(bp.x * 0.95, 0, bp.z * 0.55);
-      camera.fov = lerp(camera.fov, 33 - nearGoal * 7, dt * 2);
+      tvBroadcast(dt, info, desired, look);
     } else if (st.cam === 'alto') {
       desired.set(bp.x * 0.35, 92, -26 + bp.z * 0.15);
       look.set(bp.x * 0.35, 0, bp.z * 0.1);
@@ -1404,15 +1402,46 @@ export function createStadium3D(container, opts = {}) {
     // first real picture (or a camera change): jump straight there instead of gliding across the stadium
     const snap = !opts.demo && info && !st.camSnap;
     if (snap) st.camSnap = true;
-    const k = opts.demo || snap ? 1 : Math.min(1, dt * (st.cam === 'tv' ? 2.2 : 3));
-    st.camPos.lerp(desired, k); st.camLook.lerp(look, snap ? 1 : Math.min(1, dt * 4));
+    const k = opts.demo || snap || st.cam === 'tv' ? 1 : Math.min(1, dt * 3);   // the TV camera is already smoothed by its springs
+    st.camPos.lerp(desired, k); st.camLook.lerp(look, snap || st.cam === 'tv' ? 1 : Math.min(1, dt * 4));
     camera.position.copy(st.camPos); camera.lookAt(st.camLook);
     // the stand on the camera's side would hide the players near the touchline: cut it away while the camera is behind it
     nearCut.constant = !opts.demo && camera.position.z < nearEdge ? -nearEdge : 1e6;
     // the ball is drawn bigger when the camera is far away, so it never disappears on screen
     ball.scale.setScalar(1.35); // always the same size (slightly larger than real so it reads on TV shots)
-    if (st.slow < 0.9 && !opts.demo) camera.fov = lerp(camera.fov, Math.max(18, camera.fov - 6), dt * 2);
+    if (st.slow < 0.9 && !opts.demo && st.cam !== 'tv') camera.fov = lerp(camera.fov, Math.max(18, camera.fov - 6), dt * 2);
     camera.updateProjectionMatrix();
+  }
+
+  // ---------------------------------------------------------------- V16 broadcast camera (measured on a real TV-style feed)
+  // One high camera on the near side, ~16° down, 45–75 m from the action, sliding along the touchline with the play and
+  // turning towards the goal near the box; aim and zoom follow on critically damped springs (no overshoot).
+  const BC = { aim: new THREE.Vector3(), aimV: new THREE.Vector3(), dist: 60, distV: 0, init: false };
+  const DEP = 16 * Math.PI / 180, HFOV = 39 * Math.PI / 180;
+  function spring(x, v, target, w, dt) { const f = 1 + 2 * dt * w, oo = w * w, hoo = dt * oo, hhoo = dt * hoo, det = 1 / (f + hhoo); return [(f * x + dt * v + hhoo * target) * det, (v + hoo * (target - x)) * det]; }
+  function tvBroadcast(dt, info, desired, look) {
+    const bp = ball.position;
+    // aim: the ball pulled a little towards the players around it (the action, not just the ball)
+    let cx = 0, cz = 0, n = 0;
+    for (const p of st.players) { if (!p.holder.visible || p.gk) continue; const dx = p.holder.position.x - bp.x, dz = p.holder.position.z - bp.z; if (dx * dx + dz * dz < 225) { cx += p.holder.position.x; cz += p.holder.position.z; n++; } }
+    const tx = n ? lerp(bp.x, cx / n, 0.3) : bp.x, tz = n ? lerp(bp.z, cz / n, 0.3) : bp.z;
+    const inFinal = Math.abs(tx) > W / 2 - 25, wide = Math.abs(tx) < 20;
+    const setPiece = st.slow < 0.9;
+    const wantD = setPiece && inFinal ? 42 : inFinal ? 46 : wide ? 72 : 60;
+    if (!BC.init) { BC.aim.set(tx, 0, tz); BC.dist = wantD; BC.init = true; }
+    // dead zone of ~2 m: tiny jitters of the ball do not move the camera
+    const ex = tx - BC.aim.x, ez = tz - BC.aim.z, far = Math.hypot(ex, ez) > 2;
+    const gx = far ? tx : BC.aim.x, gz = far ? tz : BC.aim.z;
+    const w = 7, step = Math.min(dt, 0.05);
+    [BC.aim.x, BC.aimV.x] = spring(BC.aim.x, BC.aimV.x, gx, w, step);
+    [BC.aim.z, BC.aimV.z] = spring(BC.aim.z, BC.aimV.z, gz, w, step);
+    [BC.dist, BC.distV] = spring(BC.dist, BC.distV, wantD, 2.5, step);
+    const D = BC.dist, Dh = D * Math.cos(DEP), camX = 0.65 * BC.aim.x, dx = camX - BC.aim.x;
+    const dz = Math.sqrt(Math.max(Dh * Dh - dx * dx, (0.45 * Dh) ** 2));
+    desired.set(camX, D * Math.sin(DEP), BC.aim.z - dz);
+    look.set(BC.aim.x, 0, BC.aim.z);
+    // keep ~39° across the picture whatever the window shape
+    camera.fov = 2 * Math.atan(Math.tan(HFOV / 2) / Math.max(0.5, camera.aspect)) * 180 / Math.PI;
   }
 
   // ---------------------------------------------------------------- goal net bulge
