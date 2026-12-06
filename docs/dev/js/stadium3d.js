@@ -1432,7 +1432,7 @@ export function createStadium3D(container, opts = {}) {
   // ---------------------------------------------------------------- near stand cut-away
   // everything standing behind the front of the camera-side stand (its steps, fans, seats, poles, the houses behind)
   // is clipped from the picture; the ground stays, so the bottom of the screen is grass and track, not a hole
-  const NS = LAY.stands.find(q => q.side === 'N');
+  const NS = STADIUMS[stadium.level].stands.find(q => q.side === 'N');
   const nearEdge = -(H / 2 + (NS ? NS.off : 4) + 0.2);
   const nearCut = new THREE.Plane(new THREE.Vector3(0, 0, 1), 1e6);
   function applyNearCut() {
