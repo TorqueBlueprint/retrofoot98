@@ -1681,6 +1681,7 @@ export function createStadium3D(container, opts = {}) {
     snapshot() { return st.cur || null; },
     /** V16: the engine's ball actions received so far (see ACT_FIELDS in server/engine.js), in time order. */
     actions() { return st.acts; },
+    roster() { return st.roster; },
     /** V16: actions whose moment is in [from, to] (frame ticks, fractional). */
     actionsBetween(from, to) { return actsBetween(from, to); },
     /** Engine roster (n, nm, s, yc, off…) in the same order as snapshot().players. */

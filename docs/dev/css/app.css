@@ -580,3 +580,9 @@ table.lp .cards { white-space: nowrap; } table.lp .cards i { margin-right: 3px; 
   html:has(#stage):not(.imm-off).bench-open .live > div:nth-child(2) { transform: none; box-shadow: -10px 0 30px rgba(0, 0, 0, 0.5); }
   html:has(#stage):not(.imm-off) .imm-side-head { display: flex; justify-content: space-between; align-items: center; margin-bottom: 8px; }
 }
+
+/* V16 commentary line over the match picture, in the colour of the team on the ball */
+.caption { position: absolute; left: 50%; bottom: 14px; transform: translateX(-50%); z-index: 6; max-width: 78%; padding: 6px 22px; border-radius: 999px; background: var(--cap, #f2ea2a); color: var(--capText, #111); font-weight: 700; font-size: clamp(0.78rem, 1.6vw, 1.05rem); text-align: center; box-shadow: 0 4px 14px rgba(0, 0, 0, 0.35); pointer-events: none; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.caption.goal { animation: capflash 0.36s steps(2) 8; letter-spacing: 0.04em; }
+@keyframes capflash { 50% { background: #111; color: #fff; } }
+html.immersive .caption { bottom: calc(60px + env(safe-area-inset-bottom, 0px)); }
