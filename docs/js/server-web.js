@@ -81,7 +81,8 @@ function renew(w, t, playerId, wage, years) {
   p.renewTries = p.renewSeason === w.season ? (p.renewTries || 0) : 0; p.renewSeason = w.season;
   if (p.renewTries >= 3) throw Error(`${p.name} já não quer negociar esta época.`);
   const ask = wageDemand(p, years);
-  if (!(wage > 0)) throw Error('Indica um salário.');
+  if (!Number.isFinite(wage) || !(wage > 0)) throw Error('Indica um salário.');
+  if (wage > Math.max(ask * 3, ask + 50)) throw Error(`Isso é muito mais do que ${p.name} pede (${ask} por jornada).`);
   p.renewTries++;
   if (wage < ask * (0.9 + Math.random() * 0.08)) { p.morale = clamp((p.morale ?? 70) - 3, 20, 100); return { ok: false, ask }; }
   p.wage = wage; p.baseWage = wage; p.contract = years; p.morale = clamp((p.morale ?? 70) + 4, 20, 100);
@@ -329,7 +330,7 @@ function makeFixtures(w) {
   return [1, 2, 3, 4].map((d) => fixtures(shuffle(w.clubs.filter((c) => c.div === d).map((c) => c.id))));
 }
 function createWorld({ name, type, country, startingDivision, readyTimeoutMinutes }, hostId) {
-  if (!seed.RETRO_DB[country]) throw Error("País inválido.");
+  if (!Object.hasOwn(seed.RETRO_DB, country)) throw Error("País inválido.");
   if (!["public", "private", "local"].includes(type)) throw Error("Modo inválido.");
   if (!["4", "all"].includes(startingDivision)) throw Error("Divisão inicial inválida.");
   const patch = names.loadPatch();
@@ -463,7 +464,7 @@ function finance(t, w) {
 }
 // Private worlds can be played (and tested) by a single coach; public worlds need at least two.
 function ledger(w, t, amount, label) {
-  if (!t || !amount || !w.members?.some((m) => m.clubId === t.id)) return;
+  if (!t || !amount || !Number.isFinite(amount) || !w.members?.some((m) => m.clubId === t.id)) return;
   (t.ledger ||= []).unshift({ s: w.season, j: w.round + 1, a: Math.round(amount), l: label });
   if (t.ledger.length > 80) t.ledger.length = 80;
 }
@@ -2464,7 +2465,7 @@ function readJSON(req) {
   return new Promise((resolve, reject) => {
     let buf = '', size = 0;
     req.on('data', x => { size += x.length; if (size > 65536) { reject(Object.assign(new Error('Pedido demasiado grande.'), { code: 413 })); req.destroy(); return; } buf += x; });
-    req.on('end', () => { try { resolve(JSON.parse(buf || '{}')); } catch { reject(Object.assign(new Error('JSON inválido.'), { code: 400 })); } });
+    req.on('end', () => { let v; try { v = JSON.parse(buf || '{}'); } catch { return reject(Object.assign(new Error('JSON inválido.'), { code: 400 })); } if (!v || typeof v !== 'object' || Array.isArray(v)) return reject(Object.assign(new Error('Pedido inválido.'), { code: 400 })); resolve(v); });
     req.on('error', reject);
   });
 }
@@ -2510,7 +2511,9 @@ const rates = new Map();
 function rateLimit(req) {
   const auth = req.url?.startsWith('/api/login') || req.url?.startsWith('/api/register');
   const token = cookieToken(req);
-  const key = auth ? 'auth:' + req.socket.remoteAddress : token ? 'session:' + token : 'guest:' + req.socket.remoteAddress;
+  // behind the Cloudflare tunnel every visitor arrives from 127.0.0.1: use the visitor address the tunnel passes on
+  const ip = (req.socket.remoteAddress === '127.0.0.1' || req.socket.remoteAddress === '::1') && req.headers['cf-connecting-ip'] ? String(req.headers['cf-connecting-ip']).slice(0, 64) : req.socket.remoteAddress;
+  const key = auth ? 'auth:' + ip : token ? 'session:' + token : 'guest:' + ip;
   const now = Date.now(), v = rates.get(key) || { at: now, n: 0 };
   if (now - v.at > 60000) { v.at = now; v.n = 0; }
   v.n++; rates.set(key, v);
@@ -2616,6 +2619,7 @@ async function api(req, res, url) {
     const b = await readJSON(req);
     if (!b || typeof b !== 'object') fail(400, 'Pedido inválido.');
     if (db.worlds.length >= 150) fail(409, 'Limite de mundos atingido nesta instalação.');
+    if (!account.local && db.worlds.filter(x => x.hostId === account.id).length >= 6) fail(409, 'Já tens 6 mundos criados. Apaga um antes de criar outro.');
     const type = ['public', 'private', 'local'].includes(b.type) ? b.type : 'private';
     if (account.local && type !== 'local') fail(403, 'Para jogar online cria uma conta (o jogador local só joga no modo um jogador).');
     let world;
@@ -2801,7 +2805,7 @@ async function api(req, res, url) {
   if (act === 'listing') { const { team } = requirePlanning(w, u); try { features.setListing(w, team, String(b.playerId || ''), b.price); } catch (e) { fail(400, e.message); } return ok(); }
   if (act === 'career') {
     if (w.stage === 'live') fail(409, 'Espera pelo fim dos jogos.');
-    const mm = game.member(w, u.id); if (mm.ready) fail(409, 'Retira o READY antes de decidir.');
+    const mm = game.member(w, u.id); if (!mm) fail(403, 'Não és treinador neste mundo.'); if (mm.ready) fail(409, 'Retira o READY antes de decidir.');
     guard(() => features.careerAction(w, mm, String(b.action || ''))); return ok();
   }
   if (act === 'auction') {
@@ -2870,7 +2874,7 @@ function releasePlayer(w, t, playerId) {
 const MIME = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.mjs': 'text/javascript; charset=utf-8', '.css': 'text/css; charset=utf-8', '.svg': 'image/svg+xml', '.png': 'image/png', '.jpg': 'image/jpeg', '.webp': 'image/webp', '.glb': 'model/gltf-binary', '.json': 'application/json; charset=utf-8', '.woff2': 'font/woff2', '.ico': 'image/x-icon' };
 const CSP = "default-src 'self'; img-src 'self' data: blob:; style-src 'self' 'unsafe-inline'; script-src 'self'; connect-src 'self' data: blob:; worker-src 'self' blob:; base-uri 'self'; form-action 'self'; object-src 'none'; frame-ancestors 'none'";
 function serveFile(req, res, url) {
-  let rel = decodeURIComponent(url.pathname);
+  let rel; try { rel = decodeURIComponent(url.pathname); } catch { rel = '/__invalid__'; }
   if (rel === '/' || rel === '/index.html') rel = '/index.html';
   if (!/^\/[a-zA-Z0-9_\-./]+$/.test(rel) || rel.includes('..')) { res.writeHead(404); res.end('Not found'); return; }
   const file = path.join(ROOT, rel);
@@ -3139,13 +3143,14 @@ function penaltyShootout(w, m) {
 }
 
 function botReplace(w, m, side, outId) {
-  if (m.substitutions[side] >= 3) return false;
+  const pend = (m.pendingSubs || []).filter(x => x.side === side);
+  if (m.substitutions[side] + pend.length >= 3 || pend.some(x => x.outId === outId)) return false;
   const t = clubForSide(w, m, side), out = t.players.find(p => p.id === outId);
   const ep = m.eng.players.find(p => p.id === outId);
   if (!out || !ep || ep.off) return false;
-  const replacement = t.players.filter(p => p.pos === out.pos && !m.lineups[side].includes(p.id) && !(p.injury > 0) && !m.subbedOut.includes(p.id)).sort((a, b) => b.skill - a.skill)[0];
+  const replacement = t.players.filter(p => p.pos === out.pos && !m.lineups[side].includes(p.id) && !(p.injury > 0) && !m.subbedOut.includes(p.id) && !pend.some(x => x.inId === p.id)).sort((a, b) => b.skill - a.skill)[0];
   if (!replacement) return false;
-  applySub(w, m, side, outId, replacement.id);
+  try { applySub(w, m, side, outId, replacement.id); } catch { return false; }
   return true;
 }
 
@@ -3158,7 +3163,13 @@ function botCoach(w, m) {
     const e = m.eng, s = SIDE[side];
     // substitutions for tired or injured players from minute 58
     if (m.minute >= 58 && m.minute % 4 === 0 && m.substitutions[side] < 3) {
-      const tired = e.players.filter(p => p.s === s && !p.off && p.pos !== 'G' && (p.inj || p.en < 0.66)).sort((a, b) => a.en - b.en)[0];
+      const waiting = new Set((m.pendingSubs || []).filter(x => x.side === side).map(x => x.outId));
+      const mine = e.players.filter(p => p.s === s && !p.off && p.pos !== 'G' && !waiting.has(p.id));
+      // injured or worn out first; from minute 60 also fresh legs for the most tired (like a real bench)
+      const used = m.substitutions[side] + waiting.size;
+      const plan = m.minute >= 75 ? 3 : m.minute >= 66 ? 2 : 1;
+      const tired = mine.filter(p => p.inj || p.en < 0.66).sort((a, b) => a.en - b.en)[0]
+        || (m.minute >= 60 && used < plan ? mine.filter(p => p.en < 0.86).sort((a, b) => a.en - b.en)[0] : null);
       if (tired) botReplace(w, m, side, tired.id);
     }
     // tactical reaction late in the game (match-local, the club settings are not changed)
@@ -3398,7 +3409,7 @@ function createAuction(w, t, playerId, start, rounds) {
   if (t.players.length <= 15) throw Error('Plantel curto demais para leiloar jogadores.');
   if (w.auctions.some(a => a.status === 'open' && a.playerId === p.id)) throw Error('Este jogador já está em leilão.');
   if (w.auctions.filter(a => a.status === 'open' && a.sellerId === t.id).length >= 3) throw Error('Máximo de 3 leilões abertos por clube.');
-  const s = Math.round(Number(start)); if (!Number.isFinite(s) || s < 100) throw Error('Base de licitação inválida (mínimo 100 contos).');
+  const s = Math.round(Number(start)); if (!Number.isFinite(s) || s < 100 || s > 5e6) throw Error('Base de licitação inválida (entre 100 e 5 000 000 contos).');
   const r = clamp(Number(rounds) | 0 || 1, 1, 3);
   const a = { id: core.id(), playerId: p.id, playerName: p.name, pos: p.pos, skill: p.skill, age: p.age, sellerId: t.id, start: s, bid: 0, bidderId: null, bids: [], endsAt: w.roundsPlayed + r, status: 'open', createdAt: Date.now() };
   w.auctions.unshift(a); w.auctions = w.auctions.slice(0, 120);

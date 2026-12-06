@@ -53,7 +53,7 @@ function createAuction(w, t, playerId, start, rounds) {
   if (t.players.length <= 15) throw Error('Plantel curto demais para leiloar jogadores.');
   if (w.auctions.some(a => a.status === 'open' && a.playerId === p.id)) throw Error('Este jogador já está em leilão.');
   if (w.auctions.filter(a => a.status === 'open' && a.sellerId === t.id).length >= 3) throw Error('Máximo de 3 leilões abertos por clube.');
-  const s = Math.round(Number(start)); if (!Number.isFinite(s) || s < 100) throw Error('Base de licitação inválida (mínimo 100 contos).');
+  const s = Math.round(Number(start)); if (!Number.isFinite(s) || s < 100 || s > 5e6) throw Error('Base de licitação inválida (entre 100 e 5 000 000 contos).');
   const r = clamp(Number(rounds) | 0 || 1, 1, 3);
   const a = { id: core.id(), playerId: p.id, playerName: p.name, pos: p.pos, skill: p.skill, age: p.age, sellerId: t.id, start: s, bid: 0, bidderId: null, bids: [], endsAt: w.roundsPlayed + r, status: 'open', createdAt: Date.now() };
   w.auctions.unshift(a); w.auctions = w.auctions.slice(0, 120);

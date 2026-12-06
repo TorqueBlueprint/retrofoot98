@@ -201,13 +201,14 @@ function penaltyShootout(w, m) {
 }
 
 function botReplace(w, m, side, outId) {
-  if (m.substitutions[side] >= 3) return false;
+  const pend = (m.pendingSubs || []).filter(x => x.side === side);
+  if (m.substitutions[side] + pend.length >= 3 || pend.some(x => x.outId === outId)) return false;
   const t = clubForSide(w, m, side), out = t.players.find(p => p.id === outId);
   const ep = m.eng.players.find(p => p.id === outId);
   if (!out || !ep || ep.off) return false;
-  const replacement = t.players.filter(p => p.pos === out.pos && !m.lineups[side].includes(p.id) && !(p.injury > 0) && !m.subbedOut.includes(p.id)).sort((a, b) => b.skill - a.skill)[0];
+  const replacement = t.players.filter(p => p.pos === out.pos && !m.lineups[side].includes(p.id) && !(p.injury > 0) && !m.subbedOut.includes(p.id) && !pend.some(x => x.inId === p.id)).sort((a, b) => b.skill - a.skill)[0];
   if (!replacement) return false;
-  applySub(w, m, side, outId, replacement.id);
+  try { applySub(w, m, side, outId, replacement.id); } catch { return false; }
   return true;
 }
 
@@ -220,7 +221,13 @@ function botCoach(w, m) {
     const e = m.eng, s = SIDE[side];
     // substitutions for tired or injured players from minute 58
     if (m.minute >= 58 && m.minute % 4 === 0 && m.substitutions[side] < 3) {
-      const tired = e.players.filter(p => p.s === s && !p.off && p.pos !== 'G' && (p.inj || p.en < 0.66)).sort((a, b) => a.en - b.en)[0];
+      const waiting = new Set((m.pendingSubs || []).filter(x => x.side === side).map(x => x.outId));
+      const mine = e.players.filter(p => p.s === s && !p.off && p.pos !== 'G' && !waiting.has(p.id));
+      // injured or worn out first; from minute 60 also fresh legs for the most tired (like a real bench)
+      const used = m.substitutions[side] + waiting.size;
+      const plan = m.minute >= 75 ? 3 : m.minute >= 66 ? 2 : 1;
+      const tired = mine.filter(p => p.inj || p.en < 0.66).sort((a, b) => a.en - b.en)[0]
+        || (m.minute >= 60 && used < plan ? mine.filter(p => p.en < 0.86).sort((a, b) => a.en - b.en)[0] : null);
       if (tired) botReplace(w, m, side, tired.id);
     }
     // tactical reaction late in the game (match-local, the club settings are not changed)

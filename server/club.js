@@ -76,7 +76,8 @@ function renew(w, t, playerId, wage, years) {
   p.renewTries = p.renewSeason === w.season ? (p.renewTries || 0) : 0; p.renewSeason = w.season;
   if (p.renewTries >= 3) throw Error(`${p.name} já não quer negociar esta época.`);
   const ask = wageDemand(p, years);
-  if (!(wage > 0)) throw Error('Indica um salário.');
+  if (!Number.isFinite(wage) || !(wage > 0)) throw Error('Indica um salário.');
+  if (wage > Math.max(ask * 3, ask + 50)) throw Error(`Isso é muito mais do que ${p.name} pede (${ask} por jornada).`);
   p.renewTries++;
   if (wage < ask * (0.9 + Math.random() * 0.08)) { p.morale = clamp((p.morale ?? 70) - 3, 20, 100); return { ok: false, ask }; }
   p.wage = wage; p.baseWage = wage; p.contract = years; p.morale = clamp((p.morale ?? 70) + 4, 20, 100);

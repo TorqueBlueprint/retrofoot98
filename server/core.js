@@ -155,7 +155,7 @@ function makeFixtures(w) {
   return [1, 2, 3, 4].map((d) => fixtures(shuffle(w.clubs.filter((c) => c.div === d).map((c) => c.id))));
 }
 function createWorld({ name, type, country, startingDivision, readyTimeoutMinutes }, hostId) {
-  if (!seed.RETRO_DB[country]) throw Error("País inválido.");
+  if (!Object.hasOwn(seed.RETRO_DB, country)) throw Error("País inválido.");
   if (!["public", "private", "local"].includes(type)) throw Error("Modo inválido.");
   if (!["4", "all"].includes(startingDivision)) throw Error("Divisão inicial inválida.");
   const patch = names.loadPatch();
@@ -289,7 +289,7 @@ function finance(t, w) {
 }
 // Private worlds can be played (and tested) by a single coach; public worlds need at least two.
 function ledger(w, t, amount, label) {
-  if (!t || !amount || !w.members?.some((m) => m.clubId === t.id)) return;
+  if (!t || !amount || !Number.isFinite(amount) || !w.members?.some((m) => m.clubId === t.id)) return;
   (t.ledger ||= []).unshift({ s: w.season, j: w.round + 1, a: Math.round(amount), l: label });
   if (t.ledger.length > 80) t.ledger.length = 80;
 }
