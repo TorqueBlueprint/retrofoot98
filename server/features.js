@@ -14,9 +14,9 @@ const clamp = core.clamp;
 // ---------------------------------------------------------------- cups
 const CUPS = {
   nacional: { name: 'Taça Nacional', short: 'Taça', weeks: [3, 8, 13, 18, 23], entrants: w => w.clubs.map(c => c.id),
-    prize: { 32: 600, 16: 1200, 8: 2500, 4: 5000 }, winner: 15000, runnerUp: 5000 },
+    prize: { 32: 350, 16: 700, 8: 1500, 4: 3000 }, winner: 9000, runnerUp: 3000 },
   liga: { name: 'Taça da Liga', short: 'Taça da Liga', weeks: [6, 11, 16, 21], entrants: w => w.clubs.filter(c => c.div <= 2).map(c => c.id),
-    prize: { 16: 1500, 8: 3000, 4: 6000 }, winner: 20000, runnerUp: 7000 }
+    prize: { 16: 900, 8: 1800, 4: 3600 }, winner: 12000, runnerUp: 4200 }
 };
 const stageName = n => n >= 32 ? '16-avos de final' : n === 16 ? 'Oitavos de final' : n === 8 ? 'Quartos de final' : n === 4 ? 'Meias-finais' : n === 2 ? 'Final' : 'Concluída';
 function shuffle(a) { a = [...a]; for (let i = a.length - 1; i > 0; i--) { const j = Math.floor(Math.random() * (i + 1)); [a[i], a[j]] = [a[j], a[i]]; } return a; }
@@ -76,7 +76,7 @@ function finishCupRound(w, outcomes) {
     games.push({ home: r.home, away: r.away, hg: r.hg, ag: r.ag, pens: r.pens || null, winner });
     winners.push(winner);
     const h = core.club(w, r.home), wc = core.club(w, winner), lc = core.club(w, loser);
-    const gate = { 1: 2200, 2: 1000, 3: 450, 4: 240 }[h.div] || 300;
+    const gate = { 1: 1300, 2: 600, 3: 280, 4: 150 }[h.div] || 200;
     money(w, h, gate, `${cup.name}: bilheteira`);
     if (wc) wc.morale = clamp(wc.morale + 2, 30, 100);
     if (lc) lc.morale = clamp(lc.morale - 1, 30, 100);
@@ -170,19 +170,29 @@ function afterLeagueRound(w, results, pre) {
     ensureCups(w);
   }
   randomWorldEvents(w);
+  aiSpending(w);
   // sale listings: AI clubs may buy listed players
   aiBuyListed(w);
   queueCups(w);
 }
 // Things that happen around the league, different in every game: investors, revelations, serious injuries, star wanting to leave.
+// V15: AI clubs spend surplus money (works, academy, staff) instead of hoarding it, so the world does not inflate
+const AI_BASE = { 1: 115000, 2: 42000, 3: 13500, 4: 4200 };
+function aiSpending(w) {
+  for (const c of w.clubs) {
+    if (w.members.some(m => m.clubId === c.id)) continue;
+    const extra = c.budget - AI_BASE[c.div] * 1.5;
+    if (extra > 0) c.budget -= Math.round(extra * 0.04);
+  }
+}
 function randomWorldEvents(w) {
   if (Math.random() > 0.45) return;
   const ai = w.clubs.filter(c => !w.members.some(m => m.clubId === c.id));
   if (!ai.length) return;
   const anyOf = a => a[Math.floor(Math.random() * a.length)];
   const t = anyOf(ai), r = Math.random();
-  if (r < 0.25) {
-    const cash = Math.round((t.div === 1 ? 30000 : t.div === 2 ? 12000 : t.div === 3 ? 5000 : 2000) * (0.6 + Math.random()) / 50) * 50;
+  if (r < 0.25 && t.budget < AI_BASE[t.div]) {  // investors only come to clubs that need the money
+    const cash = Math.round((t.div === 1 ? 15000 : t.div === 2 ? 6000 : t.div === 3 ? 2500 : 1000) * (0.6 + Math.random()) / 50) * 50;
     t.budget += cash;
     core.log(w, `💰 Um investidor entrou no ${t.name} e meteu ${cash.toLocaleString('pt-PT')} contos no clube. Vai ao mercado.`);
   } else if (r < 0.5) {

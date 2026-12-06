@@ -287,7 +287,7 @@ function freeAgentsRound(w) {
 function seasonRelease(w, t, p) { addFree(w, p); }
 function aiSeasonClearOut(w) {
   for (const c of w.clubs.filter(x => !isHuman(w, x.id) && x.players.length > 21)) {
-    const old = [...c.players].filter(x => !x.loan).sort((a, b) => b.age - a.age)[0];
+    const old = [...c.players].filter(x => !x.loan && c.players.filter(q => q.pos === x.pos).length > core.SQUAD_MIN[x.pos]).sort((a, b) => b.age - a.age)[0];
     if (old && old.age >= 31) { c.players = c.players.filter(x => x !== old); core.autoLineup(c); addFree(w, old); }
   }
 }

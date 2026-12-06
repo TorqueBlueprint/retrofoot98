@@ -396,9 +396,40 @@ function nextSeason(w) {
       p.morale = 72;
       p.seasonGrowth = 0;
     }
+    retirements(w, c);
     autoLineup(c);
   }
+  ensureSquads(w);
   log(w, `Começou a época ${w.season}/${String(w.season + 1).slice(-2)} com subidas e descidas.`);
+}
+// ---------------------------------------------------------------- V15: retirements and squad minimums
+const SQUAD_MIN = { G: 2, D: 4, M: 4, A: 2 };
+/** Players of 34 and over may hang up their boots at the start of a season (all of them by 38). */
+function retirements(w, c) {
+  const gone = c.players.filter((p) => !p.loan && p.age >= 34 && Math.random() < Math.min(1, (p.age - 33) * 0.22));
+  if (!gone.length) return;
+  c.players = c.players.filter((p) => !gone.includes(p));
+  if (owner(w, c.id)) log(w, `👋 ${gone.map((p) => `${p.name} (${p.age})`).join(', ')} terminou a carreira no ${c.name}.`);
+}
+/** A youth-team player steps up where a squad is short (no club is ever left without a goalkeeper). */
+function youthCallUp(w, c, pos) {
+  const used = new Set(c.players.map((p) => p.name));
+  const p = newPlayer(randomName(c.nat || w.country || "PT", used), pos, c.nat || w.country || "PT", Math.max(8, (DIV[c.div]?.power || 25) - 8), false);
+  p.age = 17 + Math.floor(Math.random() * 3); p.contract = 3;
+  c.players.push(p);
+  if (owner(w, c.id)) log(w, `🌱 ${p.name} (${pos}, ${p.age} anos) subiu da formação para o plantel do ${c.name}.`);
+  return p;
+}
+function ensureSquads(w) {
+  for (const c of w.clubs) {
+    const human = !!owner(w, c.id);
+    for (const [pos, n] of Object.entries(SQUAD_MIN)) {
+      const need = human ? (pos === "G" ? 1 : 0) : n;   // coaches manage their own squads; never without a keeper
+      while (c.players.filter((p) => p.pos === pos && !p.loan).length < need && c.players.length < 25) youthCallUp(w, c, pos);
+    }
+    while (c.players.length < 16) youthCallUp(w, c, ["D", "M", "A", "D", "M"][c.players.length % 5]);
+    if (!human) autoLineup(c); else repairLineup(w, c);
+  }
 }
 function transfer(w, seller, buyer, p, amount, sellOn = 0, fullAmount = amount) {
   if (!seller || !buyer || !seller.players.some((x) => x.id === p.id)) throw Error("O jogador já não está disponível.");
@@ -616,6 +647,8 @@ function tableCmp(w) {
 }
 module.exports = {
   tableCmp,
+  ensureSquads,
+  SQUAD_MIN,
   ledger,
   transfer,
   repairLineup,

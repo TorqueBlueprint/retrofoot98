@@ -572,9 +572,40 @@ function nextSeason(w) {
       p.morale = 72;
       p.seasonGrowth = 0;
     }
+    retirements(w, c);
     autoLineup(c);
   }
+  ensureSquads(w);
   log(w, `Começou a época ${w.season}/${String(w.season + 1).slice(-2)} com subidas e descidas.`);
+}
+// ---------------------------------------------------------------- V15: retirements and squad minimums
+const SQUAD_MIN = { G: 2, D: 4, M: 4, A: 2 };
+/** Players of 34 and over may hang up their boots at the start of a season (all of them by 38). */
+function retirements(w, c) {
+  const gone = c.players.filter((p) => !p.loan && p.age >= 34 && Math.random() < Math.min(1, (p.age - 33) * 0.22));
+  if (!gone.length) return;
+  c.players = c.players.filter((p) => !gone.includes(p));
+  if (owner(w, c.id)) log(w, `👋 ${gone.map((p) => `${p.name} (${p.age})`).join(', ')} terminou a carreira no ${c.name}.`);
+}
+/** A youth-team player steps up where a squad is short (no club is ever left without a goalkeeper). */
+function youthCallUp(w, c, pos) {
+  const used = new Set(c.players.map((p) => p.name));
+  const p = newPlayer(randomName(c.nat || w.country || "PT", used), pos, c.nat || w.country || "PT", Math.max(8, (DIV[c.div]?.power || 25) - 8), false);
+  p.age = 17 + Math.floor(Math.random() * 3); p.contract = 3;
+  c.players.push(p);
+  if (owner(w, c.id)) log(w, `🌱 ${p.name} (${pos}, ${p.age} anos) subiu da formação para o plantel do ${c.name}.`);
+  return p;
+}
+function ensureSquads(w) {
+  for (const c of w.clubs) {
+    const human = !!owner(w, c.id);
+    for (const [pos, n] of Object.entries(SQUAD_MIN)) {
+      const need = human ? (pos === "G" ? 1 : 0) : n;   // coaches manage their own squads; never without a keeper
+      while (c.players.filter((p) => p.pos === pos && !p.loan).length < need && c.players.length < 25) youthCallUp(w, c, pos);
+    }
+    while (c.players.length < 16) youthCallUp(w, c, ["D", "M", "A", "D", "M"][c.players.length % 5]);
+    if (!human) autoLineup(c); else repairLineup(w, c);
+  }
 }
 function transfer(w, seller, buyer, p, amount, sellOn = 0, fullAmount = amount) {
   if (!seller || !buyer || !seller.players.some((x) => x.id === p.id)) throw Error("O jogador já não está disponível.");
@@ -792,6 +823,8 @@ function tableCmp(w) {
 }
 module.exports = {
   tableCmp,
+  ensureSquads,
+  SQUAD_MIN,
   ledger,
   transfer,
   repairLineup,
@@ -2012,9 +2045,9 @@ const clamp = core.clamp;
 // ---------------------------------------------------------------- cups
 const CUPS = {
   nacional: { name: 'Taça Nacional', short: 'Taça', weeks: [3, 8, 13, 18, 23], entrants: w => w.clubs.map(c => c.id),
-    prize: { 32: 600, 16: 1200, 8: 2500, 4: 5000 }, winner: 15000, runnerUp: 5000 },
+    prize: { 32: 350, 16: 700, 8: 1500, 4: 3000 }, winner: 9000, runnerUp: 3000 },
   liga: { name: 'Taça da Liga', short: 'Taça da Liga', weeks: [6, 11, 16, 21], entrants: w => w.clubs.filter(c => c.div <= 2).map(c => c.id),
-    prize: { 16: 1500, 8: 3000, 4: 6000 }, winner: 20000, runnerUp: 7000 }
+    prize: { 16: 900, 8: 1800, 4: 3600 }, winner: 12000, runnerUp: 4200 }
 };
 const stageName = n => n >= 32 ? '16-avos de final' : n === 16 ? 'Oitavos de final' : n === 8 ? 'Quartos de final' : n === 4 ? 'Meias-finais' : n === 2 ? 'Final' : 'Concluída';
 function shuffle(a) { a = [...a]; for (let i = a.length - 1; i > 0; i--) { const j = Math.floor(Math.random() * (i + 1)); [a[i], a[j]] = [a[j], a[i]]; } return a; }
@@ -2074,7 +2107,7 @@ function finishCupRound(w, outcomes) {
     games.push({ home: r.home, away: r.away, hg: r.hg, ag: r.ag, pens: r.pens || null, winner });
     winners.push(winner);
     const h = core.club(w, r.home), wc = core.club(w, winner), lc = core.club(w, loser);
-    const gate = { 1: 2200, 2: 1000, 3: 450, 4: 240 }[h.div] || 300;
+    const gate = { 1: 1300, 2: 600, 3: 280, 4: 150 }[h.div] || 200;
     money(w, h, gate, `${cup.name}: bilheteira`);
     if (wc) wc.morale = clamp(wc.morale + 2, 30, 100);
     if (lc) lc.morale = clamp(lc.morale - 1, 30, 100);
@@ -2168,19 +2201,29 @@ function afterLeagueRound(w, results, pre) {
     ensureCups(w);
   }
   randomWorldEvents(w);
+  aiSpending(w);
   // sale listings: AI clubs may buy listed players
   aiBuyListed(w);
   queueCups(w);
 }
 // Things that happen around the league, different in every game: investors, revelations, serious injuries, star wanting to leave.
+// V15: AI clubs spend surplus money (works, academy, staff) instead of hoarding it, so the world does not inflate
+const AI_BASE = { 1: 115000, 2: 42000, 3: 13500, 4: 4200 };
+function aiSpending(w) {
+  for (const c of w.clubs) {
+    if (w.members.some(m => m.clubId === c.id)) continue;
+    const extra = c.budget - AI_BASE[c.div] * 1.5;
+    if (extra > 0) c.budget -= Math.round(extra * 0.04);
+  }
+}
 function randomWorldEvents(w) {
   if (Math.random() > 0.45) return;
   const ai = w.clubs.filter(c => !w.members.some(m => m.clubId === c.id));
   if (!ai.length) return;
   const anyOf = a => a[Math.floor(Math.random() * a.length)];
   const t = anyOf(ai), r = Math.random();
-  if (r < 0.25) {
-    const cash = Math.round((t.div === 1 ? 30000 : t.div === 2 ? 12000 : t.div === 3 ? 5000 : 2000) * (0.6 + Math.random()) / 50) * 50;
+  if (r < 0.25 && t.budget < AI_BASE[t.div]) {  // investors only come to clubs that need the money
+    const cash = Math.round((t.div === 1 ? 15000 : t.div === 2 ? 6000 : t.div === 3 ? 2500 : 1000) * (0.6 + Math.random()) / 50) * 50;
     t.budget += cash;
     core.log(w, `💰 Um investidor entrou no ${t.name} e meteu ${cash.toLocaleString('pt-PT')} contos no clube. Vai ao mercado.`);
   } else if (r < 0.5) {
@@ -3037,6 +3080,7 @@ function newEngine(w, m) {
 function openRound(w) {
   if (w.stage === 'live') throw Error('A jornada já está a decorrer.');
   for (const t of w.clubs) for (const p of t.players) if ((p.injury || 0) > 0) p.injury--;
+  core.ensureSquads(w);
   for (const t of w.clubs) if (!memberTeam(w, t.id)) botLineup(t);
   const matches = [];
   // V13: a cup round (Taça Nacional / Taça da Liga) replaces the league round when one is queued
@@ -3424,6 +3468,7 @@ function payClause(w, buyer, playerId) {
   const T = require('./transfers');
   T.requireWindow(w);
   const why = T.refusal(p, buyer, seller); if (why) throw Error(why);
+  if (!isHuman(w, seller.id) && seller.players.filter(q => q.pos === p.pos).length <= core.SQUAD_MIN[p.pos]) throw Error(`O ${seller.name} não tem mais ${p.pos === 'G' ? 'guarda-redes' : 'jogadores nessa posição'}: a cláusula fica bloqueada até contratarem outro.`);
   const newWage = T.wageDemand(p, buyer, seller); T.checkWages(w, buyer, newWage);
   const amount = clauseOf(w, seller, p);
   core.transfer(w, seller, buyer, p, amount); // validates budget, squad sizes, division cap
@@ -3499,7 +3544,7 @@ function aiList(w) {
   const bots = w.clubs.filter(c => !isHuman(w, c.id) && c.players.length > 17);
   for (let k = 0; k < 2; k++) {
     const c = bots[Math.floor(Math.random() * bots.length)]; if (!c) return;
-    const p = [...c.players].filter(x => !x.loan && !w.auctions.some(a => a.status === 'open' && a.playerId === x.id)).sort(() => Math.random() - 0.5)[0]; if (!p) continue;
+    const p = [...c.players].filter(x => !x.loan && !w.auctions.some(a => a.status === 'open' && a.playerId === x.id) && c.players.filter(q => q.pos === x.pos).length > core.SQUAD_MIN[x.pos]).sort(() => Math.random() - 0.5)[0]; if (!p) continue;
     try { createAuction(w, c, p.id, Math.round(core.valuation(p) * 0.6 / 50) * 50, 2); } catch { /* skip */ }
   }
 }
@@ -4141,7 +4186,7 @@ function freeAgentsRound(w) {
 function seasonRelease(w, t, p) { addFree(w, p); }
 function aiSeasonClearOut(w) {
   for (const c of w.clubs.filter(x => !isHuman(w, x.id) && x.players.length > 21)) {
-    const old = [...c.players].filter(x => !x.loan).sort((a, b) => b.age - a.age)[0];
+    const old = [...c.players].filter(x => !x.loan && c.players.filter(q => q.pos === x.pos).length > core.SQUAD_MIN[x.pos]).sort((a, b) => b.age - a.age)[0];
     if (old && old.age >= 31) { c.players = c.players.filter(x => x !== old); core.autoLineup(c); addFree(w, old); }
   }
 }

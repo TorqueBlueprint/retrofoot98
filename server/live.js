@@ -59,6 +59,7 @@ function newEngine(w, m) {
 function openRound(w) {
   if (w.stage === 'live') throw Error('A jornada já está a decorrer.');
   for (const t of w.clubs) for (const p of t.players) if ((p.injury || 0) > 0) p.injury--;
+  core.ensureSquads(w);
   for (const t of w.clubs) if (!memberTeam(w, t.id)) botLineup(t);
   const matches = [];
   // V13: a cup round (Taça Nacional / Taça da Liga) replaces the league round when one is queued

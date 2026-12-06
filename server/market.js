@@ -32,6 +32,7 @@ function payClause(w, buyer, playerId) {
   const T = require('./transfers');
   T.requireWindow(w);
   const why = T.refusal(p, buyer, seller); if (why) throw Error(why);
+  if (!isHuman(w, seller.id) && seller.players.filter(q => q.pos === p.pos).length <= core.SQUAD_MIN[p.pos]) throw Error(`O ${seller.name} não tem mais ${p.pos === 'G' ? 'guarda-redes' : 'jogadores nessa posição'}: a cláusula fica bloqueada até contratarem outro.`);
   const newWage = T.wageDemand(p, buyer, seller); T.checkWages(w, buyer, newWage);
   const amount = clauseOf(w, seller, p);
   core.transfer(w, seller, buyer, p, amount); // validates budget, squad sizes, division cap
@@ -107,7 +108,7 @@ function aiList(w) {
   const bots = w.clubs.filter(c => !isHuman(w, c.id) && c.players.length > 17);
   for (let k = 0; k < 2; k++) {
     const c = bots[Math.floor(Math.random() * bots.length)]; if (!c) return;
-    const p = [...c.players].filter(x => !x.loan && !w.auctions.some(a => a.status === 'open' && a.playerId === x.id)).sort(() => Math.random() - 0.5)[0]; if (!p) continue;
+    const p = [...c.players].filter(x => !x.loan && !w.auctions.some(a => a.status === 'open' && a.playerId === x.id) && c.players.filter(q => q.pos === x.pos).length > core.SQUAD_MIN[x.pos]).sort(() => Math.random() - 0.5)[0]; if (!p) continue;
     try { createAuction(w, c, p.id, Math.round(core.valuation(p) * 0.6 / 50) * 50, 2); } catch { /* skip */ }
   }
 }
