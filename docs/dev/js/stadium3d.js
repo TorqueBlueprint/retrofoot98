@@ -820,7 +820,8 @@ export function createStadium3D(container, opts = {}) {
       next.time = (((ph + g1[1]) % 1) / g1[0]) * d1;
       fade = Math.min(fade, 0.18);
     }
-    p.A[p.cur].crossFadeTo(next, fade, false);
+    const old = p.A[p.cur];
+    if (old) old.crossFadeTo(next, fade, false); else next.fadeIn(fade);
     p.cur = name;
   }
   function oneShot(p, name, dur) {
@@ -939,7 +940,7 @@ export function createStadium3D(container, opts = {}) {
       p.lock.t -= dt; p.holder.rotation.y = p.lock.yaw;
       if (p.lock.t > 0) return;
       p.yaw = p.lock.yaw + p.lock.add; p.holder.rotation.y = p.yaw; p.lastYaw = p.yaw;
-      const next = p.lock.next; p.lock = null; p.cur = null; play(p, next, 0.06);
+      const next = p.lock.next; p.lock = null; play(p, next, 0.06);
       return;
     }
     if (p.busy > 0 && ((STANDING.has(p.cur) && real > 0.9) || ((p.cur === 'Fall_Flat' || p.cur === 'Tripping') && real > 3))) p.busy = 0;
