@@ -1475,7 +1475,8 @@ export function createStadium3D(container, opts = {}) {
   // everything standing behind the front of the camera-side stand (its steps, fans, seats, poles, the houses behind)
   // is clipped from the picture; the ground stays, so the bottom of the screen is grass and track, not a hole
   const NS = STADIUMS[stadium.level].stands.find(q => q.side === 'N');
-  const nearEdge = -(H / 2 + (NS ? NS.off : 4) + 0.2);
+  // V16: the broadcast camera stands far behind the near side: cut everything past the near ad boards (-H/2-4)
+  const nearEdge = -(H / 2 + Math.min(4.6, (NS ? NS.off : 4) + 0.2));
   const nearCut = new THREE.Plane(new THREE.Vector3(0, 0, 1), opts.demo ? 1e6 : -nearEdge);  // the first camera already stands behind the near stand
   function applyNearCut() {
     const box = new THREE.Box3();
@@ -1485,7 +1486,7 @@ export function createStadium3D(container, opts = {}) {
       if (mats.some(m => !m || m.side === THREE.BackSide || /Ground|Asphalt|Gravel|Grass|Pitch/.test(m.name || ''))) return;
       if (o.isInstancedMesh) { o.computeBoundingBox(); box.copy(o.boundingBox).applyMatrix4(o.matrixWorld); }
       else box.setFromObject(o);
-      if (box.isEmpty() || box.min.z > nearEdge || box.max.y - box.min.y < 0.3) return;
+      if (box.isEmpty() || box.min.z > nearEdge || (box.max.y - box.min.y < 0.3 && box.max.y < 0.6)) return;   // flat things on the ground stay (roofs do not)
       for (const m of mats) { if (m.clippingPlanes?.[0] === nearCut) continue; m.clippingPlanes = [nearCut]; m.needsUpdate = true; }
     });
   }
