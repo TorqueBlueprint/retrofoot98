@@ -88,7 +88,7 @@ export const isAisle = (st, x) => Math.abs(((x + st.len / 2) % AISLE_EVERY) - AI
 export function tvCamera(level) {
   const L = STADIUMS[levelOf(level)], N = L.stands.find(s => s.side === 'N');
   const t0 = tiers(N)[0], { H } = PITCH;
-  if (N.roof === 'small' || N.roof === 'none') return { y: 13, z: -(H / 2 + N.off + standDepth(N) + 6) };   // scaffold behind
+  if (N.roof === 'small' || N.roof === 'none') return { y: Math.max(13, standTop(N) + 12), z: -(H / 2 + N.off + standDepth(N) + 6) };   // scaffold behind, high enough to see over the back wall
   const d = Math.min(t0.rows * t0.depth * 0.45, 18), seatY = t0.h0 + (d / t0.depth) * t0.rise;
   const under = standTop(N) + 5.5 - 1.5;                                  // just under the roof
   let y = Math.min(Math.max(13, seatY + 7), under);

@@ -40,7 +40,7 @@ async function startMenuBg() {
     const m = await import('./stadium3d.js');
     if (!m.webglAvailable() || localStorage.getItem('rf14-no3d') === '1') return;
     if (!document.getElementById('menuBg')) return;
-    menuBg = m.createStadium3D(holder, { demo: true, night: true, crowd: 0.7 });
+    menuBg = m.createStadium3D(holder, { demo: true, night: true, crowd: 0.7, level: 5 });
   } catch (e) { console.warn('Fundo 3D indisponível', e); }
 }
 function lastWorld() {
