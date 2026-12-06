@@ -46,6 +46,7 @@ register('jogo', {
         <div class="stage" id="stage">
           <div class="scorebug"><span class="kit" style="background:${kits.home[0]}"></span><span>${esc(shortName(home))}</span><span class="score" id="sbScore">${m.hg} – ${m.ag}</span><span>${esc(shortName(away))}</span><span class="kit" style="background:${kits.away[0]}"></span><span class="clock" id="sbClock">${phaseLabel(m)}</span></div>
           <div class="owner-label" id="ownerLabel" hidden></div>
+          <div class="caption" id="caption" hidden></div>
           <div class="p-marks" id="pMarks"></div>
           ${prefView() === '3d' && localStorage.getItem('rf14-radar') !== '0' ? '<canvas class="radar" id="radar" width="210" height="136" aria-label="Radar tático"></canvas>' : ''}
           ${side ? `<button class="btn small tac-toggle" data-act="tac-panel">Tática</button><div class="tac-panel" id="tacPanel" hidden>${tacPanelHTML()}</div>` : ''}
@@ -358,6 +359,81 @@ function finalCardHTML(m) {
     <div class="row end"><button class="btn small ghost" data-act="final-close">Fechar e ver os outros jogos</button></div></div>`;
 }
 actions['final-close'] = () => { const m = watched(); L.finalClosed = m?.id; const el = document.getElementById('stageOverlay'); if (el) { el.innerHTML = ''; el.dataset.html = ''; } };
+// ---------------------------------------------------------------- V16 commentary line (like a TV match engine)
+// built from the engine's actions as the picture reaches them; coloured with the kit of the team on the ball
+const pick = (arr, k) => arr[Math.abs(k | 0) % arr.length];
+function captionFor(a, next, nm, team, view) {
+  const [tick, , kind, , side, , , , , , , , out, rs] = a, A = nm(a[3]), T = team(side), B = next ? nm(next[3]) : '';
+  const mateTook = next && next[4] === side && (next[2] === 'ctrl' || next[2] === 'int'), theyTook = next && next[4] !== side && (next[2] === 'ctrl' || next[2] === 'int' || next[2] === 'tackle');
+  if (rs === 'kickoff') return `O ${T} dá o pontapé de saída`;
+  if (rs === 'corner') return `${A} bate o canto…`;
+  if (rs === 'fk' && kind !== 'shot') return pick([`Livre para o ${T}: ${A} na bola`, `${A} cobra o livre`], tick);
+  if (rs === 'gk') return pick([`Pontapé de baliza de ${A}`, `${A} repõe a bola em jogo`], tick);
+  if (kind === 'throw') return mateTook ? `Lançamento lateral de ${A} para ${B}` : `Lançamento lateral para o ${T}`;
+  if (kind === 'pass') return mateTook ? pick([`${A} passa para ${B}`, `${A} encontra ${B}`, `${A} entrega em ${B}`, `Passe curto de ${A} para ${B}`], tick) : theyTook ? `${A} tenta o passe… mas ${B} corta` : `${A} procura um colega`;
+  if (kind === 'through') return mateTook ? pick([`${A} isola ${B} com um passe em profundidade!`, `Bola nas costas da defesa para ${B}!`], tick) : `${A} tenta o passe em profundidade…`;
+  if (kind === 'long') return mateTook ? `${A} faz um passe longo para ${B}` : pick([`${A} faz um passe longo para a frente`, `${A} lança a bola para a frente`], tick);
+  if (kind === 'cross') return pick([`${A} faz o cruzamento…`, `${A} cruza para a área…`], tick);
+  if (kind === 'clear') return pick([`${A} afasta o perigo`, `${A} alivia para longe`], tick);
+  if (kind === 'pen') return `${A} na marca de penálti…`;
+  if (kind === 'shot' || kind === 'volley') return out === 'goal' ? `${A} remata!` : pick([`${A} remata!`, `${A} tenta a sua sorte!`, `${A} atira à baliza!`], tick);
+  if (kind === 'header') return out === 'clear' ? `${A} afasta de cabeça` : out === 'knock' ? `${A} amortece de cabeça` : `${A} com o cabeceamento!`;
+  if (kind === 'save') return /^claim/.test(out) ? `${A} agarra o cruzamento` : /^catch/.test(out) ? pick([`${A} segura a bola`, `Defesa segura de ${A}`], tick) : `${A} defende para a frente!`;
+  if (kind === 'block') return `Remate bloqueado por ${A}!`;
+  if (kind === 'int') return pick([`Bem intercetada por ${A}`, `${A} interceta o passe`], tick);
+  if (kind === 'tackle') return out === 'foul' ? `${A} faz falta!!` : /^won/.test(out) ? pick([`Bom desarme de ${A}`, `${A} recupera a bola`], tick) : '';
+  if (kind === 'dribble') return pick([`${A} passa pelo adversário`, `Grande finta de ${A}`], tick);
+  return '';
+}
+function shotOutcomeLine(a, nm, team) {
+  const out = a[12], A = nm(a[3]);
+  if (out === 'goal') return { text: `GOLO DO ${team(a[4]).toUpperCase()}!!`, goal: true };
+  if (out === 'off') return { text: pick([`Mas ${A} remata ao lado!`, `Por cima da barra!`, `Passou perto!`], a[0]) };
+  if (out === 'blocked') return { text: 'O remate é bloqueado!' };
+  return null;
+}
+function updateCaption(f, m) {
+  const el = document.getElementById('caption'); if (!el) return;
+  const v = L.kind === '3d' ? L.view : null;
+  if (!v?.actionsBetween) { el.hidden = true; return; }
+  const roster = v.roster?.() || [];
+  const nm = i => { const r = roster[i]; return r ? r.nm : '?'; };
+  const kits = matchKits(club(m.home), club(m.away));
+  const team = s => (s === 0 ? club(m.home) : club(m.away)).name;
+  const now = f.playhead, from = L.capTick ?? now - 1;
+  L.capTick = now;
+  const acts = v.actionsBetween(from, now);
+  const all = v.actions?.() || [];
+  for (const a of acts) {
+    const idx = all.indexOf(a), next = idx >= 0 ? all.slice(idx + 1).find(b => b[3] !== a[3]) : null;
+    const text = captionFor(a, next, nm, team, v);
+    if (!text) continue;
+    const big = a[2] === 'shot' || a[2] === 'volley' || a[2] === 'pen' || (a[2] === 'header' && a[12] !== 'clear' && a[12] !== 'knock');
+    if (!big && L.capUntil && performance.now() < L.capHoldUntil) continue;   // a new line about every second, not every touch
+    L.cap = { text, side: a[4], goal: false };
+    L.capHoldUntil = performance.now() + (big ? 1600 : 1000);
+    L.capUntil = performance.now() + 3000;
+    if (big && (a[2] === 'shot' || a[2] === 'volley' || a[2] === 'pen')) L.capFollow = { a, at: performance.now() + 900 };
+  }
+  if (L.capFollow && performance.now() > L.capFollow.at) {
+    const r = shotOutcomeLine(L.capFollow.a, nm, team); L.capFollow = null;
+    if (r) { L.cap = { text: r.text, side: r.goal ? null : null, goal: r.goal, scorerSide: L.cap?.side }; L.capUntil = performance.now() + (r.goal ? 3500 : 2200); L.capHoldUntil = performance.now() + 2000; }
+  }
+  if (!L.cap || performance.now() > L.capUntil || !running(m)) { el.hidden = true; return; }
+  const side = L.cap.goal ? L.cap.scorerSide : L.cap.side;
+  const bg = side === 1 ? kits.away[0] : kits.home[0];
+  const html = esc(L.cap.text);
+  if (el.dataset.html !== html) { el.innerHTML = html; el.dataset.html = html; }
+  el.style.setProperty('--cap', bg); el.style.setProperty('--capText', contrastOn(bg));
+  el.classList.toggle('goal', !!L.cap.goal);
+  el.hidden = false;
+}
+const running = m => m.phase === 'first' || m.phase === 'second';
+function contrastOn(hex) {
+  const c = String(hex || '#888').replace('#', ''); const n = parseInt(c.length === 3 ? c.split('').map(x => x + x).join('') : c, 16);
+  const r = (n >> 16) & 255, g = (n >> 8) & 255, b = n & 255;
+  return (r * 299 + g * 587 + b * 114) / 1000 > 150 ? '#111' : '#fff';
+}
 function onFrame(f) {
   L.shownClock = f.clock; L.shownTick = f.playhead;
   const m = watched(); if (!m) return;
@@ -365,6 +441,7 @@ function onFrame(f) {
   const set = (id, v) => { const el = document.getElementById(id); if (el && el.textContent !== v) el.textContent = v; };
   set('sbClock', running ? `${clockLabel(f.clock, f.second === undefined ? m.phase === 'first' : !f.second)}'` : phaseLabel(m));
   if (!L.shownScore || L.shownScore[0] !== f.hg || L.shownScore[1] !== f.ag) { L.shownScore = [f.hg, f.ag]; set('sbScore', `${f.hg} – ${f.ag}`); }
+  try { updateCaption(f, m); } catch (e) { /* the commentary line never breaks the match view */ }
   set('ticker', f.owner ? `${f.owner.n}. ${f.owner.nm} (${f.owner.s === 0 ? club(m.home).name : club(m.away).name})` : running ? 'Bola dividida…' : phaseLabel(m));
   const lab = document.getElementById('ownerLabel');
   if (lab) {

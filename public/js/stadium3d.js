@@ -1563,6 +1563,21 @@ export function createStadium3D(container, opts = {}) {
   function spring(x, v, target, w, dt) { const f = 1 + 2 * dt * w, oo = w * w, hoo = dt * oo, hhoo = dt * hoo, det = 1 / (f + hhoo); return [(f * x + dt * v + hhoo * target) * det, (v + hoo * (target - x)) * det]; }
   function tvBroadcast(dt, info, desired, look) {
     const bp = ball.position;
+    // V16 corner cut-scene: ~2.5 s before a corner is taken, a low shot by the corner flag, then back to the broadcast
+    if (st.hasActs && st.playhead != null) {
+      const rate = Math.max(1, st.hz * (st.slow || 1));
+      const c = actsBetween(st.playhead, st.playhead + rate * 2.6).find(a => a[A_RS] === 'corner');
+      if (c && !BC.cutDone?.has(actKey(c))) { BC.cut = { key: actKey(c), x: Math.sign(c[A_X0] / 10 - W / 2) * (W / 2), z: c[A_Y0] / 10 - H / 2 }; (BC.cutDone ||= new Set()).add(actKey(c)); }
+      if (BC.cut && (actsBetween(st.playhead - rate * 0.2, st.playhead).some(a => actKey(a) === BC.cut.key))) BC.cut = null;   // the corner has been taken
+    }
+    if (BC.cut) {
+      const sx = BC.cut.x, sz = Math.sign(BC.cut.z || 1) * (H / 2);
+      // just outside the corner (inside the ad boards), low, looking across the box
+      desired.set(sx + Math.sign(sx) * 2.6, 3.2, sz + Math.sign(sz) * 2.6);
+      look.set(sx - Math.sign(sx) * 11, 1.0, sz - Math.sign(sz) * 14);
+      camera.fov = 40; BC.init = false;   // the broadcast camera re-centres when the cut ends
+      return;
+    }
     // aim: the ball pulled a little towards the players around it (the action, not just the ball)
     let cx = 0, cz = 0, n = 0;
     for (const p of st.players) { if (!p.holder.visible || p.gk) continue; const dx = p.holder.position.x - bp.x, dz = p.holder.position.z - bp.z; if (dx * dx + dz * dz < 225) { cx += p.holder.position.x; cz += p.holder.position.z; n++; } }
@@ -1681,6 +1696,7 @@ export function createStadium3D(container, opts = {}) {
     snapshot() { return st.cur || null; },
     /** V16: the engine's ball actions received so far (see ACT_FIELDS in server/engine.js), in time order. */
     actions() { return st.acts; },
+    roster() { return st.roster; },
     /** V16: actions whose moment is in [from, to] (frame ticks, fractional). */
     actionsBetween(from, to) { return actsBetween(from, to); },
     /** Engine roster (n, nm, s, yc, off…) in the same order as snapshot().players. */
