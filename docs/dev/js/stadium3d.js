@@ -1163,6 +1163,9 @@ export function createStadium3D(container, opts = {}) {
         // already started a moment earlier (see planKick below) so the foot meets the ball now; if not, start it here.
         const planned = prev.kickPlanned != null && Math.abs(prev.kickPlanned - st.playhead) < st.hz * 0.8;
         prev.kickPlanned = null;
+        // test helper (window.__rfKick = []): how far the kick animation is from its contact frame when the ball leaves
+        if (window.__rfKick && planned && CONTACT[prev.cur] != null) window.__rfKick.push([prev.cur, +(prev.A[prev.cur].time - CONTACT[prev.cur]).toFixed(3)]);
+        else if (window.__rfKick) window.__rfKick.push(['tarde', 0]);
         if (!planned) { const k = kickFor(prev, bx, by, bz, ballSpeed / Math.max(0.3, (st.hz / 10) * (st.slow || 1))); if (k && !oneShot(prev, k[0], k[1])) oneShot(prev, k[2], k[3]); }
       }
       if (prev && next && next.side !== prev.side && next.pos.distanceTo(prev.pos) < 2.2 && !next.gk) { if (!(Math.random() < 0.3 && oneShot(next, 'Slide_Tackle', 1.2))) oneShot(next, 'Soccer_Tackle', 1.0); }
