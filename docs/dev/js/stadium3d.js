@@ -1475,8 +1475,9 @@ export function createStadium3D(container, opts = {}) {
   // everything standing behind the front of the camera-side stand (its steps, fans, seats, poles, the houses behind)
   // is clipped from the picture; the ground stays, so the bottom of the screen is grass and track, not a hole
   const NS = STADIUMS[stadium.level].stands.find(q => q.side === 'N');
-  // V16: the broadcast camera stands far behind the near side: cut everything past the near ad boards (-H/2-4)
-  const nearEdge = -(H / 2 + Math.min(4.6, (NS ? NS.off : 4) + 0.2));
+  // V16: the broadcast camera stands far behind the near side: everything beyond 2.2 m past the near touchline is cut
+  // (stand, its overhanging roof, near boards and dugout), as on TV where the near side is never in the picture
+  const nearEdge = -(H / 2 + 2.2);
   const nearCut = new THREE.Plane(new THREE.Vector3(0, 0, 1), opts.demo ? 1e6 : -nearEdge);  // the first camera already stands behind the near stand
   function applyNearCut() {
     const box = new THREE.Box3();
