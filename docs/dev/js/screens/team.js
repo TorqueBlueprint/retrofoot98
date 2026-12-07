@@ -1,5 +1,5 @@
 /* Ecrãs da equipa: plantel e onze (quadro tático), tática fina e treino. */
-import { S, esc, num, money, POS, actions, forms, changes, emit, myClub, ext, locked, posChip, valueOf, run, post, toast } from '../core.js';
+import { S, esc, num, money, POS, actions, forms, changes, emit, myClub, ext, locked, posChip, valueOf, run, post, toast, modal, closeModal } from '../core.js';
 import { register, panel, head, tabs, empty } from './registry.js';
 import { playerCell } from './club.js';
 
@@ -197,7 +197,7 @@ function setArrow(id, px, py) {
   const v = (d.instructions[id] ||= {});
   v.adx = Math.round(clampN(clampN(px, 5, 95) - sp.x, -ARROW_MAX, ARROW_MAX) * 10) / 10;
   v.ady = Math.round(clampN(clampN(py, 5, 95) - sp.y, -ARROW_MAX, ARROW_MAX) * 10) / 10;
-  delete v.mx; delete v.my;
+  delete v.mx; delete v.my; delete v.role;
   if (Math.hypot(v.adx, v.ady) < 3) { delete v.adx; delete v.ady; }
 }
 // drag a player = move him; tap a player = select him; drag the yellow knob (or tap the pitch) = his arrow
@@ -237,6 +237,89 @@ document.addEventListener('pointerup', () => {
   redrawArrows();
 });
 const sel = (key, list, val, dis, labels) => `<select data-change="tac" data-key="${key}" ${dis ? 'disabled' : ''}>${list.map((v, i) => `<option value="${v}" ${v === val ? 'selected' : ''}>${labels ? labels[i] : v}</option>`).join('')}</select>`;
+// V16: roles (Funções). Each one is a preset of the instructions the engine already understands.
+// w = weights of the five stats (speed, pass, shot, defense, keeping); ins = what it sets; out = arrow sign towards the touchline
+const ST_NAME = { speed: 'Velocidade', pass: 'Passe', shot: 'Remate', defense: 'Defesa', keeping: 'Guarda-redes' };
+const ROLES = {
+  G: [
+    { k: 'gr', n: 'Guarda-Redes', d: 'Fica na baliza e defende. Simples e seguro.', t: ['Fica na baliza', 'Reposição segura'], w: { keeping: 3, pass: 0.5 }, ins: {} },
+    { k: 'grl', n: 'GR Líbero', d: 'Sai da área para cortar bolas nas costas da defesa. Pede bom jogo de pés.', t: ['Sai da área', 'Joga com os pés'], w: { keeping: 2.5, pass: 1, speed: 0.6 }, ins: {} }
+  ],
+  DW: [
+    { k: 'ld', n: 'Lateral Defensivo', d: 'Primeiro defende. Quase não passa do meio-campo.', t: ['Mantém posição', 'Cauteloso'], w: { defense: 2, speed: 1 }, ins: { stay: true, run: -1 } },
+    { k: 'lo', n: 'Lateral Ofensivo', d: 'Sobe pelo corredor quando a equipa ataca e volta a defender.', t: ['Sobe pela ala', 'Apoia o ataque'], w: { speed: 1.6, defense: 1.2, pass: 0.8 }, ins: { run: 1, ady: -22 } },
+    { k: 'ala', n: 'Ala', d: 'Joga quase como extremo: muito alto e muito aberto. Precisa de pernas.', t: ['Muito alto e aberto', 'Cruza muito'], w: { speed: 2, pass: 1, defense: 0.6 }, ins: { run: 1, ady: -30, adx: 6 } }
+  ],
+  DC: [
+    { k: 'dc', n: 'Defesa Central', d: 'Guarda a zona à frente da baliza e ganha os duelos.', t: ['Fica na zona', 'Ganha duelos'], w: { defense: 2.5, speed: 0.7 }, ins: {} },
+    { k: 'dcc', n: 'Central de Cobertura', d: 'Fica sempre atrás dos colegas para cobrir as bolas nas costas.', t: ['Fica atrás', 'Cobre os colegas'], w: { defense: 2, speed: 1.4 }, ins: { stay: true, run: -1 } },
+    { k: 'dcm', n: 'Central Marcador', d: 'Persegue o avançado mais perigoso do adversário para onde ele for.', t: ['Homem a homem', 'Agressivo'], w: { defense: 2.4, speed: 1 }, ins: { mark: true } }
+  ],
+  MC: [
+    { k: 'mdf', n: 'Médio Defensivo', d: 'Protege a defesa à frente dos centrais. Recupera bolas e passa simples.', t: ['Protege a defesa', 'Mantém posição'], w: { defense: 2, pass: 1.2 }, ins: { stay: true, run: -1 } },
+    { k: 'mc', n: 'Médio Centro', d: 'Liga a defesa ao ataque. Faz um pouco de tudo.', t: ['Equilibrado', 'Distribui o jogo'], w: { pass: 1.8, defense: 1, shot: 0.6 }, ins: {} },
+    { k: 'b2b', n: 'Médio Box-to-Box', d: 'Corre de área a área: ajuda a defender e aparece na área para rematar.', t: ['Área a área', 'Aparece na área'], w: { speed: 1.4, pass: 1, defense: 1, shot: 0.8 }, ins: { run: 1 } },
+    { k: 'mo', n: 'Médio Ofensivo', d: 'Joga atrás dos avançados, à procura do último passe e do remate de fora.', t: ['Entre linhas', 'Remata de fora'], w: { pass: 1.6, shot: 1.4, speed: 0.6 }, ins: { shoot: 1, ady: -14 } }
+  ],
+  MW: [
+    { k: 'ma', n: 'Médio Ala', d: 'Faz a ala toda: ajuda o lateral e sobe com a bola.', t: ['Ataca e defende', 'Equilibrado'], w: { speed: 1.2, pass: 1.2, defense: 0.8 }, ins: {} },
+    { k: 'ext', n: 'Extremo', d: 'Fica aberto e alto, ganha a linha e cruza para a área.', t: ['Junto à linha', 'Desmarca-se nas costas'], w: { speed: 2, pass: 1.2, shot: 0.5 }, ins: { run: 1, ady: -20, adx: 4 } },
+    { k: 'ai', n: 'Ala Invertido', d: 'Parte da ala para dentro, à procura do remate com o pé contrário.', t: ['Corta para dentro', 'Remata muito'], w: { shot: 1.6, speed: 1.2, pass: 0.8 }, ins: { shoot: 1, ady: -14, adx: -10 } }
+  ],
+  A: [
+    { k: 'pl', n: 'Ponta de Lança', d: 'Vive na área e remata sempre que pode.', t: ['Na área', 'Remata muito'], w: { shot: 2.4, speed: 0.8 }, ins: { shoot: 1 } },
+    { k: 'ar', n: 'Avançado Recuado', d: 'Baixa para receber, segura a bola e lança os colegas.', t: ['Baixa para receber', 'Dá jogo'], w: { pass: 1.6, shot: 1.2 }, ins: { ady: 12 } },
+    { k: 'am', n: 'Avançado Móvel', d: 'Foge para as alas e ataca o espaço nas costas da defesa.', t: ['Cai nas alas', 'Ataca o espaço'], w: { speed: 2, shot: 1.2 }, ins: { run: 1, adx: 10, ady: -4 } }
+  ]
+};
+const ROLE_BY_KEY = Object.fromEntries(Object.values(ROLES).flat().map(r => [r.k, r]));
+function roleGroup(p, x, y) {
+  if (p.pos === 'G') return 'G';
+  if (p.pos === 'A') return 'A';
+  const wide = x < 30 || x > 70;
+  if (p.pos === 'D') return wide ? 'DW' : 'DC';
+  return wide && y > 40 && y < 52 ? 'MW' : 'MC';
+}
+const DEFAULT_ROLE = { G: 'gr', DW: 'lo', DC: 'dc', MC: 'mc', MW: 'ma', A: 'pl' };
+function roleOf(ins, p, x, y) {
+  const g = roleGroup(p, x, y), v = ins[p.id] || {}, k = v.role;
+  const found = ROLES[g].find(r => r.k === k); if (found) return found;
+  const def = ROLE_BY_KEY[DEFAULT_ROLE[g]];
+  // instructions set by hand (no role picked): call it what it is
+  return (v.run || v.shoot || v.stay || v.mark || v.adx || v.ady) ? { ...def, k: 'custom', n: 'Personalizada' } : def;
+}
+function roleScore(p, r) { const st = p.stats || {}; let s = 0, w = 0; for (const [k, v] of Object.entries(r.w)) { s += (st[k] ?? p.skill) * v; w += v; } return s / w; }
+/** 0.5–5 stars for a player in a role, against the best the club has for that role. */
+function roleStars(t, p, r, pos) {
+  const top = Math.max(...t.players.filter(q => q.pos === pos).map(q => roleScore(q, r)), 1);
+  const base = 5 * Math.pow(roleScore(p, r) / top, 1.6) * (p.pos === pos ? 1 : 0.45);
+  return Math.max(0.5, Math.round(base * 2) / 2);
+}
+function applyRole(pid, r, x) {
+  const d = tacDraft(), v = (d.instructions[pid] ||= {});
+  for (const k of ['run', 'shoot', 'stay', 'mark', 'adx', 'ady', 'mx', 'my']) delete v[k];
+  const out = x < 50 ? -1 : 1;
+  for (const [k, val] of Object.entries(r.ins)) v[k] = k === 'adx' ? val * out : val;
+  if (v.mark && Object.entries(d.instructions).filter(([id, o]) => id !== pid && o.mark).length >= 2) { delete v.mark; toast('Já tens 2 marcações homem a homem: esta função fica sem marcação.'); }
+  v.role = r.k; d.dirty = true;
+}
+function rolePickerHTML(t, p, x, y) {
+  const g = roleGroup(p, x, y), cur = roleOf(tacDraft().instructions, p, x, y);
+  const cards = ROLES[g].map(r => {
+    const keys = Object.entries(r.w).sort((a, b) => b[1] - a[1]).map(([k]) => k);
+    const attrs = keys.map(k => { const v = p.stats?.[k] ?? '?'; return `<span class="ra ${v >= p.skill ? 'good' : ''}">${ST_NAME[k]} <b>${v}</b></span>`; }).join('');
+    return `<button class="role-card ${r.k === cur.k ? 'on' : ''}" data-act="role-set" data-id="${p.id}" data-role="${r.k}" data-x="${x}"><div class="rc-top"><span class="rc-radio"></span><b>${r.n}</b>${starsHTML(roleStars(t, p, r, p.pos))}</div><div class="rc-traits">${r.t.map(s => `<span>${s}</span>`).join('')}</div><p class="muted">${r.d}</p><div class="rc-attrs"><span class="muted">Atributos chave:</span> ${attrs}</div></button>`;
+  }).join('');
+  return `<p class="muted" style="margin:0 0 10px">${esc(p.name)} · ${slotLabel(p, x, y)}. A função muda o que ele faz em campo (subir, rematar, ficar atrás, marcar, para onde vai com bola).</p><div class="role-cards">${cards}</div>`;
+}
+actions['role-open'] = el => {
+  const t = myClub(), sq = draft(); const sp = boardSpots(t, sq).find(q => q.p.id === el.dataset.id); if (!sp) return;
+  modal('Função', rolePickerHTML(t, sp.p, sp.x, sp.y));
+};
+actions['role-set'] = el => {
+  const r = ROLE_BY_KEY[el.dataset.role]; if (!r || locked()) return;
+  applyRole(el.dataset.id, r, Number(el.dataset.x)); closeModal(); emit('rerender'); toast(`Função: ${r.n}.`);
+};
 // V16: the eleven as a list beside the pitch (FM style): slot, player, fit stars, condition, strength
 function slotLabel(p, x, y) {
   if (p.pos === 'G') return 'GR';
@@ -264,7 +347,8 @@ function elevenListHTML(t, sq, lock) {
     const same = t.players.filter(q => q.pos === p.pos && !q.loanOut).sort((a, b) => b.skill - a.skill);
     const opts = same.map(q => `<option value="${q.id}" ${q.id === p.id ? 'selected' : ''}>${esc(q.name)} · ${q.skill}${q.injury > 0 ? ' · lesionado' : ''}${sq.lineup.includes(q.id) && q.id !== p.id ? ' · titular' : ''}</option>`).join('');
     const tag = p.injury > 0 ? '<span class="tag red">lesão</span>' : '';
-    return `<div class="xi-row ${sq.sel === p.id ? 'sel' : ''}"><span class="xi-slot pos-${p.pos}">${slotLabel(p, x, y)}</span><select class="xi-pick" data-change="xi-pick" data-id="${p.id}" aria-label="Jogador para ${slotLabel(p, x, y)}" ${lock ? 'disabled' : ''}>${opts}</select>${starsHTML(fitStars(t, p, p.pos))}<span class="cbar ${lvl}" title="Condição ${cond}%"><i style="width:${Math.max(0, Math.min(100, cond))}%"></i></span><b class="xi-sk" title="Força">${p.skill}</b>${tag}</div>`;
+    const role = roleOf(tacDraft().instructions, p, x, y);
+    return `<div class="xi-row ${sq.sel === p.id ? 'sel' : ''}"><span class="xi-slot pos-${p.pos}">${slotLabel(p, x, y)}</span><select class="xi-pick" data-change="xi-pick" data-id="${p.id}" aria-label="Jogador para ${slotLabel(p, x, y)}" ${lock ? 'disabled' : ''}>${opts}</select><button class="xi-role" data-act="role-open" data-id="${p.id}" ${lock ? 'disabled' : ''} title="Escolher a função">${role.n} ▾</button>${starsHTML(roleStars(t, p, role, p.pos))}<span class="cbar ${lvl}" title="Condição ${cond}%"><i style="width:${Math.max(0, Math.min(100, cond))}%"></i></span><b class="xi-sk" title="Força">${p.skill}</b>${tag}</div>`;
   }).join('');
   const bench = sortSquad(t.players.filter(p => !sq.lineup.includes(p.id) && !p.loanOut));
   const chips = bench.map(p => `<button class="bench-chip ${sq.sel === p.id ? 'sel' : ''}" data-act="pick" data-id="${p.id}" ${lock ? 'disabled' : ''} title="${esc(p.name)} · força ${p.skill} · condição ${p.fitness ?? 100}%">${posChip(p)}<span>${esc(p.name.split(' ').slice(-1)[0])}</span><b>${p.skill}</b>${p.injury > 0 ? '<i class="inj">+</i>' : ''}</button>`).join('');
@@ -329,7 +413,7 @@ changes.tac = el => {
   if (path[1] === 'setp' && !el.value) delete o[k];
 };
 changes.ins = el => {
-  const d = tacDraft(); d.dirty = true; dirtyTag(); const v = (d.instructions[el.dataset.id] ||= {}); const k = el.dataset.key;
+  const d = tacDraft(); d.dirty = true; dirtyTag(); const v = (d.instructions[el.dataset.id] ||= {}); const k = el.dataset.key; delete v.role;
   if (k === 'mark' && el.checked && Object.values(d.instructions).filter(x => x.mark).length >= 2) { el.checked = false; return toast('Máximo de 2 marcações homem a homem.'); }
   v[k] = el.type === 'checkbox' ? el.checked : Number(el.value);
 };

@@ -4060,7 +4060,9 @@ function setAdvanced(t, body) {
       const hasPos = Number.isFinite(Number(v.px)) && Number.isFinite(Number(v.py)) && v.px !== null && v.py !== null && v.px !== '' && v.py !== '';
       const px = hasPos ? Math.round(Math.max(7, Math.min(93, Number(v.px))) * 10) / 10 : undefined, py = hasPos ? Math.round(Math.max(7, Math.min(84, Number(v.py))) * 10) / 10 : undefined;
       if (mark) markers++;
-      if (run || shoot || mark || stay || adx || ady || hasPos) { ins[pid] = { run: stay ? Math.min(0, run) : run, shoot, mark, stay }; if (adx || ady) { ins[pid].adx = adx; ins[pid].ady = ady; } if (hasPos) { ins[pid].px = px; ins[pid].py = py; } }
+      // V16: the role picked in the tactics screen (only its name; its effect is the instructions above)
+      const role = typeof v.role === 'string' && /^[a-z0-9]{1,8}$/.test(v.role) ? v.role : undefined;
+      if (run || shoot || mark || stay || adx || ady || hasPos || role) { ins[pid] = { run: stay ? Math.min(0, run) : run, shoot, mark, stay }; if (adx || ady) { ins[pid].adx = adx; ins[pid].ady = ady; } if (hasPos) { ins[pid].px = px; ins[pid].py = py; } if (role) ins[pid].role = role; }
     }
     t.instructions = ins;
   }

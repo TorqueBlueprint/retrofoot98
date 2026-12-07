@@ -665,3 +665,20 @@ html.immersive .caption { bottom: calc(60px + env(safe-area-inset-bottom, 0px));
   .xi-row .xi-slot { grid-area: slot; } .xi-row .xi-pick { grid-area: pick; } .xi-row .xi-sk { grid-area: sk; }
   .xi-row .stars { grid-area: stars; justify-self: center; } .xi-row .cbar { grid-area: bar; width: 100%; } .xi-row .tag { display: none; }
 }
+
+/* V16: roles */
+.xi-row { grid-template-columns: 58px minmax(0, 1fr) minmax(0, 150px) auto 54px 28px auto; }
+.xi-role { font: inherit; font-size: 12px; text-align: left; padding: 6px 8px; border-radius: 4px; border: 1px solid var(--line, #2a3a52); background: rgba(255, 255, 255, 0.06); color: inherit; cursor: pointer; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; min-height: 34px; }
+.role-cards { display: grid; gap: 8px; }
+.role-card { text-align: left; font: inherit; color: inherit; background: rgba(255, 255, 255, 0.04); border: 1px solid var(--line, #2a3a52); border-radius: 6px; padding: 10px 12px; cursor: pointer; }
+.role-card.on { border-color: var(--amber, #f5b800); background: rgba(245, 184, 0, 0.08); }
+.role-card p { margin: 6px 0; font-size: 13px; }
+.rc-top { display: flex; align-items: center; gap: 8px; } .rc-top .stars { margin-left: auto; }
+.rc-radio { width: 14px; height: 14px; border-radius: 50%; border: 2px solid #8a9ab5; flex: none; }
+.role-card.on .rc-radio { border-color: var(--amber, #f5b800); background: radial-gradient(circle, var(--amber, #f5b800) 45%, transparent 50%); }
+.rc-traits { display: flex; flex-wrap: wrap; gap: 5px; margin-top: 6px; } .rc-traits span { font-size: 11px; padding: 2px 6px; border-radius: 3px; background: #2c3e5c; }
+.rc-attrs { display: flex; flex-wrap: wrap; gap: 6px; font-size: 12px; align-items: center; } .ra { padding: 1px 5px; border-radius: 3px; background: rgba(255, 255, 255, 0.06); } .ra.good b { color: #f5b800; }
+@media (max-width: 700px) {
+  .xi-row { grid-template-columns: 52px minmax(0, 1fr) 28px; grid-template-areas: "slot pick sk" "role role role" "stars bar bar"; }
+  .xi-row .xi-role { grid-area: role; }
+}
