@@ -88,6 +88,23 @@ function nextFixture(t) {
   }
   return { game: w.fixtures[t.div - 1]?.find(g => g.home === t.id || g.away === t.id) || null };
 }
+// V16: report on the next opponent — table position, last 5 results, usual shape and how strong his eleven is
+function oppReportHTML(t, g) {
+  if (!g) return '';
+  const opp = club(g.home === t.id ? g.away : g.home); if (!opp) return '';
+  const w = S.world, st = w.standings?.[opp.id], table = standingsOf(opp.div), pos = table.findIndex(c => c.id === opp.id) + 1;
+  const xiAvg = cl => { const ids = cl.lineup?.length ? cl.lineup : []; const ps = ids.map(id => cl.players.find(p => p.id === id)).filter(Boolean); const list = ps.length ? ps : [...cl.players].sort((a, b) => b.skill - a.skill).slice(0, 11); return list.reduce((a, p) => a + p.skill, 0) / Math.max(1, list.length); };
+  const oa = xiAvg(opp), ma = xiAvg(t), diff = oa - ma;
+  const form = (st?.form || '').split('').map(r => `<span class="fr fr-${r}" title="${r === 'V' ? 'Vitória' : r === 'E' ? 'Empate' : 'Derrota'}">${r}</span>`).join('') || '<span class="muted">sem jogos</span>';
+  const verdict = diff > 2 ? 'Mais forte do que nós' : diff < -2 ? 'Mais fraco do que nós' : 'Equipas parecidas';
+  const best = [...opp.players].sort((a, b) => b.skill - a.skill)[0];
+  return `<div class="opp-report"><h4>Relatório do adversário · ${esc(opp.name)}</h4><div class="opp-grid">
+    <div><span>Posição</span><b>${pos && st?.played ? pos + '.º' : '—'}</b>${st ? `<small class="muted">${st.pts} pts</small>` : ''}</div>
+    <div><span>Forma</span><div class="forms">${form}</div></div>
+    <div><span>Formação</span><b>${esc(opp.formation || '—')}</b><small class="muted">${esc(opp.mentality || '')}</small></div>
+    <div><span>Força do onze</span><b>${oa.toFixed(1)}</b><small class="${diff > 2 ? 'red' : diff < -2 ? 'green' : 'muted'}">${verdict} (${ma.toFixed(1)})</small></div>
+  </div>${best ? `<p class="muted" style="margin:6px 0 0">Jogador a ter em conta: <b>${esc(best.name)}</b> (${esc(POS[best.pos])}, força ${best.skill}).</p>` : ''}</div>`;
+}
 register('inicio', {
   label: 'Início', title: 'Início',
   badge: () => { const t = myClub(); return t ? (S.world.offers || []).filter(o => o.status === 'pending' && (o.turn === 'buyer' ? o.buyerId : o.sellerId) === t.id).length || '' : ''; },
@@ -111,7 +128,7 @@ register('inicio', {
     const mk = e.market?.window;
     return head(`Olá, ${esc(m.name)}`, `${esc(w.name)} · ${season(w)}`, w.type === 'private' && w.inviteCode ? `<span class="muted">Código de convite</span><button class="btn small" data-act="copy-code" title="Copiar">${esc(w.inviteCode)}</button>` : '') + alerts +
       `<div class="figures"><div><small>Classificação</small><b>${pos}.º</b><small>${t.div}.ª Divisão</small></div><div><small>Pontos</small><b>${st.pts}</b><small>${st.won} V · ${st.drawn} E · ${st.lost} D</small></div><div><small>Golos</small><b>${st.gf}–${st.ga}</b><small>marcados e sofridos</small></div><div><small>Moral</small><b>${t.morale}</b><small>de 100</small></div><div><small>Mercado</small><b>${mk?.open ? 'Aberto' : 'Fechado'}</b><small>${esc(mk?.open ? (mk.always ? 'sempre aberto' : 'até à jornada ' + mk.closesAfter) : 'abre na jornada ' + (mk?.opensAt || '—'))}</small></div></div>` +
-      `<div class="cols wide-left"><div>${panel(nf.cup ? 'Próxima eliminatória' : 'Próximo jogo', fixture + `<div class="row"><button class="btn" data-act="go" data-screen="tatica">Preparar o onze e a tática</button></div>`)}
+      `<div class="cols wide-left"><div>${panel(nf.cup ? 'Próxima eliminatória' : 'Próximo jogo', fixture + oppReportHTML(t, g) + `<div class="row"><button class="btn" data-act="go" data-screen="tatica">Preparar o onze e a tática</button></div>`)}
         ${panel('Notícias do mundo', news ? `<ul class="list news">${news}</ul>` : empty('Sem notícias.'))}</div>
         <div>${panel(`${t.div}.ª Divisão`, miniTable(t.div), `<button class="btn ghost small" data-act="go" data-screen="classificacao">Ver todas</button>`, true)}
         ${panel(isLocal() ? 'Treinadores neste PC' : 'Treinadores do mundo', `<ul class="list">${coaches}</ul>${isLocal() && w.hostId === S.user.id ? `<p style="margin-top:10px"><button class="btn small" data-act="go" data-screen="opcoes">Juntar ou retirar amigos</button></p>` : ''}`)}</div></div>`;

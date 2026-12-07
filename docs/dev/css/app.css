@@ -771,3 +771,14 @@ button.sb-p { font: inherit; color: inherit; border: 1px solid transparent; text
 .fb em { position: absolute; top: 0; font-style: normal; font-size: 11px; }
 .prof-roles { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; font-size: 12px; margin: 6px 0 10px; }
 .prof-roles .pr { display: inline-flex; gap: 5px; align-items: center; padding: 3px 7px; border-radius: 4px; background: rgba(255, 255, 255, 0.05); }
+
+/* V16: next opponent report */
+.opp-report { margin: 10px 0; padding: 10px 12px; border-radius: 6px; background: rgba(255, 255, 255, 0.04); border: 1px solid var(--line, #2a3a52); }
+.opp-report h4 { margin: 0 0 8px; font-size: 13px; }
+.opp-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(120px, 1fr)); gap: 8px; }
+.opp-grid > div { display: flex; flex-direction: column; gap: 2px; }
+.opp-grid span:first-child { font-size: 11px; color: var(--muted, #9fb0c8); text-transform: uppercase; letter-spacing: 0.03em; }
+.opp-grid .red { color: #ff8f8f; } .opp-grid .green { color: #7ee2a8; }
+.forms { display: flex; gap: 3px; }
+.fr { width: 20px; height: 20px; display: inline-grid; place-items: center; font-size: 11px; font-weight: 800; border-radius: 3px; color: #fff; }
+.fr-V { background: #2f7d3a; } .fr-E { background: #8a7a2a; } .fr-D { background: #9a3b2e; }
