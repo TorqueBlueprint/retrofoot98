@@ -28,16 +28,23 @@ function lineupIssue(t, d) {
   for (const [i, pos] of ['G', 'D', 'M', 'A'].entries()) { const n = ps.filter(p => p?.pos === pos).length; if (n !== counts[i]) return `A formação ${d.formation} pede ${counts[i]} ${POS[pos].toLowerCase()}${counts[i] === 1 ? '' : 's'} e tens ${n}.`; }
   return null;
 }
+// V16: the tactic grid — players only stand on these spots (no free movement), like in the FM tactic screen
+const GRID_X = [14, 32, 50, 68, 86], GRID_Y = [72, 60, 49, 38, 22];
+const GRID = GRID_Y.flatMap(y => GRID_X.map(x => ({ x, y })));
+const ROW_NAME = ['Defesa', 'Médio defensivo', 'Médio', 'Médio ofensivo', 'Avançado'];
+function nearestSlot(px, py, skip) { let best = null, bd = 1e9; for (const g of GRID) { if (skip?.(g)) continue; const d = Math.hypot(g.x - px, (g.y - py) * 1.3); if (d < bd) { bd = d; best = g; } } return best; }
 /** Coordinates on the board (percent) for each starter, by formation rows. */
 function boardSpots(t, d) {
   const rows = { G: [], D: [], M: [], A: [] };
   for (const id of d.lineup) { const p = t.players.find(x => x.id === id); if (p) rows[p.pos].push(p); }
   const out = [];
-  const place = (list, y) => list.forEach((p, i) => out.push({ p, x: list.length === 1 ? 50 : 14 + i * 72 / (list.length - 1), y }));
-  place(rows.G, 91); place(rows.D, 72);
-  if (rows.M.length >= 5 && d.formation === '4-2-3-1') { place(rows.M.slice(0, 2), 56); place(rows.M.slice(2), 38); }
-  else place(rows.M, rows.M.length >= 5 ? 48 : 49);
-  place(rows.A, rows.A.length >= 3 ? 22 : 20);
+  // V16: every spot sits on the tactic grid (5 lanes), like the slots you move players to
+  const LANES = { 1: [50], 2: [32, 68], 3: [32, 50, 68], 4: [14, 32, 68, 86], 5: [14, 32, 50, 68, 86], 6: [14, 32, 50, 68, 86, 50] };
+  const place = (list, y) => list.forEach((p, i) => out.push({ p, x: (LANES[list.length] || LANES[5])[i] ?? 50, y }));
+  place(rows.G, 91); place(rows.D, GRID_Y[0]);
+  if (rows.M.length >= 5 && d.formation === '4-2-3-1') { place(rows.M.slice(0, 2), GRID_Y[1]); place(rows.M.slice(2), GRID_Y[3]); }
+  else place(rows.M, GRID_Y[2]);
+  place(rows.A, GRID_Y[4]);
   return out;
 }
 
@@ -148,12 +155,12 @@ function applyPreset(key) {
   for (const { p, x, y } of boardSpots(t, { lineup: sq.lineup, formation: sq.formation })) {
     if (p.pos === 'G') continue;
     const v = (d.instructions[p.id] ||= {}), wide = x < 30 || x > 70, out = x < 50 ? -1 : 1;
-    const set = (dx, dy, ax, ay) => { if (dx || dy) { v.px = clampN(x + dx, 7, 93); v.py = clampN(y + dy, 7, 84); } if (ax || ay) { v.adx = ax; v.ady = ay; } };
-    if (key === 'laterais') { if (p.pos === 'D' && wide) set(0, 0, out * 2, -26); if (p.pos === 'M' && !wide) set(0, 3, 0, 0); }
-    if (key === 'alas') { if (p.pos === 'M' && wide) set(out * 4, -4, out * 3, -18); if (p.pos === 'A') set(0, 0, out * 10, -6); if (p.pos === 'D' && wide) set(0, 0, 0, -12); }
-    if (key === 'pressao') { set(0, p.pos === 'D' ? -8 : -7, 0, p.pos === 'A' ? -6 : 0); }
-    if (key === 'contra') { set(0, p.pos === 'A' ? 0 : 7, 0, p.pos === 'A' ? -14 : p.pos === 'M' && wide ? -16 : 0); }
-    if (key === 'meio') { if (p.pos === 'M' && wide) set(-out * 12, 0, -out * 6, -12); if (p.pos === 'D' && wide) set(0, 0, 0, -18); if (p.pos === 'A') set(-out * 4, 0, 0, -6); }
+    const set = (dx, dy, ax, ay) => { if (dx || dy) { const g = nearestSlot(x + dx, y + dy); if (g && (g.x !== x || g.y !== y)) { v.px = g.x; v.py = g.y; } } if (ax || ay) { v.adx = ax; v.ady = ay; } };
+    if (key === 'laterais') { if (p.pos === 'D' && wide) set(0, 0, 0, -23); if (p.pos === 'M' && !wide) set(0, 3, 0, 0); }
+    if (key === 'alas') { if (p.pos === 'M' && wide) set(0, -11, 0, -16); if (p.pos === 'A') set(0, 0, out * 18, 0); if (p.pos === 'D' && wide) set(0, 0, 0, -12); }
+    if (key === 'pressao') { d.tactics.line = 'Subida'; }
+    if (key === 'contra') { d.tactics.line = 'Recuada'; set(0, 0, 0, p.pos === 'A' ? -10 : p.pos === 'M' && wide ? -11 : 0); }
+    if (key === 'meio') { if (p.pos === 'M' && wide) set(-out * 18, 0, -out * 18, -11); if (p.pos === 'D' && wide) set(0, 0, 0, -23); }
   }
 }
 function arrowBoardHTML(t, d, lock) {
@@ -164,19 +171,21 @@ function arrowBoardHTML(t, d, lock) {
   }).join('');
   const dots = spots.map(({ p, x, y, moved }) => `<button class="dot ${p.pos} ${selId === p.id ? 'sel' : ''} ${moved ? 'moved' : ''}" style="left:${x}%;top:${y}%" ${p.pos === 'G' || lock ? 'disabled' : ''} data-arrow-id="${p.id}" data-x="${x}" data-y="${y}" title="${esc(p.name)} · ${zoneName(p, x, y)}"><i>${p.skill}</i><span>${esc(p.name.split(' ').slice(-1)[0])}</span></button>`).join('');
   const sp = spots.find(q => q.p.id === selId);
-  let knob = '', info = '<p class="muted">Arrasta um jogador para o mudar de sítio. Toca num jogador para lhe pôr uma seta.</p>';
+  const taken = g => spots.some(q => q.p.pos !== 'G' && Math.abs(q.x - g.x) < 3 && Math.abs(q.y - g.y) < 3);
+  const balls = sp && sp.p.pos !== 'G' && !lock ? GRID.filter(g => !taken(g)).map(g => `<button class="slot-ball" data-slot-x="${g.x}" data-slot-y="${g.y}" style="left:${g.x}%;top:${g.y}%" title="Pôr ${esc(sp.p.name)} aqui"></button>`).join('') : '';
+  let knob = '', info = '<p class="muted">Toca num jogador: aparecem as bolas livres da grelha. Toca numa bola (ou arrasta o jogador até ela) para o mudar de sítio.</p>';
   if (sp && sp.p.pos !== 'G') {
     const [ax, ay] = arrowOf(ins[selId]), has = ax || ay;
     const kx = has ? sp.x + ax : sp.x, ky = has ? sp.y + ay : sp.y - 9;
     knob = lock ? '' : `<span class="arrow-knob ${has ? '' : 'new'}" id="arrowKnob" style="left:${kx}%;top:${ky}%" title="Arrasta para onde ele vai quando a equipa tem a bola"></span>`;
     info = `<div><b>${esc(sp.p.name)}</b><div class="muted">${zoneName(sp.p, sp.x, sp.y)}</div></div>
-      <p class="muted">${has ? arrowText(ax, ay) : 'Arrasta a bolinha amarela, ou clica no campo, para onde ele vai quando a equipa tem a bola.'}</p>
+      <p class="muted">${has ? arrowText(ax, ay) : 'Toca numa bola verde para o mudar de sítio. Arrasta a bolinha amarela para onde ele vai quando a equipa tem a bola (fica sempre presa a um ponto da grelha).'}</p>
       ${lock ? '' : `<div class="row">${has ? '<button class="btn small ghost" data-act="arrow-clear">Apagar seta</button>' : ''}${sp.moved ? '<button class="btn small ghost" data-act="board-reset-one">Voltar à posição da formação</button>' : ''}</div>`}`;
   }
   const presets = `<label class="field"><span>Táticas prontas</span><select data-change="board-preset" ${lock ? 'disabled' : ''}><option value="">Escolher…</option>${PRESETS.map(([k, l]) => `<option value="${k}">${l}</option>`).join('')}</select></label>`;
   return `<div class="arrow-wrap"><div class="pitch-board arrow-board" id="arrowBoard" role="group" aria-label="Posições e movimentos dos jogadores"><div class="box top"></div><div class="box bottom"></div><div class="circle"></div>
     <svg class="arrows" viewBox="0 0 100 100" preserveAspectRatio="none" aria-hidden="true"><defs><marker id="arrHead" viewBox="0 0 10 10" refX="7" refY="5" markerWidth="5" markerHeight="5" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z"/></marker></defs>${lines}<line id="arrowPreview" x1="0" y1="0" x2="0" y2="0" marker-end="url(#arrHead)" style="display:none"/></svg>
-    ${dots}${knob}</div><div class="arrow-pad">${presets}${info}${spots.some(q => q.moved) && !lock ? '<button class="btn small ghost" data-act="board-reset-all">Repor todas as posições e setas</button>' : ''}</div></div>`;
+    ${balls}${dots}${knob}</div><div class="arrow-pad">${presets}${info}${spots.some(q => q.moved) && !lock ? '<button class="btn small ghost" data-act="board-reset-all">Repor todas as posições e setas</button>' : ''}</div></div>`;
 }
 function arrowText(ax, ay) {
   const f = ay < -4 ? (ay < -20 ? 'sobe muito' : 'sobe') : ay > 4 ? (ay > 20 ? 'recua muito' : 'recua') : '';
@@ -195,8 +204,10 @@ actions['board-reset-all'] = () => { applyPreset('base'); redrawArrows(); };
 function setArrow(id, px, py) {
   const t = myClub(), d = tacDraft(), sp = boardPlayers(t, d).find(q => q.p.id === id); if (!sp) return;
   const v = (d.instructions[id] ||= {});
-  v.adx = Math.round(clampN(clampN(px, 5, 95) - sp.x, -ARROW_MAX, ARROW_MAX) * 10) / 10;
-  v.ady = Math.round(clampN(clampN(py, 5, 95) - sp.y, -ARROW_MAX, ARROW_MAX) * 10) / 10;
+  // the arrow ends on a grid point too (front, sides, diagonals)
+  const g = nearestSlot(clampN(px, 5, 95), clampN(py, 5, 95)), tx = g ? g.x : px, ty = g ? (g.y === GRID_Y[4] && py < 16 ? 12 : g.y) : py;
+  v.adx = Math.round(clampN(tx - sp.x, -ARROW_MAX, ARROW_MAX) * 10) / 10;
+  v.ady = Math.round(clampN(ty - sp.y, -ARROW_MAX, ARROW_MAX) * 10) / 10;
   delete v.mx; delete v.my; delete v.role;
   if (Math.hypot(v.adx, v.ady) < 3) { delete v.adx; delete v.ady; }
 }
@@ -205,11 +216,11 @@ let arrowDrag = null;
 document.addEventListener('pointerdown', e => {
   const board = document.getElementById('arrowBoard'); if (!board || !board.contains(e.target) || locked()) return;
   const r = board.getBoundingClientRect(), pos = ev => [(ev.clientX - r.left) / r.width * 100, (ev.clientY - r.top) / r.height * 100];
-  const knob = e.target.closest('#arrowKnob'), dot = e.target.closest('.dot[data-arrow-id]');
+  const knob = e.target.closest('#arrowKnob'), dot = e.target.closest('.dot[data-arrow-id]'), ball = e.target.closest('.slot-ball');
   e.preventDefault();
+  if (ball) { const d = tacDraft(), v = (d.instructions[d.arrowSel] ||= {}); v.px = Number(ball.dataset.slotX); v.py = Number(ball.dataset.slotY); delete v.role; redrawArrows(); return; }
   if (knob) { arrowDrag = { kind: 'arrow', id: tacDraft().arrowSel, pos, knob }; return; }
   if (dot && !dot.disabled) { arrowDrag = { kind: 'player', id: dot.dataset.arrowId, x: Number(dot.dataset.x), y: Number(dot.dataset.y), pos, dot, moved: false }; return; }
-  if (!dot && tacDraft().arrowSel) { const [px, py] = pos(e); setArrow(tacDraft().arrowSel, px, py); redrawArrows(); }
 });
 document.addEventListener('pointermove', e => {
   const a = arrowDrag; if (!a) return;
@@ -233,7 +244,17 @@ document.addEventListener('pointerup', () => {
   const a = arrowDrag; if (!a) return; arrowDrag = null;
   const d = tacDraft();
   if (a.kind === 'arrow') { if (a.px !== undefined) setArrow(a.id, a.px, a.py); }
-  else { d.arrowSel = a.id; if (a.moved) { const v = (d.instructions[a.id] ||= {}); v.px = Math.round(a.nx * 10) / 10; v.py = Math.round(a.ny * 10) / 10; } }
+  else {
+    d.arrowSel = a.id;
+    if (a.moved) {
+      const t = myClub(), spots = boardPlayers(t, d).filter(q => q.p.pos !== 'G');
+      const g = nearestSlot(a.nx, a.ny), other = g && spots.find(q => q.p.id !== a.id && Math.abs(q.x - g.x) < 3 && Math.abs(q.y - g.y) < 3);
+      if (g) {
+        const v = (d.instructions[a.id] ||= {}); v.px = g.x; v.py = g.y; delete v.role;
+        if (other) { const o = (d.instructions[other.p.id] ||= {}); o.px = a.x; o.py = a.y; }   // the slot was taken: they swap places
+      }
+    }
+  }
   redrawArrows();
 });
 const sel = (key, list, val, dis, labels) => `<select data-change="tac" data-key="${key}" ${dis ? 'disabled' : ''}>${list.map((v, i) => `<option value="${v}" ${v === val ? 'selected' : ''}>${labels ? labels[i] : v}</option>`).join('')}</select>`;
@@ -247,8 +268,8 @@ const ROLES = {
   ],
   DW: [
     { k: 'ld', n: 'Lateral Defensivo', d: 'Primeiro defende. Quase não passa do meio-campo.', t: ['Mantém posição', 'Cauteloso'], w: { defense: 2, speed: 1 }, ins: { stay: true, run: -1 } },
-    { k: 'lo', n: 'Lateral Ofensivo', d: 'Sobe pelo corredor quando a equipa ataca e volta a defender.', t: ['Sobe pela ala', 'Apoia o ataque'], w: { speed: 1.6, defense: 1.2, pass: 0.8 }, ins: { run: 1, ady: -22 } },
-    { k: 'ala', n: 'Ala', d: 'Joga quase como extremo: muito alto e muito aberto. Precisa de pernas.', t: ['Muito alto e aberto', 'Cruza muito'], w: { speed: 2, pass: 1, defense: 0.6 }, ins: { run: 1, ady: -30, adx: 6 } }
+    { k: 'lo', n: 'Lateral Ofensivo', d: 'Sobe pelo corredor quando a equipa ataca e volta a defender.', t: ['Sobe pela ala', 'Apoia o ataque'], w: { speed: 1.6, defense: 1.2, pass: 0.8 }, ins: { run: 1, ady: -23 } },
+    { k: 'ala', n: 'Ala', d: 'Joga quase como extremo: muito alto e muito aberto. Precisa de pernas.', t: ['Muito alto e aberto', 'Cruza muito'], w: { speed: 2, pass: 1, defense: 0.6 }, ins: { run: 1, ady: -34 } }
   ],
   DC: [
     { k: 'dc', n: 'Defesa Central', d: 'Guarda a zona à frente da baliza e ganha os duelos.', t: ['Fica na zona', 'Ganha duelos'], w: { defense: 2.5, speed: 0.7 }, ins: {} },
@@ -259,17 +280,17 @@ const ROLES = {
     { k: 'mdf', n: 'Médio Defensivo', d: 'Protege a defesa à frente dos centrais. Recupera bolas e passa simples.', t: ['Protege a defesa', 'Mantém posição'], w: { defense: 2, pass: 1.2 }, ins: { stay: true, run: -1 } },
     { k: 'mc', n: 'Médio Centro', d: 'Liga a defesa ao ataque. Faz um pouco de tudo.', t: ['Equilibrado', 'Distribui o jogo'], w: { pass: 1.8, defense: 1, shot: 0.6 }, ins: {} },
     { k: 'b2b', n: 'Médio Box-to-Box', d: 'Corre de área a área: ajuda a defender e aparece na área para rematar.', t: ['Área a área', 'Aparece na área'], w: { speed: 1.4, pass: 1, defense: 1, shot: 0.8 }, ins: { run: 1 } },
-    { k: 'mo', n: 'Médio Ofensivo', d: 'Joga atrás dos avançados, à procura do último passe e do remate de fora.', t: ['Entre linhas', 'Remata de fora'], w: { pass: 1.6, shot: 1.4, speed: 0.6 }, ins: { shoot: 1, ady: -14 } }
+    { k: 'mo', n: 'Médio Ofensivo', d: 'Joga atrás dos avançados, à procura do último passe e do remate de fora.', t: ['Entre linhas', 'Remata de fora'], w: { pass: 1.6, shot: 1.4, speed: 0.6 }, ins: { shoot: 1, ady: -11 } }
   ],
   MW: [
     { k: 'ma', n: 'Médio Ala', d: 'Faz a ala toda: ajuda o lateral e sobe com a bola.', t: ['Ataca e defende', 'Equilibrado'], w: { speed: 1.2, pass: 1.2, defense: 0.8 }, ins: {} },
-    { k: 'ext', n: 'Extremo', d: 'Fica aberto e alto, ganha a linha e cruza para a área.', t: ['Junto à linha', 'Desmarca-se nas costas'], w: { speed: 2, pass: 1.2, shot: 0.5 }, ins: { run: 1, ady: -20, adx: 4 } },
-    { k: 'ai', n: 'Ala Invertido', d: 'Parte da ala para dentro, à procura do remate com o pé contrário.', t: ['Corta para dentro', 'Remata muito'], w: { shot: 1.6, speed: 1.2, pass: 0.8 }, ins: { shoot: 1, ady: -14, adx: -10 } }
+    { k: 'ext', n: 'Extremo', d: 'Fica aberto e alto, ganha a linha e cruza para a área.', t: ['Junto à linha', 'Desmarca-se nas costas'], w: { speed: 2, pass: 1.2, shot: 0.5 }, ins: { run: 1, ady: -11 } },
+    { k: 'ai', n: 'Ala Invertido', d: 'Parte da ala para dentro, à procura do remate com o pé contrário.', t: ['Corta para dentro', 'Remata muito'], w: { shot: 1.6, speed: 1.2, pass: 0.8 }, ins: { shoot: 1, ady: -11, adx: -18 } }
   ],
   A: [
     { k: 'pl', n: 'Ponta de Lança', d: 'Vive na área e remata sempre que pode.', t: ['Na área', 'Remata muito'], w: { shot: 2.4, speed: 0.8 }, ins: { shoot: 1 } },
-    { k: 'ar', n: 'Avançado Recuado', d: 'Baixa para receber, segura a bola e lança os colegas.', t: ['Baixa para receber', 'Dá jogo'], w: { pass: 1.6, shot: 1.2 }, ins: { ady: 12 } },
-    { k: 'am', n: 'Avançado Móvel', d: 'Foge para as alas e ataca o espaço nas costas da defesa.', t: ['Cai nas alas', 'Ataca o espaço'], w: { speed: 2, shot: 1.2 }, ins: { run: 1, adx: 10, ady: -4 } }
+    { k: 'ar', n: 'Avançado Recuado', d: 'Baixa para receber, segura a bola e lança os colegas.', t: ['Baixa para receber', 'Dá jogo'], w: { pass: 1.6, shot: 1.2 }, ins: { ady: 11 } },
+    { k: 'am', n: 'Avançado Móvel', d: 'Foge para as alas e ataca o espaço nas costas da defesa.', t: ['Cai nas alas', 'Ataca o espaço'], w: { speed: 2, shot: 1.2 }, ins: { run: 1, adx: 18 } }
   ]
 };
 const ROLE_BY_KEY = Object.fromEntries(Object.values(ROLES).flat().map(r => [r.k, r]));

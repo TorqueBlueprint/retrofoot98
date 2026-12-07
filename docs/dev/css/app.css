@@ -782,3 +782,8 @@ button.sb-p { font: inherit; color: inherit; border: 1px solid transparent; text
 .forms { display: flex; gap: 3px; }
 .fr { width: 20px; height: 20px; display: inline-grid; place-items: center; font-size: 11px; font-weight: 800; border-radius: 3px; color: #fff; }
 .fr-V { background: #2f7d3a; } .fr-E { background: #8a7a2a; } .fr-D { background: #9a3b2e; }
+
+/* V16: tactic grid slots */
+.pitch-board .slot-ball { position: absolute; transform: translate(-50%, -50%); width: 26px; height: 26px; border-radius: 50%; border: 2px dashed rgba(190, 255, 190, 0.85); background: rgba(80, 200, 120, 0.25); cursor: pointer; padding: 0; z-index: 2; }
+.pitch-board .slot-ball::after { content: '+'; color: #dfffe6; font-weight: 800; font-size: 14px; line-height: 22px; }
+@media (hover: hover) and (pointer: fine) { .pitch-board .slot-ball:hover { background: rgba(80, 200, 120, 0.55); } }
