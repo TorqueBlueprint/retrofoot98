@@ -270,7 +270,7 @@ function bladeTexture(renderer) {
 }
 /** Grass material: mowing stripes that flip with the viewing side (like on TV) + blade detail up close. */
 function grassMaterial(map, blades, opts = {}) {
-  const m = new THREE.MeshStandardMaterial({ map, color: opts.color ?? 0xffffff, roughness: 0.92 });
+  const m = new THREE.MeshStandardMaterial({ map, color: opts.color ?? 0xffffff, roughness: 1, metalness: 0, envMapIntensity: 0.6 });
   m.onBeforeCompile = sh => {
     sh.uniforms.bladeMap = { value: blades };
     sh.vertexShader = 'varying vec3 vWPos;\n' + sh.vertexShader.replace('#include <worldpos_vertex>', '#include <worldpos_vertex>\n  vWPos = (modelMatrix * vec4(transformed, 1.0)).xyz;');
@@ -291,10 +291,12 @@ function grassMaterial(map, blades, opts = {}) {
         float det = texture2D(bladeMap, vWPos.xz * 0.55).r;
         float near = 1.0 - smoothstep(18.0, 70.0, dist);
         float detail = 1.0 + (det - 0.5) * mix(0.18, 0.55, near);
-        diffuseColor.rgb = mix(c * stripe * detail, c, isLine);
+        // V16: a deeper, less glaring green (the owner found the pitch too bright)
+        vec3 g = c * stripe * detail * 0.8; g = mix(vec3(dot(g, vec3(0.299, 0.587, 0.114))), g, 0.9);
+        diffuseColor.rgb = mix(g, c * 0.92, isLine);
       }`);
   };
-  m.customProgramCacheKey = () => 'grass-v1';
+  m.customProgramCacheKey = () => 'grass-v2';
   return m;
 }
 function boardTexture(texts) {
@@ -355,13 +357,13 @@ function buildStadium(scene, renderer, opts) {
       fragmentShader: 'varying vec3 vP; void main(){ float h = clamp(vP.y, 0.0, 1.0); vec3 top = vec3(0.012, 0.02, 0.05), mid = vec3(0.05, 0.07, 0.12), glow = vec3(0.32, 0.27, 0.2); vec3 c = mix(glow, mid, smoothstep(0.0, 0.12, h)); c = mix(c, top, smoothstep(0.12, 0.6, h)); gl_FragColor = vec4(c, 1.0); }' });
     const dome = new THREE.Mesh(new THREE.SphereGeometry(420, 32, 16), skyMat); dome.renderOrder = -1; scene.add(dome);
   }
-  const hemi = new THREE.HemisphereLight(night ? 0xc4d4ff : 0xeef4ff, night ? 0x24331c : 0x2c3a22, night ? 0.75 : 1.05); scene.add(hemi);
+  const hemi = new THREE.HemisphereLight(night ? 0xc4d4ff : 0xeef4ff, night ? 0x24331c : 0x2c3a22, night ? 0.6 : 0.82); scene.add(hemi);
   if (night) {
     // fill light from the opposite stand: no side of the stadium falls into darkness
-    const fill = new THREE.DirectionalLight(0xe6ecff, 0.9); fill.position.set(-20, 55, 60); scene.add(fill);
+    const fill = new THREE.DirectionalLight(0xe6ecff, 0.7); fill.position.set(-20, 55, 60); scene.add(fill);
   }
   // key light (casts the sharp shadow): at night it stands for the main-stand floodlights
-  const sun = new THREE.DirectionalLight(night ? 0xf4f6ff : 0xfff1dc, night ? 2.1 : 1.9);
+  const sun = new THREE.DirectionalLight(night ? 0xf4f6ff : 0xfff1dc, night ? 1.75 : 1.6);
   // V16: by day a low late-afternoon sun from behind the TV camera (left): long shadows away from the viewer and the
   // main stand's shadow lying across the near part of the pitch, like a real broadcast
   sun.position.set(night ? 18 : -48, night ? 70 : 52, night ? -48 : -78); sun.castShadow = true;
@@ -469,7 +471,7 @@ function buildStadium(scene, renderer, opts) {
         if (!o.isMesh) return;
         const n = o.material?.name || '';
         o.receiveShadow = true;
-        o.castShadow = /Roof|Steps|Facade|Concrete|Metal|Steel|Plaster|Brick|Tree/.test(n) && !/Ground|Asphalt|Gravel/.test(n);
+        o.castShadow = false;   // V16: the stands no longer throw a big shadow across the pitch (the owner preferred a clean picture)
         if (/RoofLight/.test(n)) {
           // the light strip under the roof: blazing at night, plain grey by day
           o.material = new THREE.MeshBasicMaterial({ color: night ? new THREE.Color(1.15, 1.13, 1.08) : new THREE.Color(0.85, 0.86, 0.9) });
@@ -735,7 +737,7 @@ export function createStadium3D(container, opts = {}) {
   renderer.shadowMap.enabled = true; renderer.shadowMap.type = gfx === 'baixa' ? THREE.PCFShadowMap : THREE.PCFSoftShadowMap;
   // phones drop the GPU context when the app goes to the background: fall back instead of a black picture
   renderer.domElement.addEventListener('webglcontextlost', ev => { ev.preventDefault(); if (st?.alive) opts.onContextLost?.(); });
-  renderer.toneMapping = THREE.ACESFilmicToneMapping; renderer.toneMappingExposure = opts.night ? 1.12 : 1.05;
+  renderer.toneMapping = THREE.ACESFilmicToneMapping; renderer.toneMappingExposure = opts.night ? 0.98 : 0.95;   // V16: a little less glare on the grass
   renderer.domElement.className = 'rf3d-canvas';
   container.appendChild(renderer.domElement);
   const scene = new THREE.Scene();

@@ -41,35 +41,28 @@ function boardSpots(t, d) {
   return out;
 }
 
-// ---------------------------------------------------------------- squad and eleven
+// ---------------------------------------------------------------- squad (the eleven is chosen in Tática)
+function squadTable(t, d, pickable) {
+  const rows = sortSquad(t.players).map(p => {
+    const xi = d.lineup.includes(p.id);
+    const cond = p.fitness ?? 100;
+    const state = p.injury > 0 ? `<span class="tag red">lesão ${p.injury}j</span>` : p.loan ? `<span class="tag">emprestado</span>` : p.listPrice ? `<span class="tag amber">à venda</span>` : '';
+    return `<tr class="${pickable ? 'clickable' : ''} ${xi ? 'mine' : ''} ${pickable && d.sel === p.id ? 'sel' : ''}" ${pickable ? `data-act="pick" data-id="${p.id}"` : ''}><td>${xi ? '<b class="amber">11</b>' : ''}</td><td>${playerCell(p, t.captainId === p.id ? ' · capitão' : t.viceId === p.id ? ' · subcapitão' : '')}</td><td>${posChip(p)}</td><td class="num"><b>${p.skill}</b></td><td class="num cond ${cond < 80 ? 'low' : ''}">${cond}%</td><td class="num">${num(valueOf(p))}</td><td class="num">${p.contract ?? '—'}</td><td>${state}</td></tr>`;
+  }).join('');
+  return `<div class="table-wrap"><table><thead><tr><th></th><th>Jogador</th><th>Pos.</th><th class="num">Força</th><th class="num">Condição</th><th class="num">Valor</th><th class="num">Contrato</th><th></th></tr></thead><tbody>${rows}</tbody></table></div>`;
+}
 register('plantel', {
-  label: 'Plantel e onze', title: 'Plantel',
+  label: 'Plantel', title: 'Plantel',
   render() {
     const t = myClub(); if (!t) return empty('Escolhe um clube primeiro.');
-    const d = draft(), lock = locked(), x = ext(), issue = lineupIssue(t, d);
-    const spots = boardSpots(t, d);
-    const board = `<div class="pitch-board" role="group" aria-label="Onze titular"><div class="box top"></div><div class="box bottom"></div><div class="circle"></div>${spots.map(({ p, x: px, y }) => `<button class="dot ${p.pos} ${d.sel === p.id ? 'sel' : ''} ${(p.fitness ?? 100) < 80 ? 'tired' : ''}" style="left:${px}%;top:${y}%" data-act="pick" data-id="${p.id}" title="${esc(p.name)} · força ${p.skill}"><i>${p.skill}</i><span>${esc(p.name.split(' ').slice(-1)[0])}</span></button>`).join('')}</div>`;
-    const rows = sortSquad(t.players).map(p => {
-      const xi = d.lineup.includes(p.id);
-      const cond = p.fitness ?? 100;
-      const state = p.injury > 0 ? `<span class="tag red">lesão ${p.injury}j</span>` : p.loan ? `<span class="tag">emprestado</span>` : p.listPrice ? `<span class="tag amber">à venda</span>` : '';
-      return `<tr class="clickable ${xi ? 'mine' : ''} ${d.sel === p.id ? 'sel' : ''}" data-act="pick" data-id="${p.id}"><td>${xi ? '<b class="amber">11</b>' : ''}</td><td>${playerCell(p, t.captainId === p.id ? ' · capitão' : t.viceId === p.id ? ' · subcapitão' : '')}</td><td>${posChip(p)}</td><td class="num"><b>${p.skill}</b></td><td class="num cond ${cond < 80 ? 'low' : ''}">${cond}%</td><td class="num">${num(valueOf(p))}</td><td class="num">${p.contract ?? '—'}</td><td>${state}</td></tr>`;
-    }).join('');
-    const opts = (list, v) => list.map(o => `<option ${o === v ? 'selected' : ''}>${o}</option>`).join('');
+    const d = draft(), lock = locked(), x = ext();
     const lead = x.leadership || {}, capOpts = sel => t.players.map(p => `<option value="${p.id}" ${sel === p.id ? 'selected' : ''}>${esc(p.name)} · liderança ${lead[p.id] ?? '?'}</option>`).join('');
     const ph = x.physio || {}, injured = t.players.filter(p => p.injury > 0);
-    return head('Plantel e onze', 'Toca num titular no campo e depois noutro jogador para trocar. As alterações só contam depois de guardar.', `${d.dirty ? '<span class="tag amber">alterações por guardar</span>' : ''}<button class="btn" data-act="best-xi" ${lock ? 'disabled' : ''}>Melhor onze</button><button class="btn primary" data-act="save-squad" ${lock || issue ? 'disabled' : ''}>Guardar onze e tática</button>`) +
-      (lock ? '<div class="notice">Estás pronto para a jornada. Para mudar a equipa, carrega no botão em cima e volta a preparar.</div>' : '') +
-      (issue ? `<div class="notice red">${esc(issue)}</div>` : '') +
-      `<div class="board-wrap"><div>${board}
-        <div class="fields" style="margin-top:12px"><label class="field"><span>Formação</span><select data-change="sq-formation" ${lock ? 'disabled' : ''}>${opts(Object.keys(S.world.formations), d.formation)}</select></label>
-        <label class="field"><span>Mentalidade</span><select data-change="sq-mentality" ${lock ? 'disabled' : ''}>${opts(['Defender', 'Normal', 'Atacar'], d.mentality)}</select></label>
-        <label class="field"><span>Intensidade</span><select data-change="sq-intensity" ${lock ? 'disabled' : ''}>${opts(['Baixa', 'Normal', 'Alta'], d.intensity)}</select></label></div>
-        <p class="muted" style="margin-top:8px">Atacar sobe as linhas e arrisca mais; defender fecha espaços. Intensidade alta pressiona mais mas cansa.</p>
+    return head('Plantel', 'Todos os teus jogadores. O onze titular e a tática escolhem-se no ecrã Tática.', `<button class="btn primary" data-act="go" data-screen="tatica">Escolher o onze</button>`) +
+      `<div class="cols wide-left"><div>${panel(`Plantel · ${t.players.length} jogadores`, squadTable(t, d, false), '', true)}</div><div>
         ${panel('Capitães', `<div class="stack"><label class="field"><span>Capitão</span><select id="capSel" ${lock ? 'disabled' : ''}>${capOpts(t.captainId)}</select></label><label class="field"><span>Subcapitão</span><select id="viceSel" ${lock ? 'disabled' : ''}>${capOpts(t.viceId)}</select></label><button class="btn small" data-act="save-captains" ${lock ? 'disabled' : ''}>Guardar capitães</button></div>`)}
         ${panel('Departamento médico', `<p class="muted">Fisioterapia recupera a condição física de todo o plantel, uma vez por jornada.</p><button class="btn small" data-act="physio" data-kind="team" ${ph.done || lock ? 'disabled' : ''}>${ph.done ? 'Fisioterapia feita' : 'Fisioterapia · ' + money(ph.cost)}</button>${injured.map(p => `<div class="row between" style="margin-top:8px"><span>${esc(p.name)} · ${p.injury} jornada(s)</span><button class="btn small ghost" data-act="physio" data-kind="treat" data-id="${p.id}" ${lock ? 'disabled' : ''}>Tratar · ${money(ph.treat?.[p.id])}</button></div>`).join('')}`)}
-      </div>
-      ${panel(`Plantel · ${t.players.length} jogadores`, `<div class="table-wrap"><table><thead><tr><th></th><th>Jogador</th><th>Pos.</th><th class="num">Força</th><th class="num">Condição</th><th class="num">Valor</th><th class="num">Contrato</th><th></th></tr></thead><tbody>${rows}</tbody></table></div>`, '', true)}</div>`;
+      </div></div>`;
   }
 });
 actions.pick = (el, e) => {
@@ -87,13 +80,9 @@ actions.pick = (el, e) => {
 };
 actions['best-xi'] = () => { const t = myClub(), d = draft(); d.lineup = bestEleven(t, d.formation); d.sel = null; d.dirty = true; emit('rerender'); };
 changes['sq-formation'] = el => { const t = myClub(), d = draft(); d.formation = el.value; d.lineup = bestEleven(t, d.formation); d.dirty = true; emit('rerender'); };
-changes['sq-mentality'] = el => { draft().mentality = el.value; draft().dirty = true; };
-changes['sq-intensity'] = el => { draft().intensity = el.value; draft().dirty = true; };
-actions['save-squad'] = async () => {
-  const d = draft();
-  const r = await run(() => post('tactics', { formation: d.formation, mentality: d.mentality, intensity: d.intensity, lineup: d.lineup }), 'Onze e tática guardados.');
-  if (r) { S.drafts.squad = null; }
-};
+changes['sq-mentality'] = el => { draft().mentality = el.value; draft().dirty = true; dirtyTag(); };
+changes['sq-intensity'] = el => { draft().intensity = el.value; draft().dirty = true; dirtyTag(); };
+actions['save-squad'] = () => actions['save-tactics']();
 actions['save-captains'] = () => run(() => post('captain', { captainId: document.getElementById('capSel').value, viceId: document.getElementById('viceSel').value }), 'Capitães guardados.');
 actions.physio = el => run(() => post('physio', { kind: el.dataset.kind, playerId: el.dataset.id }), r => el.dataset.kind === 'team' ? `Fisioterapia feita: +${r.result.gain}% de condição.` : r.result.injury ? `Faltam ${r.result.injury} jornada(s).` : 'Jogador recuperado!');
 
@@ -130,7 +119,8 @@ function arrowOf(v) {
 }
 function boardPlayers(t, d) {
   const ins = d.instructions;
-  return boardSpots(t, { lineup: t.lineup, formation: t.formation }).map(sp => {
+  const sq = draft();
+  return boardSpots(t, { lineup: sq.lineup, formation: sq.formation }).map(sp => {
     const v = ins[sp.p.id];
     return v && Number.isFinite(v.px) && Number.isFinite(v.py) && sp.p.pos !== 'G' ? { ...sp, x: v.px, y: v.py, moved: true } : sp;
   });
@@ -154,7 +144,8 @@ function applyPreset(key) {
   const t = myClub(), d = tacDraft();
   for (const v of Object.values(d.instructions)) { delete v.px; delete v.py; delete v.adx; delete v.ady; delete v.mx; delete v.my; }
   if (key === 'base') return;
-  for (const { p, x, y } of boardSpots(t, { lineup: t.lineup, formation: t.formation })) {
+  const sq = draft();
+  for (const { p, x, y } of boardSpots(t, { lineup: sq.lineup, formation: sq.formation })) {
     if (p.pos === 'G') continue;
     const v = (d.instructions[p.id] ||= {}), wide = x < 30 || x > 70, out = x < 50 ? -1 : 1;
     const set = (dx, dy, ax, ay) => { if (dx || dy) { v.px = clampN(x + dx, 7, 93); v.py = clampN(y + dy, 7, 84); } if (ax || ay) { v.adx = ax; v.ady = ay; } };
@@ -193,6 +184,7 @@ function arrowText(ax, ay) {
   return 'Com bola: ' + ([f, l].filter(Boolean).join(' e ') || 'fica quase no mesmo sítio') + '.';
 }
 function redrawArrows() {
+  tacDraft().dirty = true; dirtyTag();
   const box = document.getElementById('arrowBoard')?.parentElement; if (!box) return;
   const t = myClub(); box.outerHTML = arrowBoardHTML(t, tacDraft(), locked());
 }
@@ -245,44 +237,67 @@ document.addEventListener('pointerup', () => {
   redrawArrows();
 });
 const sel = (key, list, val, dis, labels) => `<select data-change="tac" data-key="${key}" ${dis ? 'disabled' : ''}>${list.map((v, i) => `<option value="${v}" ${v === val ? 'selected' : ''}>${labels ? labels[i] : v}</option>`).join('')}</select>`;
+const TAC_TABS = [['onze', 'Onze'], ['instrucoes', 'Instruções'], ['bolas', 'Bolas paradas'], ['planob', 'Plano B']];
+const isDirty = () => !!(S.drafts.squad?.dirty || S.drafts.tac?.dirty);
+function dirtyTag() { const el = document.getElementById('tacDirty'); if (el) el.hidden = !isDirty(); }
 register('tatica', {
   label: 'Tática', title: 'Tática',
   render() {
     const t = myClub(); if (!t) return empty('Escolhe um clube primeiro.');
-    const d = tacDraft(), lock = locked(), x = d.tactics, pb = d.planB, ps = pb.set;
-    const xi = t.lineup.map(id => t.players.find(p => p.id === id)).filter(Boolean);
-    const taker = (k, label, stat) => `<label class="field"><span>${label}</span><select data-change="tac" data-key="setp.${k}" ${lock ? 'disabled' : ''}><option value="">Automático</option>${xi.filter(p => p.pos !== 'G').map(p => `<option value="${p.id}" ${x.setp?.[k] === p.id ? 'selected' : ''}>${esc(p.name)} · ${stat === 'shot' ? 'remate' : 'passe'} ${p.stats?.[stat] ?? '?'}</option>`).join('')}</select></label>`;
-    const team = Object.entries({ line: 'Linha defensiva', tempo: 'Ritmo', width: 'Largura', pass: 'Estilo de passe' }).map(([k, l]) => `<label class="field"><span>${l}</span>${sel('tactics.' + k, T_OPTS[k], x[k] || (k === 'pass' ? 'Misto' : 'Normal'), lock)}</label><p class="muted">${T_HELP[k]}</p>`).join('') +
-      `<label class="check"><input type="checkbox" data-change="tac" data-key="tactics.trap" ${x.trap ? 'checked' : ''} ${lock ? 'disabled' : ''}> Armadilha de fora de jogo</label><p class="muted">A defesa sobe toda ao mesmo tempo. Apanha muitos foras de jogo, mas quando falha o avançado fica isolado.</p>`;
-    const setp = `<div class="stack">${taker('corner', 'Cantos', 'pass')}${taker('fk', 'Livres', 'pass')}${taker('pen', 'Penáltis', 'shot')}<label class="check"><input type="checkbox" data-change="tac" data-key="tactics.cornerCB" ${x.cornerCB ? 'checked' : ''} ${lock ? 'disabled' : ''}> Centrais sobem à área nos cantos</label></div>`;
-    const plan = `<label class="check"><input type="checkbox" data-change="tac" data-key="planB.enabled" ${pb.enabled ? 'checked' : ''} ${lock ? 'disabled' : ''}> Ativar plano B</label><p class="muted">Muda a tática sozinho durante o jogo quando a condição se cumpre, mesmo que não estejas a ver.</p>
+    const sq = draft(), d = tacDraft(), lock = locked(), x = d.tactics, pb = d.planB, ps = pb.set, issue = lineupIssue(t, sq);
+    const tab = TAC_TABS.some(([k]) => k === S.params.tatica) ? S.params.tatica : 'onze';
+    const xi = sq.lineup.map(id => t.players.find(p => p.id === id)).filter(Boolean);
+    const opts = (list, v) => list.map(o => `<option ${o === v ? 'selected' : ''}>${o}</option>`).join('');
+    const bar = `<div class="tac-bar">
+      <label class="field"><span>Formação</span><select data-change="sq-formation" ${lock ? 'disabled' : ''}>${opts(Object.keys(S.world.formations), sq.formation)}</select></label>
+      <label class="field"><span>Mentalidade</span><select data-change="sq-mentality" ${lock ? 'disabled' : ''}>${opts(['Defender', 'Normal', 'Atacar'], sq.mentality)}</select></label>
+      <label class="field"><span>Intensidade</span><select data-change="sq-intensity" ${lock ? 'disabled' : ''}>${opts(['Baixa', 'Normal', 'Alta'], sq.intensity)}</select></label>
+      <div class="tac-bar-btns"><span class="tag amber" id="tacDirty" ${isDirty() ? '' : 'hidden'}>por guardar</span><button class="btn" data-act="best-xi" ${lock ? 'disabled' : ''}>Melhor onze</button><button class="btn ghost" data-act="tac-undo" ${lock ? 'disabled' : ''} title="Voltar à tática guardada">Anular</button><button class="btn primary" data-act="save-tactics" ${lock || issue ? 'disabled' : ''}>Guardar</button></div></div>`;
+    let body = '';
+    if (tab === 'onze') {
+      const spots = boardSpots(t, sq);
+      const board = `<div class="pitch-board" role="group" aria-label="Onze titular"><div class="box top"></div><div class="box bottom"></div><div class="circle"></div>${spots.map(({ p, x: px, y }) => `<button class="dot ${p.pos} ${sq.sel === p.id ? 'sel' : ''} ${(p.fitness ?? 100) < 80 ? 'tired' : ''}" style="left:${px}%;top:${y}%" data-act="pick" data-id="${p.id}" title="${esc(p.name)} · força ${p.skill}"><i>${p.skill}</i><span>${esc(p.name.split(' ').slice(-1)[0])}</span></button>`).join('')}</div>`;
+      body = `<div class="board-wrap"><div>${board}<p class="muted" style="margin-top:8px">Toca num titular e depois noutro jogador (no campo ou na lista) para trocar.</p></div>${panel(`Plantel · ${t.players.length} jogadores`, squadTable(t, sq, !lock), '', true)}</div>`;
+    } else if (tab === 'instrucoes') {
+      const team = Object.entries({ line: 'Linha defensiva', tempo: 'Ritmo', width: 'Largura', pass: 'Estilo de passe' }).map(([k, l]) => `<label class="field"><span>${l}</span>${sel('tactics.' + k, T_OPTS[k], x[k] || (k === 'pass' ? 'Misto' : 'Normal'), lock)}</label><p class="muted">${T_HELP[k]}</p>`).join('') +
+        `<label class="check"><input type="checkbox" data-change="tac" data-key="tactics.trap" ${x.trap ? 'checked' : ''} ${lock ? 'disabled' : ''}> Armadilha de fora de jogo</label><p class="muted">A defesa sobe toda ao mesmo tempo. Apanha muitos foras de jogo, mas quando falha o avançado fica isolado.</p>`;
+      const ins = d.instructions;
+      const rowSel = (pid, key, list, val) => `<select data-change="ins" data-id="${pid}" data-key="${key}" aria-label="${key}" ${lock ? 'disabled' : ''}>${list.map(([v, l]) => `<option value="${v}" ${String(val) === String(v) ? 'selected' : ''}>${l}</option>`).join('')}</select>`;
+      const players = `<div class="table-wrap"><table><thead><tr><th>Jogador</th><th>Pos.</th><th>Subir no ataque</th><th>Rematar</th><th>Fica atrás</th><th>Homem a homem</th></tr></thead><tbody>${xi.filter(p => p.pos !== 'G').map(p => { const v = ins[p.id] || {}; return `<tr><td>${esc(p.name)}</td><td>${posChip(p)}</td><td>${rowSel(p.id, 'run', [[-1, 'Menos'], [0, 'Normal'], [1, 'Mais']], v.run || 0)}</td><td>${rowSel(p.id, 'shoot', [[-1, 'Menos'], [0, 'Normal'], [1, 'Mais']], v.shoot || 0)}</td><td><input type="checkbox" data-change="ins" data-id="${p.id}" data-key="stay" ${v.stay ? 'checked' : ''} ${lock ? 'disabled' : ''}></td><td><input type="checkbox" data-change="ins" data-id="${p.id}" data-key="mark" ${v.mark ? 'checked' : ''} ${lock ? 'disabled' : ''}></td></tr>`; }).join('')}</tbody></table></div>`;
+      body = panel('Quadro tático', arrowBoardHTML(t, d, lock) + '<p class="muted" style="padding:0 14px 12px">Arrasta um jogador para o pores onde quiseres. Toca num jogador e arrasta a bolinha amarela (ou toca no campo) para desenhar a seta: é para onde ele vai quando a tua equipa tem a bola.</p>') +
+        `<div class="cols">${panel('Instruções de equipa', `<div class="stack">${team}</div>`)}${panel('Instruções por jogador', players + '<p class="muted" style="padding:10px 14px">Homem a homem: segue o avançado mais perigoso do adversário (máximo de 2 jogadores).</p>', '', true)}</div>`;
+    } else if (tab === 'bolas') {
+      const taker = (k, label, stat) => `<label class="field"><span>${label}</span><select data-change="tac" data-key="setp.${k}" ${lock ? 'disabled' : ''}><option value="">Automático</option>${xi.filter(p => p.pos !== 'G').map(p => `<option value="${p.id}" ${x.setp?.[k] === p.id ? 'selected' : ''}>${esc(p.name)} · ${stat === 'shot' ? 'remate' : 'passe'} ${p.stats?.[stat] ?? '?'}</option>`).join('')}</select></label>`;
+      body = panel('Bolas paradas', `<div class="stack">${taker('corner', 'Cantos', 'pass')}${taker('fk', 'Livres', 'pass')}${taker('pen', 'Penáltis', 'shot')}<label class="check"><input type="checkbox" data-change="tac" data-key="tactics.cornerCB" ${x.cornerCB ? 'checked' : ''} ${lock ? 'disabled' : ''}> Centrais sobem à área nos cantos</label></div>`);
+    } else {
+      body = panel('Plano B', `<label class="check"><input type="checkbox" data-change="tac" data-key="planB.enabled" ${pb.enabled ? 'checked' : ''} ${lock ? 'disabled' : ''}> Ativar plano B</label><p class="muted">Muda a tática sozinho durante o jogo quando a condição se cumpre, mesmo que não estejas a ver.</p>
       <div class="fields"><label class="field"><span>Quando</span>${sel('planB.when', ['losing', 'drawing', 'winning'], pb.when, lock, ['A perder', 'Empatado', 'A ganhar'])}</label><label class="field"><span>A partir do minuto</span><input type="number" min="20" max="85" value="${pb.minute || 60}" data-change="tac" data-key="planB.minute" ${lock ? 'disabled' : ''}></label>
       <label class="field"><span>Mentalidade</span>${sel('planB.set.m', ['Defender', 'Normal', 'Atacar'], ps.m || 'Atacar', lock)}</label><label class="field"><span>Intensidade</span>${sel('planB.set.i', ['Baixa', 'Normal', 'Alta'], ps.i || 'Alta', lock)}</label>
-      ${Object.entries({ line: 'Linha', tempo: 'Ritmo', width: 'Largura', pass: 'Passe' }).map(([k, l]) => `<label class="field"><span>${l}</span>${sel('planB.set.' + k, T_OPTS[k], ps[k] || 'Normal', lock)}</label>`).join('')}</div>`;
-    const ins = d.instructions;
-    const rowSel = (pid, key, list, val) => `<select data-change="ins" data-id="${pid}" data-key="${key}" aria-label="${key}" ${lock ? 'disabled' : ''}>${list.map(([v, l]) => `<option value="${v}" ${String(val) === String(v) ? 'selected' : ''}>${l}</option>`).join('')}</select>`;
-    const players = `<div class="table-wrap"><table><thead><tr><th>Jogador</th><th>Pos.</th><th>Subir no ataque</th><th>Rematar</th><th>Fica atrás</th><th>Homem a homem</th></tr></thead><tbody>${xi.filter(p => p.pos !== 'G').map(p => { const v = ins[p.id] || {}; return `<tr><td>${esc(p.name)}</td><td>${posChip(p)}</td><td>${rowSel(p.id, 'run', [[-1, 'Menos'], [0, 'Normal'], [1, 'Mais']], v.run || 0)}</td><td>${rowSel(p.id, 'shoot', [[-1, 'Menos'], [0, 'Normal'], [1, 'Mais']], v.shoot || 0)}</td><td><input type="checkbox" data-change="ins" data-id="${p.id}" data-key="stay" ${v.stay ? 'checked' : ''} ${lock ? 'disabled' : ''}></td><td><input type="checkbox" data-change="ins" data-id="${p.id}" data-key="mark" ${v.mark ? 'checked' : ''} ${lock ? 'disabled' : ''}></td></tr>`; }).join('')}</tbody></table></div>`;
-    return head('Tática', 'Instruções de equipa, por jogador, bolas paradas e plano B. A formação e a mentalidade estão no Plantel.', `<button class="btn primary" data-act="save-tactics" ${lock ? 'disabled' : ''}>Guardar tática</button>`) +
-      panel('Quadro tático', arrowBoardHTML(t, d, lock) + '<p class="muted" style="padding:0 14px 12px">Arrasta um jogador para o pores onde quiseres. Toca num jogador e arrasta a bolinha amarela (ou toca no campo) para desenhar a seta: é para onde ele vai quando a tua equipa tem a bola. Ou escolhe uma tática pronta. No fim carrega em Guardar tática.</p>') +
-      `<div class="cols">${panel('Instruções de equipa', `<div class="stack">${team}</div>`)}<div>${panel('Bolas paradas', setp)}${panel('Plano B', plan)}</div></div>` + panel('Instruções por jogador', players + '<p class="muted" style="padding:10px 14px">Homem a homem: segue o avançado mais perigoso do adversário (máximo de 2 jogadores).</p>', '', true);
+      ${Object.entries({ line: 'Linha', tempo: 'Ritmo', width: 'Largura', pass: 'Passe' }).map(([k, l]) => `<label class="field"><span>${l}</span>${sel('planB.set.' + k, T_OPTS[k], ps[k] || 'Normal', lock)}</label>`).join('')}</div>`);
+    }
+    return head('Tática', 'O onze, as instruções, as bolas paradas e o plano B, tudo num sítio. Só conta depois de carregar em Guardar.') +
+      (lock ? '<div class="notice">Estás pronto para a jornada. Para mudar a equipa, carrega no botão em cima e volta a preparar.</div>' : '') +
+      bar + (issue ? `<div class="notice red">${esc(issue)}</div>` : '') + tabs('tatica', TAC_TABS, tab) + body;
   }
 });
+actions['tac-undo'] = () => { S.drafts.squad = null; S.drafts.tac = null; emit('rerender'); toast('Voltaste à tática guardada.'); };
 changes.tac = el => {
-  const d = tacDraft(); const path = el.dataset.key.split('.');
+  const d = tacDraft(); d.dirty = true; dirtyTag(); const path = el.dataset.key.split('.');
   let o = d; for (const k of path.slice(0, -1)) o = (o[k] ||= {});
   const k = path.at(-1);
   o[k] = el.type === 'checkbox' ? el.checked : el.type === 'number' ? Number(el.value) : el.value;
   if (path[1] === 'setp' && !el.value) delete o[k];
 };
 changes.ins = el => {
-  const d = tacDraft(); const v = (d.instructions[el.dataset.id] ||= {}); const k = el.dataset.key;
+  const d = tacDraft(); d.dirty = true; dirtyTag(); const v = (d.instructions[el.dataset.id] ||= {}); const k = el.dataset.key;
   if (k === 'mark' && el.checked && Object.values(d.instructions).filter(x => x.mark).length >= 2) { el.checked = false; return toast('Máximo de 2 marcações homem a homem.'); }
   v[k] = el.type === 'checkbox' ? el.checked : Number(el.value);
 };
 actions['save-tactics'] = async () => {
-  const t = myClub(), d = tacDraft();
-  const r = await run(() => post('tactics', { formation: t.formation, mentality: t.mentality, intensity: t.intensity, lineup: t.lineup, tactics: d.tactics, instructions: d.instructions, planB: d.planB }), 'Tática guardada.');
-  if (r) S.drafts.tac = null;
+  const t = myClub(), sq = draft(), d = tacDraft();
+  const issue = lineupIssue(t, sq); if (issue) return toast(issue);
+  const r = await run(() => post('tactics', { formation: sq.formation, mentality: sq.mentality, intensity: sq.intensity, lineup: sq.lineup, tactics: d.tactics, instructions: d.instructions, planB: d.planB }), 'Onze e tática guardados.');
+  if (r) { S.drafts.squad = null; S.drafts.tac = null; }
 };
 
 // ---------------------------------------------------------------- training

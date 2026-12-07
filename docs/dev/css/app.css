@@ -630,3 +630,16 @@ html.immersive .caption { bottom: calc(60px + env(safe-area-inset-bottom, 0px));
 @keyframes rpBlink { 50% { opacity: 0.55; } }
 .stage:has(.replay-tag:not([hidden])) .imm-tools { visibility: hidden; }
 .replay-tag[hidden], .scorer-card[hidden] { display: none; }
+
+/* V16: tactics hub — header bar with the main choices and one Save */
+.tac-bar { position: sticky; top: 0; z-index: 8; display: flex; flex-wrap: wrap; align-items: flex-end; gap: 10px; padding: 10px 12px; margin-bottom: 10px; background: var(--panel, #13203a); border: 1px solid var(--line, #2a3a52); border-radius: 8px; box-shadow: 0 6px 14px rgba(0, 0, 0, 0.25); }
+.tac-bar .field { margin: 0; min-width: 120px; flex: 1 1 120px; }
+.tac-bar-btns { display: flex; gap: 6px; align-items: center; margin-left: auto; flex-wrap: wrap; }
+@media (max-width: 700px) {
+  .tac-bar { top: 0; padding: 8px; gap: 6px; }
+  .tac-bar .field { min-width: 0; flex: 1 1 30%; }
+  .tac-bar .field span { font-size: 11px; }
+  .tac-bar-btns { width: 100%; margin-left: 0; }
+  .tac-bar-btns .btn { flex: 1; }
+}
+[hidden] { display: none !important; }
