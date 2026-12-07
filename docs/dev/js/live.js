@@ -55,6 +55,7 @@ register('jogo', {
           <div id="stageOverlay"></div>
         </div>
         <div class="stage-tools">${speedSlider(true)}${prefView() === '3d' ? `<div class="seg" id="camSeg">${cams.map(([k, l]) => `<button class="${cam === k ? 'on' : ''}" data-act="cam" data-cam="${k}">${l}</button>`).join('')}</div>` : ''}${prefView() === '3d' ? `<button class="btn small ghost" data-act="radar" title="Mostrar ou esconder o radar">Radar</button>` : ''}<div class="seg">${[['3d', '3D'], ['2d', '2D']].map(([k, l]) => `<button class="${prefView() === k ? 'on' : ''}" data-act="live-view" data-v="${k}">${l}</button>`).join('')}</div></div>
+        <div class="squad-bar" id="squadBar">${squadBarHTML(m)}</div>
         <div class="ticker"><span class="dotlive"></span><span id="ticker">${esc(home.name)} – ${esc(away.name)} · ${m.cup ? esc(S.world.live.cupStage || 'Taça') : `${m.division}.ª Divisão`}${m.derby ? ' · dérbi' : ''}</span></div>
         ${liveTabsHTML(m)}
       </div>
@@ -188,6 +189,7 @@ function playersHTML(m) {
     const a = ahead.filter(e => e.playerId === id);
     return { g: r.g - a.filter(e => e.type === 'goal' && e.scorerId !== null).length, sh: r.sh - a.filter(e => ['goal', 'shot', 'penalty-miss'].includes(e.type)).length };
   };
+  const rts = shownRatings(m);
   const team = side => {
     const t = club(m[side]); if (!t) return '';
     const ids = [...(m.lineups?.[side] || [])];
@@ -202,11 +204,50 @@ function playersHTML(m) {
       const cards = `${yc ? '<i class="card-y" title="Amarelo"></i>' : ''}${off.has(p.id) ? '<i class="card-r" title="Vermelho"></i>' : ''}`;
       const state = off.has(p.id) ? '<span class="tag red">expulso</span>' : outs.has(p.id) ? '<span class="tag">saiu</span>' : hurt.has(p.id) ? '<span class="tag red">lesionado</span>' : '';
       const lvl = cond < 60 ? 'low' : cond < 80 ? 'mid' : '';
-      return `<tr class="${outs.has(p.id) || off.has(p.id) ? 'gone' : ''}"><td>${posChip(p)}</td><td class="nm">${esc(p.name)} ${state}</td><td class="num c-force">${p.skill}</td><td class="cond-cell"><span class="cbar ${lvl}"><i style="width:${Math.max(0, Math.min(100, cond))}%"></i></span><b>${cond}%</b></td><td class="num">${goals || ''}</td><td class="num">${shots || ''}</td><td class="cards">${cards}</td></tr>`;
+      return `<tr class="${outs.has(p.id) || off.has(p.id) ? 'gone' : ''}"><td>${posChip(p)}</td><td class="nm">${esc(p.name)} ${state}</td><td class="num c-force">${p.skill}</td><td class="cond-cell"><span class="cbar ${lvl}"><i style="width:${Math.max(0, Math.min(100, cond))}%"></i></span><b>${cond}%</b></td><td class="num">${goals || ''}</td><td class="num">${shots || ''}</td><td class="cards">${cards}</td><td class="num"><span class="sb-rt ${(rts[p.id] ?? 64) >= 80 ? 'top' : (rts[p.id] ?? 64) >= 70 ? 'good' : (rts[p.id] ?? 64) < 60 ? 'bad' : ''}">${((rts[p.id] ?? 64) / 10).toFixed(1)}</span></td></tr>`;
     }).join('');
-    return `<div class="lp-team"><h5>${crest(t, 's')} ${esc(t.name)}</h5><div class="table-wrap"><table class="lp"><thead><tr><th>Pos.</th><th>Jogador</th><th class="num c-force" title="Força">Força</th><th>Cansaço</th><th class="num" title="Golos">G</th><th class="num" title="Remates">Rem.</th><th>Cartões</th></tr></thead><tbody>${rows}</tbody></table></div></div>`;
+    return `<div class="lp-team"><h5>${crest(t, 's')} ${esc(t.name)}</h5><div class="table-wrap"><table class="lp"><thead><tr><th>Pos.</th><th>Jogador</th><th class="num c-force" title="Força">Força</th><th>Cansaço</th><th class="num" title="Golos">G</th><th class="num" title="Remates">Rem.</th><th>Cartões</th><th class="num" title="Nota do jogo">Nota</th></tr></thead><tbody>${rows}</tbody></table></div></div>`;
   };
   return `<div class="lp-wrap">${team('home')}${team('away')}</div><p class="muted" style="padding:6px 14px 12px">A barra mostra a condição física: cheia é fresco, vermelha é muito cansado.</p>`;
+}
+// V16: the squad bar under the pitch — your XI with condition and a live match rating (FM style)
+function shownRatings(m) {
+  const rt = { ...(m.rt || {}) };
+  const vis = new Set(visibleEvents(m));
+  const conc = side => (m.lineups?.[side] || []).map(id => club(m[side])?.players.find(p => p.id === id)).filter(Boolean);
+  for (const e of m.events || []) {
+    if (vis.has(e)) continue; // not on the pitch yet: take its effect off so nothing is spoiled
+    const add = (id, d) => { if (id && rt[id] !== undefined) rt[id] -= d; };
+    if (e.type === 'goal') {
+      add(e.scorerId, 10); add(e.assistId, 5);
+      for (const p of conc(e.side === 'home' ? 'away' : 'home')) add(p.id, p.pos === 'G' ? -3 : p.pos === 'D' ? -1 : 0);
+    } else if (e.type === 'card') add(e.playerId, -3);
+    else if (e.type === 'red') add(e.playerId, -15);
+    else if (e.type === 'penalty-miss') add(e.playerId, -6);
+  }
+  return rt;
+}
+function squadBarHTML(m) {
+  const side = sideOf(m) || 'home', t = club(m[side]); if (!t) return '';
+  const ev = visibleEvents(m), off = new Set(m.sentOff || []), outs = new Set(m.subbedOut || []);
+  const ros = L.view?.roster?.() || [], numOf = id => ros.find(r => r.id === id)?.n;
+  const rt = shownRatings(m), order = { G: 0, D: 1, M: 2, A: 3 };
+  const ids = (m.lineups?.[side] || []).filter(id => !outs.has(id));
+  const ps = ids.map(id => t.players.find(p => p.id === id)).filter(Boolean).sort((a, b) => order[a.pos] - order[b.pos]);
+  const chips = ps.map(p => {
+    const cond = m.condition?.[p.id] ?? p.fitness ?? 100, r = rt[p.id] ?? 64, lvl = cond < 60 ? 'low' : cond < 80 ? 'mid' : '';
+    const g = ev.filter(e => e.type === 'goal' && e.scorerId === p.id).length, a = ev.filter(e => e.type === 'goal' && e.assistId === p.id).length;
+    const yc = ev.some(e => e.type === 'card' && e.playerId === p.id), red = off.has(p.id) || ev.some(e => e.type === 'red' && e.playerId === p.id);
+    const icons = `${'<i class="sb-goal" title="Golo"></i>'.repeat(g)}${a ? `<i class="sb-ast" title="Assistência">A${a > 1 ? a : ''}</i>` : ''}${yc && !red ? '<i class="card-y" title="Amarelo"></i>' : ''}${red ? '<i class="card-r" title="Vermelho"></i>' : ''}`;
+    const nm = p.name.split(' ').slice(-1)[0], n = numOf(p.id);
+    const cls = r >= 80 ? 'top' : r >= 70 ? 'good' : r < 60 ? 'bad' : '';
+    return `<div class="sb-p ${red ? 'gone' : ''}" title="${esc(p.name)} · condição ${cond}% · nota ${(r / 10).toFixed(1)}">${posChip(p)}<span class="sb-nm">${n ? `<b>${n}</b> ` : ''}${esc(nm)}</span><span class="sb-ic">${icons}</span><span class="cbar ${lvl}"><i style="width:${Math.max(0, Math.min(100, cond))}%"></i></span><span class="sb-rt ${cls}">${(r / 10).toFixed(1)}</span></div>`;
+  }).join('');
+  return `<div class="sb-head">${crest(t, 's')}<span>${esc(shortName(t))}</span></div><div class="sb-list">${chips}</div>`;
+}
+function patchSquadBar(m) {
+  const el = document.getElementById('squadBar'); if (!el) return;
+  const html = squadBarHTML(m); if (el.dataset.html !== html) { el.innerHTML = html; el.dataset.html = html; }
 }
 function visibleEvents(m) {
   const ev = m.events || [];
@@ -458,6 +499,7 @@ function onFrame(f) {
   }
   if (L.kind === '3d') drawMarks(); else { const pm = document.getElementById('pMarks'); if (pm && pm.innerHTML) pm.innerHTML = ''; }
   if (running) refreshEvents(m);
+  if ((L.sbTick = (L.sbTick || 0) + 1) % 12 === 0) patchSquadBar(m);
   if (L.kind === '3d' && (L.radarTick = (L.radarTick || 0) + 1) % 2 === 0) drawRadar();
 }
 // V14.4: over the 3D players — the name (and yellow card, if booked) of the players you click

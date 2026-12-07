@@ -586,3 +586,24 @@ table.lp .cards { white-space: nowrap; } table.lp .cards i { margin-right: 3px; 
 .caption.goal { animation: capflash 0.36s steps(2) 8; letter-spacing: 0.04em; }
 @keyframes capflash { 50% { background: #111; color: #fff; } }
 html.immersive .caption { bottom: calc(60px + env(safe-area-inset-bottom, 0px)); }
+
+/* V16: squad bar under the pitch (your XI, condition and match rating) */
+.squad-bar { display: flex; align-items: stretch; gap: 6px; margin-top: 8px; background: rgba(9, 16, 28, 0.85); border: 1px solid var(--line, #2a3a52); border-radius: 6px; padding: 6px; }
+.sb-head { display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 2px; font-size: 11px; min-width: 52px; text-align: center; }
+.sb-list { display: flex; gap: 4px; overflow-x: auto; overscroll-behavior: contain; scrollbar-width: thin; flex: 1; }
+.sb-p { flex: 0 0 auto; display: grid; grid-template-columns: auto 1fr auto; grid-template-areas: "pos nm rt" "bar bar ic"; align-items: center; gap: 2px 4px; min-width: 92px; padding: 4px 5px; border-radius: 4px; background: rgba(255, 255, 255, 0.05); font-size: 12px; }
+.sb-p .pos { grid-area: pos; }
+.sb-p .sb-nm { grid-area: nm; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 86px; }
+.sb-p .sb-nm b { color: var(--muted, #9fb0c8); font-weight: 600; }
+.sb-p .sb-rt { grid-area: rt; }
+.sb-p .cbar { grid-area: bar; width: 100%; }
+.sb-p .sb-ic { grid-area: ic; display: flex; gap: 2px; align-items: center; min-height: 12px; }
+.sb-p.gone { opacity: 0.45; }
+.sb-rt { display: inline-block; min-width: 30px; text-align: center; font-weight: 700; font-variant-numeric: tabular-nums; padding: 1px 4px; border-radius: 3px; background: #3a4a62; color: #fff; font-size: 12px; }
+.sb-rt.good { background: #2f7d3a; }
+.sb-rt.top { background: #e0b020; color: #111; }
+.sb-rt.bad { background: #9a3b2e; }
+.sb-goal { width: 10px; height: 10px; border-radius: 50%; background: radial-gradient(circle at 35% 35%, #fff 0 40%, #222 41% 55%, #fff 56%); display: inline-block; }
+.sb-ast { font-style: normal; font-size: 9px; font-weight: 700; background: #2c6fb3; color: #fff; border-radius: 2px; padding: 0 2px; line-height: 12px; }
+@media (max-width: 700px) { .sb-head { display: none; } .sb-p { min-width: 84px; font-size: 11px; } }
+@media (min-width: 701px) { .sb-head { display: none; } .sb-list { flex-wrap: wrap; overflow: visible; } .sb-p { flex: 1 1 128px; } .sb-p .sb-nm { max-width: none; } .sb-p .pos { font-size: 10px; padding: 1px 4px; } }
