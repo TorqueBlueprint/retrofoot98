@@ -3320,7 +3320,7 @@ function runTick(w, m, now) {
       add(m, 'injury', `Lesão de ${hurt.name}. É possível substituí-lo.`, side, hurt);
       if (memberTeam(w, m[side]) && m.substitutions[side] < 3 && !w.quick) {
         m.phase = 'injury'; m.pausedSide = side; m.pauseDeadline = now + Math.max(500, Number(process.env.MATCH_INJURY_WAIT_MS || 30000)); flushSubs(w, m);
-      } else if (!memberTeam(w, m[side]) || w.quick) botReplace(w, m, side, pid);
+      } else if (!memberTeam(w, m[side]) || w.quick) { if (!botReplace(w, m, side, pid)) autoInjurySub(w, m, side); }
     }
   }
   // AI coaching for clubs without a human coach
@@ -3378,6 +3378,21 @@ function penaltyShootout(w, m) {
   m.pens = pens;
   const winner = core.club(w, pens.home > pens.away ? m.home : m.away);
   add(m, 'whistle', `Desempate por penáltis: ${pens.home}–${pens.away}. Passa o ${winner.name}!`);
+}
+
+function autoInjurySub(w, m, side) {
+  if (m.substitutions[side] >= 3) return false;
+  const t = clubForSide(w, m, side), lineup = m.lineups[side];
+  const outId = (m.injured || []).find(id => lineup.includes(id) && !m.eng?.players.find(p => p.id === id)?.off);
+  if (!outId || (m.pendingSubs || []).some(x => x.outId === outId)) return false;
+  const out = t.players.find(p => p.id === outId);
+  const free = t.players.filter(p => !lineup.includes(p.id) && !(p.injury > 0) && !(m.subbedOut || []).includes(p.id) && !(m.pendingSubs || []).some(x => x.inId === p.id));
+  const keeperOk = p => out.pos === 'G' || p.pos !== 'G';   // a keeper only comes on for a keeper
+  const pick = free.filter(p => p.pos === out.pos).sort((a, b) => b.skill - a.skill)[0] || free.filter(keeperOk).sort((a, b) => b.skill - a.skill)[0];
+  if (!pick) return false;
+  doSub(w, m, side, outId, pick.id);
+  if (pick.pos !== out.pos) add(m, 'tactics', `${pick.name} entra fora da posição para o lugar de ${out.name}.`, side, pick);
+  return true;
 }
 
 function botReplace(w, m, side, outId) {
@@ -3479,13 +3494,17 @@ function tacticalChange(w, m, side, { mentality, intensity, line, tempo, width, 
   add(m, 'tactics', `Alteração tática: ${mentality.toLowerCase()}, intensidade ${intensity.toLowerCase()}${extra.tempo ? ', ritmo ' + extra.tempo.toLowerCase() : ''}${extra.line ? ', linha ' + extra.line.toLowerCase() : ''}.`, side);
 }
 
-function handlePauses(m, now) {
+function handlePauses(m, now, w) {
   if (m.phase === 'halftime') {
     if (m.halfDeadline && now >= m.halfDeadline) { m.phase = 'second'; m.halfDeadline = null; if (m.eng) m.eng.wall = now; add(m, 'whistle', 'Começou a segunda parte (tempo limite).'); return true; }
     return false;
   }
   if (m.phase === 'injury') {
-    if (m.pauseDeadline && now >= m.pauseDeadline) { m.phase = m.eng?.half === 2 ? 'second' : 'first'; m.pauseDeadline = null; m.pausedSide = null; if (m.eng) m.eng.wall = now; add(m, 'whistle', 'A partida recomeçou após a assistência médica.'); return true; }
+    if (m.pauseDeadline && now >= m.pauseDeadline) {
+      // V16: the coach did not react in time — the injured player is replaced automatically
+      // (someone from the same position; if there is nobody, any fit substitute)
+      if (w && m.pausedSide) autoInjurySub(w, m, m.pausedSide);
+      m.phase = m.eng?.half === 2 ? 'second' : 'first'; m.pauseDeadline = null; m.pausedSide = null; if (m.eng) m.eng.wall = now; add(m, 'whistle', 'A partida recomeçou após a assistência médica.'); return true; }
     return false;
   }
   return null;
@@ -3495,7 +3514,7 @@ function handlePauses(m, now) {
 function stepMatch(w, m, now = Date.now()) {
   if (m.phase === 'finished') return false;
   ensureEliteState(w, m);
-  const paused = handlePauses(m, now);
+  const paused = handlePauses(m, now, w);
   if (paused !== null) return paused;
   // allow external clock jumps (tests set m.minute directly)
   const e = m.eng;
@@ -3520,7 +3539,7 @@ function tick(w, now = Date.now()) {
     if (hold && !w.live.skip) { if (m.eng) m.eng.wall = now; continue; }
     ensureEliteState(w, m);
     const e = m.eng;
-    const paused = handlePauses(m, now);
+    const paused = handlePauses(m, now, w);
     if (paused !== null) { e.wall = now; changed = paused || changed; continue; }
     const due = (now - (e.wall || now)) * rate + (e.acc || 0);
     let n = Math.floor(due); e.acc = due - n; e.wall = now;
@@ -3547,7 +3566,7 @@ function fastForward(w, now, budgetMs = 35) {
       ensureEliteState(w, m);
       if (m.phase === 'halftime' || m.phase === 'injury') {
         // no coach to wait for: the pause ends at once
-        if (handlePauses(m, Infinity) === false) { m.phase = m.phase === 'halftime' || m.eng?.half === 2 ? 'second' : 'first'; m.halfDeadline = null; m.pauseDeadline = null; m.pausedSide = null; }
+        if (handlePauses(m, Infinity, w) === false) { m.phase = m.phase === 'halftime' || m.eng?.half === 2 ? 'second' : 'first'; m.halfDeadline = null; m.pauseDeadline = null; m.pausedSide = null; }
       }
       for (let i = 0; i < 100 && (m.phase === 'first' || m.phase === 'second'); i++) runTick(w, m, now);
       if (m.eng) { m.eng.wall = now; m.eng.acc = 0; }

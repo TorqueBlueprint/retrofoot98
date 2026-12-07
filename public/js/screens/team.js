@@ -72,6 +72,14 @@ register('plantel', {
       </div></div>`;
   }
 });
+// V16: the tactic (spot on the grid, arrow, role) belongs to the place in the team, so it follows whoever takes that place.
+// Without this the newcomer stood on the formation spot while the old spot stayed "taken", and two players overlapped.
+function moveIns(outId, inId, swap) {
+  const d = tacDraft(), ins = d.instructions, a = ins[outId], b = ins[inId];
+  if (swap) { if (a) ins[inId] = a; else delete ins[inId]; if (b) ins[outId] = b; else delete ins[outId]; }
+  else { if (a) ins[inId] = a; else delete ins[inId]; delete ins[outId]; }
+  if (a || b) d.dirty = true;
+}
 actions.pick = (el, e) => {
   if (e.target.closest('[data-act=player]') && !el.classList.contains('dot')) return; // the name opens the profile
   const t = myClub(), d = draft(); if (!t || locked()) return;
@@ -79,9 +87,9 @@ actions.pick = (el, e) => {
   if (!d.sel) { d.sel = id; return emit('rerender'); }
   if (d.sel === id) { d.sel = null; return emit('rerender'); }
   const selIn = d.lineup.includes(d.sel);
-  if (selIn && !inXI) d.lineup[d.lineup.indexOf(d.sel)] = id;
-  else if (!selIn && inXI) d.lineup[d.lineup.indexOf(id)] = d.sel;
-  else if (selIn && inXI) { const a = d.lineup.indexOf(d.sel), b = d.lineup.indexOf(id); [d.lineup[a], d.lineup[b]] = [d.lineup[b], d.lineup[a]]; }
+  if (selIn && !inXI) { d.lineup[d.lineup.indexOf(d.sel)] = id; moveIns(d.sel, id); }
+  else if (!selIn && inXI) { d.lineup[d.lineup.indexOf(id)] = d.sel; moveIns(id, d.sel); }
+  else if (selIn && inXI) { const a = d.lineup.indexOf(d.sel), b = d.lineup.indexOf(id); [d.lineup[a], d.lineup[b]] = [d.lineup[b], d.lineup[a]]; moveIns(d.sel, id, true); }
   else { d.sel = id; return emit('rerender'); }
   d.sel = null; d.dirty = true; emit('rerender');
 };
@@ -373,7 +381,7 @@ changes['xi-pick'] = el => {
   const t = myClub(), d = draft(); if (!t || locked()) return;
   const out = el.dataset.id, inn = el.value; if (out === inn) return;
   const a = d.lineup.indexOf(out), b = d.lineup.indexOf(inn);
-  if (b >= 0) [d.lineup[a], d.lineup[b]] = [d.lineup[b], d.lineup[a]]; else d.lineup[a] = inn;
+  if (b >= 0) { [d.lineup[a], d.lineup[b]] = [d.lineup[b], d.lineup[a]]; moveIns(out, inn, true); } else { d.lineup[a] = inn; moveIns(out, inn); }
   d.sel = null; d.dirty = true; emit('rerender');
 };
 // V16: the Onze board in three views — where each player defends (Sem bola), where he goes when we have the ball (Com bola), or both
