@@ -636,10 +636,32 @@ html.immersive .caption { bottom: calc(60px + env(safe-area-inset-bottom, 0px));
 .tac-bar .field { margin: 0; min-width: 120px; flex: 1 1 120px; }
 .tac-bar-btns { display: flex; gap: 6px; align-items: center; margin-left: auto; flex-wrap: wrap; }
 @media (max-width: 700px) {
-  .tac-bar { top: 0; padding: 8px; gap: 6px; }
+  .tac-bar { position: static; padding: 8px; gap: 6px; }
   .tac-bar .field { min-width: 0; flex: 1 1 30%; }
   .tac-bar .field span { font-size: 11px; }
   .tac-bar-btns { width: 100%; margin-left: 0; }
   .tac-bar-btns .btn { flex: 1; }
 }
 [hidden] { display: none !important; }
+
+/* V16: eleven list beside the pitch */
+.xi-list { display: flex; flex-direction: column; gap: 4px; }
+.xi-row { display: grid; grid-template-columns: 58px minmax(0, 1fr) auto 64px 28px auto; align-items: center; gap: 8px; padding: 5px 8px; border-radius: 5px; background: rgba(255, 255, 255, 0.04); }
+.xi-row.sel { outline: 2px solid var(--amber, #f5b800); }
+.xi-slot { font-family: var(--head); font-weight: 800; font-size: 12px; text-align: center; padding: 3px 4px; border-radius: 3px; background: #3a4a62; color: #fff; }
+.xi-slot.pos-G { background: #e9c46a; color: #111; } .xi-slot.pos-D { background: #2a9d8f; } .xi-slot.pos-M { background: #3a7bd5; } .xi-slot.pos-A { background: #c0397a; }
+.xi-pick { min-width: 0; width: 100%; }
+.xi-sk { text-align: right; font-variant-numeric: tabular-nums; }
+.stars { display: inline-flex; gap: 1px; }
+.stars .st { width: 11px; height: 11px; display: inline-block; background: #4a5870; clip-path: polygon(50% 0, 61% 35%, 98% 35%, 68% 57%, 79% 91%, 50% 70%, 21% 91%, 32% 57%, 2% 35%, 39% 35%); }
+.stars .st.f { background: #f5b800; } .stars .st.h { background: linear-gradient(90deg, #f5b800 50%, #4a5870 50%); }
+.xi-h { margin: 14px 0 6px; font-size: 13px; }
+.bench-chips { display: flex; flex-wrap: wrap; gap: 5px; }
+.bench-chip { display: inline-flex; align-items: center; gap: 5px; padding: 4px 7px; border-radius: 4px; border: 1px solid var(--line, #2a3a52); background: rgba(255, 255, 255, 0.04); color: inherit; font: inherit; font-size: 12px; cursor: pointer; min-height: 32px; }
+.bench-chip.sel { outline: 2px solid var(--amber, #f5b800); }
+.bench-chip .inj { color: #e5484d; font-style: normal; font-weight: 800; }
+@media (max-width: 700px) {
+  .xi-row { grid-template-columns: 52px minmax(0, 1fr) 28px; grid-template-areas: "slot pick sk" "stars bar bar"; row-gap: 4px; }
+  .xi-row .xi-slot { grid-area: slot; } .xi-row .xi-pick { grid-area: pick; } .xi-row .xi-sk { grid-area: sk; }
+  .xi-row .stars { grid-area: stars; justify-self: center; } .xi-row .cbar { grid-area: bar; width: 100%; } .xi-row .tag { display: none; }
+}

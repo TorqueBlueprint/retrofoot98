@@ -237,6 +237,46 @@ document.addEventListener('pointerup', () => {
   redrawArrows();
 });
 const sel = (key, list, val, dis, labels) => `<select data-change="tac" data-key="${key}" ${dis ? 'disabled' : ''}>${list.map((v, i) => `<option value="${v}" ${v === val ? 'selected' : ''}>${labels ? labels[i] : v}</option>`).join('')}</select>`;
+// V16: the eleven as a list beside the pitch (FM style): slot, player, fit stars, condition, strength
+function slotLabel(p, x, y) {
+  if (p.pos === 'G') return 'GR';
+  const side = x < 30 ? ' (E)' : x > 70 ? ' (D)' : ' (C)';
+  if (p.pos === 'D') return 'D' + side;
+  if (p.pos === 'A') return 'PL' + (side === ' (C)' ? '' : side);
+  if (y >= 52) return 'MD' + (side === ' (C)' ? '' : side);
+  if (y <= 40) return 'MO' + (side === ' (C)' ? '' : side);
+  return side === ' (C)' ? 'MC' : 'M' + side;
+}
+function starsHTML(v) {
+  const full = Math.floor(v), half = v - full >= 0.5;
+  return `<span class="stars" title="${v.toFixed(1)} de 5">${'<i class="st f"></i>'.repeat(full)}${half ? '<i class="st h"></i>' : ''}${'<i class="st"></i>'.repeat(5 - full - (half ? 1 : 0))}</span>`;
+}
+/** 0.5–5 stars: how good he is for this slot compared with the best player the club has there. */
+function fitStars(t, p, pos) {
+  const top = Math.max(...t.players.filter(q => q.pos === pos).map(q => q.skill), 1);
+  const base = 5 * Math.pow(p.skill / top, 1.6) * (p.pos === pos ? 1 : 0.45);
+  return Math.max(0.5, Math.round(base * 2) / 2);
+}
+function elevenListHTML(t, sq, lock) {
+  const spots = boardSpots(t, sq);
+  const rows = spots.map(({ p, x, y }) => {
+    const cond = p.fitness ?? 100, lvl = cond < 60 ? 'low' : cond < 80 ? 'mid' : '';
+    const same = t.players.filter(q => q.pos === p.pos && !q.loanOut).sort((a, b) => b.skill - a.skill);
+    const opts = same.map(q => `<option value="${q.id}" ${q.id === p.id ? 'selected' : ''}>${esc(q.name)} · ${q.skill}${q.injury > 0 ? ' · lesionado' : ''}${sq.lineup.includes(q.id) && q.id !== p.id ? ' · titular' : ''}</option>`).join('');
+    const tag = p.injury > 0 ? '<span class="tag red">lesão</span>' : '';
+    return `<div class="xi-row ${sq.sel === p.id ? 'sel' : ''}"><span class="xi-slot pos-${p.pos}">${slotLabel(p, x, y)}</span><select class="xi-pick" data-change="xi-pick" data-id="${p.id}" aria-label="Jogador para ${slotLabel(p, x, y)}" ${lock ? 'disabled' : ''}>${opts}</select>${starsHTML(fitStars(t, p, p.pos))}<span class="cbar ${lvl}" title="Condição ${cond}%"><i style="width:${Math.max(0, Math.min(100, cond))}%"></i></span><b class="xi-sk" title="Força">${p.skill}</b>${tag}</div>`;
+  }).join('');
+  const bench = sortSquad(t.players.filter(p => !sq.lineup.includes(p.id) && !p.loanOut));
+  const chips = bench.map(p => `<button class="bench-chip ${sq.sel === p.id ? 'sel' : ''}" data-act="pick" data-id="${p.id}" ${lock ? 'disabled' : ''} title="${esc(p.name)} · força ${p.skill} · condição ${p.fitness ?? 100}%">${posChip(p)}<span>${esc(p.name.split(' ').slice(-1)[0])}</span><b>${p.skill}</b>${p.injury > 0 ? '<i class="inj">+</i>' : ''}</button>`).join('');
+  return `<div class="xi-list">${rows}</div><h4 class="xi-h">Suplentes e restantes <span class="muted">· toca num e depois num titular para trocar</span></h4><div class="bench-chips">${chips}</div>`;
+}
+changes['xi-pick'] = el => {
+  const t = myClub(), d = draft(); if (!t || locked()) return;
+  const out = el.dataset.id, inn = el.value; if (out === inn) return;
+  const a = d.lineup.indexOf(out), b = d.lineup.indexOf(inn);
+  if (b >= 0) [d.lineup[a], d.lineup[b]] = [d.lineup[b], d.lineup[a]]; else d.lineup[a] = inn;
+  d.sel = null; d.dirty = true; emit('rerender');
+};
 const TAC_TABS = [['onze', 'Onze'], ['instrucoes', 'Instruções'], ['bolas', 'Bolas paradas'], ['planob', 'Plano B']];
 const isDirty = () => !!(S.drafts.squad?.dirty || S.drafts.tac?.dirty);
 function dirtyTag() { const el = document.getElementById('tacDirty'); if (el) el.hidden = !isDirty(); }
@@ -257,7 +297,7 @@ register('tatica', {
     if (tab === 'onze') {
       const spots = boardSpots(t, sq);
       const board = `<div class="pitch-board" role="group" aria-label="Onze titular"><div class="box top"></div><div class="box bottom"></div><div class="circle"></div>${spots.map(({ p, x: px, y }) => `<button class="dot ${p.pos} ${sq.sel === p.id ? 'sel' : ''} ${(p.fitness ?? 100) < 80 ? 'tired' : ''}" style="left:${px}%;top:${y}%" data-act="pick" data-id="${p.id}" title="${esc(p.name)} · força ${p.skill}"><i>${p.skill}</i><span>${esc(p.name.split(' ').slice(-1)[0])}</span></button>`).join('')}</div>`;
-      body = `<div class="board-wrap"><div>${board}<p class="muted" style="margin-top:8px">Toca num titular e depois noutro jogador (no campo ou na lista) para trocar.</p></div>${panel(`Plantel · ${t.players.length} jogadores`, squadTable(t, sq, !lock), '', true)}</div>`;
+      body = `<div class="board-wrap"><div>${board}<p class="muted" style="margin-top:8px">Toca num titular e depois noutro jogador para trocar, ou escolhe na lista.</p></div>${panel('Onze titular', elevenListHTML(t, sq, lock))}</div>`;
     } else if (tab === 'instrucoes') {
       const team = Object.entries({ line: 'Linha defensiva', tempo: 'Ritmo', width: 'Largura', pass: 'Estilo de passe' }).map(([k, l]) => `<label class="field"><span>${l}</span>${sel('tactics.' + k, T_OPTS[k], x[k] || (k === 'pass' ? 'Misto' : 'Normal'), lock)}</label><p class="muted">${T_HELP[k]}</p>`).join('') +
         `<label class="check"><input type="checkbox" data-change="tac" data-key="tactics.trap" ${x.trap ? 'checked' : ''} ${lock ? 'disabled' : ''}> Armadilha de fora de jogo</label><p class="muted">A defesa sobe toda ao mesmo tempo. Apanha muitos foras de jogo, mas quando falha o avançado fica isolado.</p>`;
