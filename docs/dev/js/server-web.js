@@ -1061,6 +1061,7 @@ function keeperTarget(e, p) {
   return { x, y };
 }
 
+function lerpN(a, b, t) { return a + (b - a) * t; }
 function maxSpeed(p) { return (5.4 + 2.8 * p.a.spd) * (0.55 + 0.45 * p.en) * (p.inj ? 0.45 : 1); }
 
 function moveTo(e, p, tx, ty, urgency) {
@@ -1798,6 +1799,9 @@ function tick(e, m) {
   const carrier = b.own >= 0 ? e.players[b.own] : null;
   if (carrier && carrier.off) b.own = -1;
   const possSide = carrier ? carrier.s : e.flight ? e.flight.side : b.last;
+  // V16: when the ball changes hands everybody reacts for a few seconds (transition); otherwise players far from it save their legs
+  if (possSide !== e.possPrev) { e.possPrev = possSide; e.possAt = e.tick; }
+  const transition = e.tick - (e.possAt || 0) < 30;
   e.poss = possSide;
   if (!e.restart) e.ticksPoss[possSide]++;
 
@@ -1919,6 +1923,11 @@ function tick(e, m) {
         if (dc < 7) { st = { x: st.x + (p.x - carrier.x) * 0.8, y: st.y + (p.y - carrier.y) * 0.8 }; }
       }
       if (!inPoss && hyp(p.x - b.x, p.y - b.y) < 12) urg = 0.95;
+      // V16: far from the ball (and not on a run, not in a transition) players jog or walk into position instead of running
+      if (!transition && p.run === 0 && !(p.manMark && !inPoss)) {
+        const db = hyp(p.x - b.x, p.y - b.y);
+        if (db > 18) urg = Math.min(urg, lerpN(0.62, 0.4, Math.min(1, (db - 18) / 14)));
+      }
       // the opposing keeper has the ball: get out of his box and let him play it
       if (!inPoss && carrier && carrier.pos === 'G' && inOwnBox(e, carrier)) {
         const gx = ownGoalX(e, carrier.s), out = gx > W / 2 ? -1 : 1;
