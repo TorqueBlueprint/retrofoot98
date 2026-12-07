@@ -607,3 +607,19 @@ html.immersive .caption { bottom: calc(60px + env(safe-area-inset-bottom, 0px));
 .sb-ast { font-style: normal; font-size: 9px; font-weight: 700; background: #2c6fb3; color: #fff; border-radius: 2px; padding: 0 2px; line-height: 12px; }
 @media (max-width: 700px) { .sb-head { display: none; } .sb-p { min-width: 84px; font-size: 11px; } }
 @media (min-width: 701px) { .sb-head { display: none; } .sb-list { flex-wrap: wrap; overflow: visible; } .sb-p { flex: 1 1 128px; } .sb-p .sb-nm { max-width: none; } .sb-p .pos { font-size: 10px; padding: 1px 4px; } }
+
+/* V16: scorer card (lower third) */
+.scorer-card { position: absolute; left: 4%; bottom: 9%; z-index: 5; display: flex; align-items: stretch; max-width: min(92%, 440px); border-radius: 6px; overflow: hidden; box-shadow: 0 6px 20px rgba(0, 0, 0, 0.55); pointer-events: none; transform: translateX(-120%); opacity: 0; }
+.scorer-card.in { animation: scIn 0.45s cubic-bezier(.2, .9, .3, 1.2) forwards; }
+.scorer-card.out { animation: scOut 0.4s ease-in forwards; }
+@keyframes scIn { to { transform: none; opacity: 1; } }
+@keyframes scOut { from { transform: none; opacity: 1; } to { transform: translateX(-120%); opacity: 0; } }
+.sc-num { background: var(--sc, #c22); color: var(--scText, #fff); font-family: var(--head); font-weight: 800; font-size: clamp(1.6rem, 4vw, 2.6rem); min-width: 2.1em; display: flex; align-items: center; justify-content: center; padding: 0 10px; }
+.sc-body { background: rgba(9, 16, 28, 0.94); padding: 6px 12px 7px; min-width: 0; }
+.sc-top { display: flex; align-items: center; gap: 6px; font-size: 11px; color: var(--muted, #9fb0c8); text-transform: uppercase; letter-spacing: 0.04em; }
+.sc-min { margin-left: auto; color: var(--amber); font-weight: 700; padding-left: 10px; }
+.sc-name { font-family: var(--head); font-weight: 800; font-size: clamp(1.05rem, 2.6vw, 1.5rem); color: var(--chalk, #fff); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.sc-name em { font-style: normal; color: var(--amber); font-size: 0.75em; }
+.sc-sub { font-size: 12px; color: #d7e0ee; }
+@media (prefers-reduced-motion: reduce) { .scorer-card.in, .scorer-card.out { animation-duration: 0.01s; } }
+@media (max-width: 700px) { .scorer-card { left: 2%; bottom: 4%; } .sc-num { font-size: 1.4rem; min-width: 1.8em; } .sc-body { padding: 4px 9px 5px; } .sc-top { font-size: 10px; } }

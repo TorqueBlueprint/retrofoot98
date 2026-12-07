@@ -52,6 +52,7 @@ register('jogo', {
           ${side ? `<button class="btn small tac-toggle" data-act="tac-panel">Tática</button><div class="tac-panel" id="tacPanel" hidden>${tacPanelHTML()}</div>` : ''}
           <div class="imm-tools"><button class="btn small imm-in" data-act="immersive" title="Ver o jogo no ecrã inteiro">⤢ Ecrã inteiro</button><button class="btn small imm-only" data-act="bench-panel">Banco e relato</button><button class="btn small imm-only" data-act="immersive-off" title="Sair do ecrã inteiro">✕</button></div>
           <div class="moment" id="moment"></div>
+          <div class="scorer-card" id="scorerCard" hidden></div>
           <div id="stageOverlay"></div>
         </div>
         <div class="stage-tools">${speedSlider(true)}${prefView() === '3d' ? `<div class="seg" id="camSeg">${cams.map(([k, l]) => `<button class="${cam === k ? 'on' : ''}" data-act="cam" data-cam="${k}">${l}</button>`).join('')}</div>` : ''}${prefView() === '3d' ? `<button class="btn small ghost" data-act="radar" title="Mostrar ou esconder o radar">Radar</button>` : ''}<div class="seg">${[['3d', '3D'], ['2d', '2D']].map(([k, l]) => `<button class="${prefView() === k ? 'on' : ''}" data-act="live-view" data-v="${k}">${l}</button>`).join('')}</div></div>
@@ -546,6 +547,26 @@ function showMoment(text, sub = '', goal = false, icon = '') {
 }
 function onMoment(mo) { if (RES[mo.res] && mo.res !== 'goal') showMoment(RES[mo.res]); }
 function onGoal(side) { const m = watched(); if (m) showMoment('Golo!', club(side ? m.away : m.home)?.name, true); }
+// V16: lower-third card with the scorer (kit colour, number, name, assist), a moment after "Golo!"
+function showScorer(m, e, vis) {
+  const el = document.getElementById('scorerCard'); if (!el) return;
+  const side = e.side === 'away' ? 'away' : 'home', t = club(m[side]); if (!t) return;
+  const kits = matchKits(club(m.home), club(m.away)), kit = kits[side];
+  const og = e.scorerId === null, pen = /^PENÁLTI/.test(e.text);
+  const ros = L.view?.roster?.() || [];
+  const scorer = og ? null : t.players.find(p => p.id === e.scorerId);
+  const ogName = og ? (e.text.match(/Autogolo de ([^!]+)!/) || [])[1] : null;
+  const n = scorer ? ros.find(r => r.id === scorer.id)?.n : null;
+  const assist = e.assistId ? t.players.find(p => p.id === e.assistId)?.name : (e.text.match(/Assistência de ([^.]+)\./) || [])[1];
+  const nth = scorer ? vis.filter(x => x.type === 'goal' && x.scorerId === scorer.id).length : 0;
+  const sub = og ? 'Autogolo' : [pen ? 'De penálti' : /de cabeça/.test(e.text) ? 'De cabeça' : '', assist ? `Assistência: ${assist}` : ''].filter(Boolean).join(' · ');
+  const extra = nth === 2 ? 'BIS!' : nth === 3 ? 'HAT-TRICK!' : nth > 3 ? `${nth} golos!` : '';
+  el.style.setProperty('--sc', kit[0]); el.style.setProperty('--scText', contrastOn(kit[0]));
+  el.innerHTML = `<div class="sc-num">${n || '⚽'}</div><div class="sc-body"><div class="sc-top">${crest(t, 's')}<span>${esc(t.name)}</span><span class="sc-min">${esc(String(e.minute))}'</span></div><div class="sc-name">${esc(og ? ogName || '' : scorer?.name || '')}${extra ? ` <em>${extra}</em>` : ''}</div>${sub ? `<div class="sc-sub">${esc(sub)}</div>` : ''}</div>`;
+  clearTimeout(L.scT1); clearTimeout(L.scT2);
+  L.scT1 = setTimeout(() => { el.hidden = false; el.classList.remove('out'); void el.offsetWidth; el.classList.add('in'); }, 1500);
+  L.scT2 = setTimeout(() => { el.classList.add('out'); setTimeout(() => { el.hidden = true; el.classList.remove('in', 'out'); }, 400); }, 6500);
+}
 function refreshEvents(m) {
   const box = document.getElementById('events'); if (!box) return;
   const vis = visibleEvents(m); const key = vis.length + ':' + (vis.at(-1)?.text || '');
@@ -554,11 +575,12 @@ function refreshEvents(m) {
   // substitutions, injuries and cards get a caption on the pitch when the picture reaches them
   L.capShown ||= new Set();
   for (const e of vis) {
-    if (!['sub', 'injury', 'red', 'card'].includes(e.type) || e.tick === undefined) continue;
+    if (!['sub', 'injury', 'red', 'card', 'goal'].includes(e.type) || e.tick === undefined) continue;
     const key = m.id + e.tick + e.text; if (L.capShown.has(key)) continue;
     L.capShown.add(key);
     if (e.tick < L.shownTick - 80) continue; // old news (e.g. after opening the match late)
     const team = club(e.side === 'away' ? m.away : m.home)?.name || '';
+    if (e.type === 'goal') { showScorer(m, e, vis); continue; }
     if (e.type === 'sub') { const mm = e.text.match(/sai (.+), entra (.+)\.$/); showMoment('Substituição', mm ? `Sai ${mm[1]} · entra ${mm[2]}` : e.text); }
     else if (e.type === 'injury') { const mm = e.text.match(/Lesão de ([^.]+)\./); showMoment('Jogador lesionado', `${mm ? mm[1] : ''} (${team})`); }
     else if (e.type === 'red') showMoment('Expulsão!', e.text.replace(/^[^A-Za-zÀ-ú]+/, ''), false, cardIcon(e));
