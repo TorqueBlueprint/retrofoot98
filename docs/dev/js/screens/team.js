@@ -445,6 +445,47 @@ function adviceHTML(list) {
   const first = list.slice(0, 3), rest = list.slice(3);
   return `<div class="advice"><b>Conselho do adjunto</b><ul>${first.map(a => `<li class="${a.lvl}">${ico[a.lvl]} ${esc(a.txt)}</li>`).join('')}</ul>${rest.length ? `<details><summary>Mais ${rest.length}</summary><ul>${rest.map(a => `<li class="${a.lvl}">${ico[a.lvl]} ${esc(a.txt)}</li>`).join('')}</ul></details>` : ''}</div>`;
 }
+// V16: saved tactics (Tática 1/2/3) — load one into the editor, or keep the current one in a slot
+function slotsHTML(t, sq, lock) {
+  const slots = t.tacticSlots || [], act = Number.isInteger(S.drafts.slot) ? S.drafts.slot : t.activeSlot;
+  const btns = [0, 1, 2].map(i => {
+    const sl = slots[i];
+    return sl ? `<button class="slot ${act === i ? 'on' : ''}" data-act="slot-load" data-i="${i}" ${lock ? 'disabled' : ''} title="Carregar esta tática"><b>${i + 1}</b><span>${esc(sl.formation)} · ${esc(sl.mentality)}</span></button>`
+      : `<button class="slot empty" data-act="slot-save" data-i="${i}" ${lock ? 'disabled' : ''} title="Guardar aqui a tática atual"><b>${i + 1}</b><span>vazia · guardar aqui</span></button>`;
+  }).join('');
+  const save = Number.isInteger(act) && slots[act] ? `<button class="btn small ghost" data-act="slot-save" data-i="${act}" ${lock ? 'disabled' : ''}>Atualizar Tática ${act + 1}</button><button class="btn small ghost" data-act="slot-del" data-i="${act}" ${lock ? 'disabled' : ''} title="Apagar esta tática guardada">Apagar</button>` : '';
+  return `<div class="tac-slots"><span class="muted">Táticas guardadas</span>${btns}${save}</div>`;
+}
+function slotFromDraft(t) {
+  const sq = draft(), d = tacDraft();
+  return { formation: sq.formation, mentality: sq.mentality, intensity: sq.intensity, tactics: d.tactics, instructions: d.instructions, planB: d.planB };
+}
+async function postAll(extra, msg) {
+  const t = myClub(), sq = draft(), d = tacDraft();
+  const issue = lineupIssue(t, sq); if (issue) { toast(issue); return null; }
+  const r = await run(() => post('tactics', { formation: sq.formation, mentality: sq.mentality, intensity: sq.intensity, lineup: sq.lineup, tactics: d.tactics, instructions: d.instructions, planB: d.planB, ...extra }), msg);
+  if (r) { S.drafts.squad = null; S.drafts.tac = null; S.drafts.slot = null; }
+  return r;
+}
+actions['slot-save'] = el => {
+  const t = myClub(), i = Number(el.dataset.i), slots = [...(t.tacticSlots || [null, null, null])];
+  while (slots.length < 3) slots.push(null);
+  slots[i] = { ...slotFromDraft(t), name: `Tática ${i + 1}` };
+  postAll({ slots, activeSlot: i }, `Guardada como Tática ${i + 1}.`);
+};
+actions['slot-del'] = el => {
+  const t = myClub(), i = Number(el.dataset.i), slots = [...(t.tacticSlots || [])]; slots[i] = null;
+  postAll({ slots, activeSlot: null }, `Tática ${i + 1} apagada.`);
+};
+actions['slot-load'] = el => {
+  const t = myClub(), i = Number(el.dataset.i), sl = t.tacticSlots?.[i]; if (!sl) return;
+  const sq = draft(), d = tacDraft();
+  if (sq.formation !== sl.formation) { sq.formation = sl.formation; sq.lineup = bestEleven(t, sl.formation); }
+  sq.mentality = sl.mentality; sq.intensity = sl.intensity; sq.dirty = true;
+  d.tactics = JSON.parse(JSON.stringify(sl.tactics || {})); d.instructions = JSON.parse(JSON.stringify(sl.instructions || {}));
+  d.planB = JSON.parse(JSON.stringify(sl.planB || { enabled: false, when: 'losing', minute: 60, set: {} })); d.dirty = true;
+  S.drafts.slot = i; emit('rerender'); toast(`Tática ${i + 1} carregada. Carrega em Guardar para a usar.`);
+};
 const TAC_TABS = [['onze', 'Onze'], ['instrucoes', 'Instruções'], ['bolas', 'Bolas paradas'], ['planob', 'Plano B']];
 const isDirty = () => !!(S.drafts.squad?.dirty || S.drafts.tac?.dirty);
 function dirtyTag() {
@@ -491,10 +532,10 @@ register('tatica', {
     }
     return head('Tática', 'O onze, as instruções, as bolas paradas e o plano B, tudo num sítio. Só conta depois de carregar em Guardar.') +
       (lock ? '<div class="notice">Estás pronto para a jornada. Para mudar a equipa, carrega no botão em cima e volta a preparar.</div>' : '') +
-      bar + metersHTML(tacMeters(t, sq, d)) + (issue ? `<div class="notice red">${esc(issue)}</div>` : '') + adviceHTML(adviceList(t, sq, d)) + tabs('tatica', TAC_TABS, tab) + body;
+      slotsHTML(t, sq, lock) + bar + metersHTML(tacMeters(t, sq, d)) + (issue ? `<div class="notice red">${esc(issue)}</div>` : '') + adviceHTML(adviceList(t, sq, d)) + tabs('tatica', TAC_TABS, tab) + body;
   }
 });
-actions['tac-undo'] = () => { S.drafts.squad = null; S.drafts.tac = null; emit('rerender'); toast('Voltaste à tática guardada.'); };
+actions['tac-undo'] = () => { S.drafts.squad = null; S.drafts.tac = null; S.drafts.slot = null; emit('rerender'); toast('Voltaste à tática guardada.'); };
 changes.tac = el => {
   const d = tacDraft(); d.dirty = true; const path = el.dataset.key.split('.');
   let o = d; for (const k of path.slice(0, -1)) o = (o[k] ||= {});
@@ -509,12 +550,7 @@ changes.ins = el => {
   v[k] = el.type === 'checkbox' ? el.checked : Number(el.value);
   dirtyTag();
 };
-actions['save-tactics'] = async () => {
-  const t = myClub(), sq = draft(), d = tacDraft();
-  const issue = lineupIssue(t, sq); if (issue) return toast(issue);
-  const r = await run(() => post('tactics', { formation: sq.formation, mentality: sq.mentality, intensity: sq.intensity, lineup: sq.lineup, tactics: d.tactics, instructions: d.instructions, planB: d.planB }), 'Onze e tática guardados.');
-  if (r) { S.drafts.squad = null; S.drafts.tac = null; }
-};
+actions['save-tactics'] = () => postAll(Number.isInteger(S.drafts.slot) ? { activeSlot: S.drafts.slot } : {}, 'Onze e tática guardados.');
 
 // ---------------------------------------------------------------- training
 register('treino', {

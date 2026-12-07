@@ -313,6 +313,7 @@ function controlsHTML(m, side) {
     <div class="fields"><label class="field"><span>Mentalidade</span>${sel('lvM', ['Defender', 'Normal', 'Atacar'], c.mentality)}</label><label class="field"><span>Intensidade</span>${sel('lvI', ['Baixa', 'Normal', 'Alta'], c.intensity)}</label>
     <label class="field"><span>Ritmo</span>${sel('lvT', ['Lento', 'Normal', 'Rápido'], c.tempo)}</label><label class="field"><span>Linha</span>${sel('lvL', ['Recuada', 'Normal', 'Subida'], c.line)}</label>
     <label class="field"><span>Passe</span>${sel('lvP', ['Curto', 'Misto', 'Direto'], c.pass)}</label><label class="field"><span>Largura</span>${sel('lvW', ['Estreito', 'Normal', 'Largo'], c.width)}</label></div>
+    ${(club_.tacticSlots || []).some(Boolean) ? `<label class="field" style="margin-top:8px"><span>Mudar para uma tática guardada</span><select data-change="live-slot"><option value="">Escolher…</option>${club_.tacticSlots.map((sl, i) => sl ? `<option value="${i}">Tática ${i + 1} · ${esc(sl.formation)} · ${esc(sl.mentality)}</option>` : '').join('')}</select></label>` : ''}
     <p class="muted" style="margin:8px 0 0">As mudanças entram logo em campo e mantêm-se na 2.ª parte.</p>
     <p class="muted" style="margin:12px 0 0">Substituições: ${m.substitutions[side]} de 3 · fazem-se no separador da tua equipa, por baixo do campo.</p>`;
 }
@@ -669,6 +670,13 @@ function sendTac(next, label) {
   tacTimer = setTimeout(() => { const v = { ...L.tac }; run(() => post('live-tactics', v), label || 'Tática aplicada.'); }, 350);
 }
 actions['tac-preset'] = el => { const [name, v] = PRESETS[Number(el.dataset.i)]; sendTac(v, `Tática: ${name.toLowerCase()}.`); };
+// V16: a saved tactic in one go (mentality, intensity and the team instructions; the formation stays as it is in this game)
+changes['live-slot'] = el => {
+  const m = watched(), side = m && sideOf(m), sl = side && club(m[side])?.tacticSlots?.[Number(el.value)]; if (!sl) return;
+  const x = sl.tactics || {};
+  sendTac({ mentality: sl.mentality, intensity: sl.intensity, tempo: x.tempo || 'Normal', line: x.line || 'Normal', pass: x.pass || 'Misto', width: x.width || 'Normal', trap: !!x.trap }, `Tática ${Number(el.value) + 1} aplicada.`);
+  el.value = '';
+};
 changes['live-tac'] = el => {
   if (el.id === 'tpX') return sendTac({ trap: el.checked });
   const key = Object.keys(TAC_IDS).find(k => TAC_IDS[k].includes(el.id));

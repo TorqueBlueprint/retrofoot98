@@ -2977,6 +2977,8 @@ async function api(req, res, url) {
     const error = game.validateLineup(team, b.lineup); if (error) { team.formation = previous; fail(400, error); }
     team.mentality = b.mentality; team.intensity = b.intensity; team.lineup = b.lineup;
     if (b.tactics || b.instructions || 'planB' in b) { try { tactics.setAdvanced(team, b); } catch (e) { fail(400, e.message); } }
+    if ('slots' in b) { try { tactics.setSlots(team, b.slots, game.FORMATIONS); } catch (e) { fail(400, e.message); } }
+    if ('activeSlot' in b) team.activeSlot = Number.isInteger(b.activeSlot) && b.activeSlot >= 0 && b.activeSlot < 3 ? b.activeSlot : null;
     return ok();
   }
   if (act === 'ready') {
@@ -4083,6 +4085,23 @@ function setAdvanced(t, body) {
   }
 }
 
+/** V16: up to 3 saved tactics per club (Tática 1/2/3). Each one is checked with the same rules as the live tactic. */
+function setSlots(t, slots, formations) {
+  if (!Array.isArray(slots)) return;
+  t.tacticSlots = slots.slice(0, 3).map((sl, i) => {
+    if (!sl || typeof sl !== 'object') return null;
+    const tmp = { players: t.players };
+    setAdvanced(tmp, { tactics: sl.tactics || {}, instructions: sl.instructions || {}, planB: sl.planB || null });
+    return {
+      name: String(sl.name || `Tática ${i + 1}`).slice(0, 20),
+      formation: formations[sl.formation] ? sl.formation : t.formation,
+      mentality: pick(sl.mentality, OPTIONS.mentality, 'Normal'), intensity: pick(sl.intensity, OPTIONS.intensity, 'Normal'),
+      tactics: tmp.tactics, instructions: tmp.instructions, planB: tmp.planB
+    };
+  });
+  if (Number.isInteger(t.activeSlot) && !t.tacticSlots[t.activeSlot]) t.activeSlot = null;
+}
+
 /** Live: activates plan B once when its condition is met. Returns text for the commentary or null. */
 function checkPlanB(t, m, side) {
   const pb = t.planB;
@@ -4101,7 +4120,7 @@ function botTactics(t) {
   t.tactics = { line: r < 0.25 ? 'Recuada' : r > 0.8 ? 'Subida' : 'Normal', trap: Math.random() < 0.15, tempo: 'Normal', width: 'Normal', pass: Math.random() < 0.3 ? 'Direto' : 'Misto', cornerCB: Math.random() < 0.5, setp: {} };
 }
 
-module.exports = { OPTIONS, setAdvanced, checkPlanB, botTactics };
+module.exports = { OPTIONS, setAdvanced, setSlots, checkPlanB, botTactics };
 
 },
 "server/transfers.js": function (module, exports, require, __dirname, __filename) {
