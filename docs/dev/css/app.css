@@ -757,3 +757,17 @@ button.sb-p { font: inherit; color: inherit; border: 1px solid transparent; text
 .tac-slots .slot b { display: inline-grid; place-items: center; width: 22px; height: 22px; border-radius: 3px; background: #2c3e5c; }
 .tac-slots .slot.on { border-color: var(--amber, #f5b800); } .tac-slots .slot.on b { background: var(--amber, #f5b800); color: #111; }
 .tac-slots .slot.empty { border-style: dashed; color: var(--muted, #9fb0c8); }
+
+/* V16: player profile extras */
+.ptiles { display: grid; grid-template-columns: repeat(auto-fit, minmax(110px, 1fr)); gap: 6px; margin: 10px 0 6px; }
+.ptile { padding: 6px 8px; border-radius: 5px; background: rgba(255, 255, 255, 0.05); display: flex; flex-direction: column; gap: 2px; }
+.ptile > span { font-size: 11px; color: var(--muted, #9fb0c8); text-transform: uppercase; letter-spacing: 0.03em; }
+.prof-form { display: flex; flex-direction: column; gap: 4px; margin: 6px 0; }
+.form-bars { display: flex; gap: 6px; align-items: flex-end; height: 72px; }
+.fb { position: relative; flex: 0 0 34px; height: 100%; display: flex; flex-direction: column; justify-content: flex-end; align-items: center; }
+.fb i { width: 100%; background: #3a4a62; border-radius: 3px 3px 0 0; display: block; }
+.fb.good i { background: #2f7d3a; } .fb.top i { background: #e0b020; } .fb.bad i { background: #9a3b2e; }
+.fb b { font-size: 11px; margin-top: 2px; font-variant-numeric: tabular-nums; }
+.fb em { position: absolute; top: 0; font-style: normal; font-size: 11px; }
+.prof-roles { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; font-size: 12px; margin: 6px 0 10px; }
+.prof-roles .pr { display: inline-flex; gap: 5px; align-items: center; padding: 3px 7px; border-radius: 4px; background: rgba(255, 255, 255, 0.05); }

@@ -3336,8 +3336,22 @@ function runTick(w, m, now) {
     m.minute = 90; m.phase = 'finished'; m.lastAction = 'finished';
     add(m, 'whistle', `Final da partida — ${m.hg}–${m.ag}.`);
     if (m.cup && m.hg === m.ag) penaltyShootout(w, m);
+    recordForm(w, m);
   }
   return before !== m.events.length + ':' + m.hg + ':' + m.ag + ':' + m.minute;
+}
+
+/** V16: each player keeps his last 5 match ratings (with goals and assists) for the profile's form chart. */
+function recordForm(w, m) {
+  for (const side of ['home', 'away']) {
+    const t = clubForSide(w, m, side); if (!t) continue;
+    const ids = new Set([...(m.lineups?.[side] || []), ...(m.subbedOut || [])]);
+    for (const p of t.players) {
+      if (!ids.has(p.id) || m.rt?.[p.id] === undefined) continue;
+      const g = m.events.filter(e => e.type === 'goal' && e.scorerId === p.id).length, a = m.events.filter(e => e.type === 'goal' && e.assistId === p.id).length;
+      p.form = [...(p.form || []), { r: m.rt[p.id], g, a }].slice(-5);
+    }
+  }
 }
 
 /** Cup ties level after 90 minutes are decided on penalties. */
