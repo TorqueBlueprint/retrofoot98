@@ -690,3 +690,37 @@ button.sb-p { font: inherit; color: inherit; border: 1px solid transparent; text
 .sb-count { font-weight: 700; color: var(--amber, #f5b800); margin-right: 4px; }
 .sb-in { display: inline-flex; align-items: center; gap: 5px; font: inherit; color: inherit; padding: 5px 8px; min-height: 34px; border-radius: 4px; border: 1px solid #2f7d3a; background: rgba(47, 125, 58, 0.18); cursor: pointer; }
 .sb-pend { flex-basis: 100%; color: #cfd8e6; }
+
+/* V16: team tabs under the pitch; substitutions live in your team's tab */
+.live-tabs button.mine { font-weight: 700; }
+.live-tabs button small { opacity: 0.7; font-weight: 400; }
+.live-tabs .crest { vertical-align: middle; }
+.lp-wrap.one { display: block; }
+.sub-head { padding: 10px 14px 6px; display: flex; gap: 6px; flex-wrap: wrap; align-items: baseline; }
+.sub-head b { color: var(--amber, #f5b800); }
+.sub-pend { margin: 0 14px 6px; font-size: 13px; padding: 6px 10px; border-radius: 4px; background: rgba(245, 184, 0, 0.1); }
+.lp tr.picking td { background: rgba(245, 184, 0, 0.1); }
+.lp tr.sub-row td { background: rgba(47, 125, 58, 0.1); padding: 8px 10px; }
+.lp tr.sub-row .sb-in { margin: 3px 4px 3px 0; }
+.lp .sub-cell { text-align: right; white-space: nowrap; }
+.sub-bench { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; padding: 8px 14px 4px; font-size: 12px; }
+.bench-mini { display: inline-flex; gap: 4px; align-items: center; padding: 2px 6px; border-radius: 3px; background: rgba(255, 255, 255, 0.05); }
+.bench-mini .inj { color: #e5484d; font-style: normal; font-weight: 800; }
+@media (max-width: 700px) {
+  .lp th:nth-child(5), .lp td:nth-child(5), .lp th:nth-child(6), .lp td:nth-child(6), .lp th:nth-child(7), .lp td:nth-child(7) { display: none; }
+  .lp tr.sub-row td { display: table-cell; }
+  .live-tabs button small { display: none; }
+  .lp .sub-cell .btn { padding: 6px 8px; }
+}
+@media (max-width: 700px) {
+  .lp th:nth-child(3), .lp td:nth-child(3) { display: none; }
+  .lp .cond-cell { min-width: 0; }
+  .lp .cond-cell .cbar { width: 44px; }
+  .lp .cond-cell b { font-size: 11px; }
+}
+@container (max-width: 480px) {
+  table.lp .sub-cell { padding-left: 2px; padding-right: 4px; }
+  table.lp .sub-cell .btn { font-size: 0; padding: 0; width: 34px; height: 34px; min-height: 34px; }
+  table.lp .sub-cell .btn::before { content: '⇄'; font-size: 16px; }
+  table.lp .sub-cell .btn.primary::before { content: '✕'; }
+}
