@@ -6,6 +6,37 @@ actions.tab = el => { S.params[el.dataset.screen] = el.dataset.tab; emit('rerend
 const sub = (screen, def) => S.params[screen] || def;
 
 // ---------------------------------------------------------------- player profile (used everywhere)
+// V16: profile extras — form (last 5 ratings), season goals, condition and morale, and the roles he suits best
+function profileExtras(p, c, mine) {
+  const form = p.form || [];
+  const avg = form.length ? form.reduce((a, f) => a + f.r, 0) / form.length / 10 : null;
+  const bars = form.length ? `<div class="form-bars">${form.map(f => { const v = f.r / 10, cls = v >= 8 ? 'top' : v >= 7 ? 'good' : v < 6 ? 'bad' : ''; return `<span class="fb ${cls}" title="Nota ${v.toFixed(1)}${f.g ? ` · ${f.g} golo(s)` : ''}${f.a ? ` · ${f.a} assist.` : ''}"><i style="height:${Math.max(8, (v - 3) / 7 * 100)}%"></i><b>${v.toFixed(1)}</b>${f.g ? '<em>⚽</em>' : ''}</span>`; }).join('')}</div>` : '<p class="muted" style="margin:0">Ainda não jogou esta época.</p>';
+  const sc = (ext().scorers || []).find(x => x.id === p.id);
+  const goals = sc ? sc.goals + (sc.cup || 0) : form.reduce((a, f) => a + (f.g || 0), 0);
+  const tiles = [
+    ['Forma', avg ? `<b class="sb-rt ${avg >= 7 ? 'good' : avg < 6 ? 'bad' : ''}">${avg.toFixed(1)}</b> <small class="muted">média</small>` : '—'],
+    [sc ? 'Golos na época' : 'Golos (últimos jogos)', `<b>${goals}</b>`],
+    ['Condição', `<b>${p.fitness ?? 100}%</b>`],
+    ...(p.morale !== undefined ? [['Moral', `<b>${p.morale}</b>`]] : [])
+  ].map(([k, v]) => `<div class="ptile"><span>${k}</span>${v}</div>`).join('');
+  let roles = '';
+  if (p.stats && mine) {
+    const list = roleFits(p);
+    roles = `<div class="prof-roles"><span class="muted">Funções em que rende mais:</span> ${list.map(r => `<span class="pr">${esc(r.n)} ${starsMini(r.s)}</span>`).join('')}</div>`;
+  }
+  return `<div class="ptiles">${tiles}</div><div class="prof-form"><span class="muted">Últimos jogos</span>${bars}</div>${roles}`;
+}
+// the three roles that suit him best (same fixed scale as the tactics screen)
+const PROFILE_ROLES = {
+  G: [['Guarda-Redes', { keeping: 3, pass: 0.5 }], ['GR Líbero', { keeping: 2.5, pass: 1, speed: 0.6 }]],
+  D: [['Defesa Central', { defense: 2.5, speed: 0.7 }], ['Central de Cobertura', { defense: 2, speed: 1.4 }], ['Lateral Defensivo', { defense: 2, speed: 1 }], ['Lateral Ofensivo', { speed: 1.6, defense: 1.2, pass: 0.8 }], ['Ala', { speed: 2, pass: 1, defense: 0.6 }]],
+  M: [['Médio Defensivo', { defense: 2, pass: 1.2 }], ['Médio Centro', { pass: 1.8, defense: 1, shot: 0.6 }], ['Box-to-Box', { speed: 1.4, pass: 1, defense: 1, shot: 0.8 }], ['Médio Ofensivo', { pass: 1.6, shot: 1.4, speed: 0.6 }], ['Extremo', { speed: 2, pass: 1.2, shot: 0.5 }], ['Ala Invertido', { shot: 1.6, speed: 1.2, pass: 0.8 }]],
+  A: [['Ponta de Lança', { shot: 2.4, speed: 0.8 }], ['Avançado Recuado', { pass: 1.6, shot: 1.2 }], ['Avançado Móvel', { speed: 2, shot: 1.2 }]]
+};
+function roleFits(p) {
+  return (PROFILE_ROLES[p.pos] || []).map(([n, w]) => { let s = 0, t = 0; for (const [k, v] of Object.entries(w)) { s += (p.stats[k] ?? p.skill) * v; t += v; } const st = Math.max(0.5, Math.min(5, Math.round((s / t - 6) / 7 * 2) / 2)); return { n, s: st }; }).sort((a, b) => b.s - a.s).slice(0, 3);
+}
+const starsMini = v => `<span class="stars">${Array.from({ length: 5 }, (_, i) => `<i class="st ${i + 1 <= v ? 'f' : i + 0.5 === v ? 'h' : ''}"></i>`).join('')}</span>`;
 export function playerModal(pid) {
   const f = findPlayer(pid); if (!f) return toast('Jogador indisponível.');
   const { p, c } = f, mine = c.id === myClub()?.id;
@@ -15,7 +46,7 @@ export function playerModal(pid) {
     : `<dl class="kv"><dt>Valor estimado</dt><dd>${money(valueOf(p))}</dd>${p.ask ? `<dt>O clube pede cerca de</dt><dd>${money(p.ask)}</dd>` : ''}${p.wageAsk ? `<dt>Salário que pediria</dt><dd>${money(p.wageAsk)} / jornada</dd>` : ''}<dt>Contrato</dt><dd>${p.contract ?? '—'} época(s)</dd></dl>${p.refuses ? `<p class="notice red">${esc(p.refuses)}</p>` : p.blocked ? `<p class="notice">${esc(p.blocked)}</p>` : ''}`;
   modal(p.name, `<div class="profile"><div>${portrait(p).replace('<img', '<img style="width:110px;height:110px;border-radius:8px"')}<div class="big">${esc(skillText(p))}</div><small class="muted">força ${p.known !== undefined && p.known < 3 ? '(estimativa)' : ''}</small></div>
     <div class="stack"><div class="row">${posChip(p)} <b>${esc(POS[p.pos])}</b> · ${p.age} anos · ${esc(c.name)} ${p.known !== undefined ? knowDots(p.known) : ''} ${p.potStars ? stars(p.potStars) : ''}</div>
-      <div class="attrs">${attrs}</div>${market}
+      <div class="attrs">${attrs}</div>${profileExtras(p, c, mine)}${market}
       <div class="row">${mine ? `<button class="btn small" data-act="go" data-screen="vender">Vender ou leiloar</button>` : `${(p.known ?? 3) < 3 ? `<button class="btn small" data-act="scout" data-id="${p.id}">Pedir relatório do olheiro</button>` : ''}<button class="btn primary small" data-act="offer" data-id="${p.id}">Fazer proposta</button>${ext().clauses?.[p.id] ? `<button class="btn small" data-act="pay-clause" data-id="${p.id}">Pagar cláusula · ${ext().clauses[p.id].approx ? '≈' : ''}${num(ext().clauses[p.id].v)}</button>` : ''}`}</div>
     </div></div>`);
 }
@@ -57,6 +88,23 @@ function nextFixture(t) {
   }
   return { game: w.fixtures[t.div - 1]?.find(g => g.home === t.id || g.away === t.id) || null };
 }
+// V16: report on the next opponent — table position, last 5 results, usual shape and how strong his eleven is
+function oppReportHTML(t, g) {
+  if (!g) return '';
+  const opp = club(g.home === t.id ? g.away : g.home); if (!opp) return '';
+  const w = S.world, st = w.standings?.[opp.id], table = standingsOf(opp.div), pos = table.findIndex(c => c.id === opp.id) + 1;
+  const xiAvg = cl => { const ids = cl.lineup?.length ? cl.lineup : []; const ps = ids.map(id => cl.players.find(p => p.id === id)).filter(Boolean); const list = ps.length ? ps : [...cl.players].sort((a, b) => b.skill - a.skill).slice(0, 11); return list.reduce((a, p) => a + p.skill, 0) / Math.max(1, list.length); };
+  const oa = xiAvg(opp), ma = xiAvg(t), diff = oa - ma;
+  const form = (st?.form || '').split('').map(r => `<span class="fr fr-${r}" title="${r === 'V' ? 'Vitória' : r === 'E' ? 'Empate' : 'Derrota'}">${r}</span>`).join('') || '<span class="muted">sem jogos</span>';
+  const verdict = diff > 2 ? 'Mais forte do que nós' : diff < -2 ? 'Mais fraco do que nós' : 'Equipas parecidas';
+  const best = [...opp.players].sort((a, b) => b.skill - a.skill)[0];
+  return `<div class="opp-report"><h4>Relatório do adversário · ${esc(opp.name)}</h4><div class="opp-grid">
+    <div><span>Posição</span><b>${pos && st?.played ? pos + '.º' : '—'}</b>${st ? `<small class="muted">${st.pts} pts</small>` : ''}</div>
+    <div><span>Forma</span><div class="forms">${form}</div></div>
+    <div><span>Formação</span><b>${esc(opp.formation || '—')}</b><small class="muted">${esc(opp.mentality || '')}</small></div>
+    <div><span>Força do onze</span><b>${oa.toFixed(1)}</b><small class="${diff > 2 ? 'red' : diff < -2 ? 'green' : 'muted'}">${verdict} (${ma.toFixed(1)})</small></div>
+  </div>${best ? `<p class="muted" style="margin:6px 0 0">Jogador a ter em conta: <b>${esc(best.name)}</b> (${esc(POS[best.pos])}, força ${best.skill}).</p>` : ''}</div>`;
+}
 register('inicio', {
   label: 'Início', title: 'Início',
   badge: () => { const t = myClub(); return t ? (S.world.offers || []).filter(o => o.status === 'pending' && (o.turn === 'buyer' ? o.buyerId : o.sellerId) === t.id).length || '' : ''; },
@@ -73,14 +121,14 @@ register('inicio', {
       e.career?.offer ? `<div class="notice turf"><b>Proposta de emprego:</b> o ${esc(clubName(e.career.offer.clubId))} quer contratar-te. <button class="linkish" data-act="go" data-screen="carreira">Ver proposta</button></div>` : '',
       pending.length ? `<div class="notice"><b>${pending.length} proposta${pending.length > 1 ? 's' : ''} à espera da tua resposta.</b> <button class="linkish" data-act="go" data-screen="negociacoes">Abrir negociações</button></div>` : '',
       t.budget < 0 ? `<div class="notice red"><b>Saldo negativo.</b> A dívida paga juros todas as jornadas. Vende jogadores ou corta salários. <button class="linkish" data-act="go" data-screen="financas">Ver finanças</button></div>` : '',
-      t.lineup.some(id => t.players.find(p => p.id === id)?.injury > 0) ? `<div class="notice red"><b>Tens jogadores lesionados no onze.</b> <button class="linkish" data-act="go" data-screen="plantel">Rever o onze</button></div>` : ''
+      t.lineup.some(id => t.players.find(p => p.id === id)?.injury > 0) ? `<div class="notice red"><b>Tens jogadores lesionados no onze.</b> <button class="linkish" data-act="go" data-screen="tatica">Rever o onze</button></div>` : ''
     ].join('');
     const news = (w.history || []).slice(0, 9).map(h => `<li><time>${timeAgo(h.at)}</time><span>${esc(h.text)}</span></li>`).join('');
     const coaches = w.members.filter(x => x.clubId || x.userId === w.actingAs).map(x => `<li class="row between"><span>${esc(x.name)} · <span class="muted">${esc(clubName(x.clubId))}</span></span><span class="tag ${x.ready ? 'turf' : ''}">${x.ready ? 'pronto' : 'a preparar'}</span></li>`).join('');
     const mk = e.market?.window;
     return head(`Olá, ${esc(m.name)}`, `${esc(w.name)} · ${season(w)}`, w.type === 'private' && w.inviteCode ? `<span class="muted">Código de convite</span><button class="btn small" data-act="copy-code" title="Copiar">${esc(w.inviteCode)}</button>` : '') + alerts +
       `<div class="figures"><div><small>Classificação</small><b>${pos}.º</b><small>${t.div}.ª Divisão</small></div><div><small>Pontos</small><b>${st.pts}</b><small>${st.won} V · ${st.drawn} E · ${st.lost} D</small></div><div><small>Golos</small><b>${st.gf}–${st.ga}</b><small>marcados e sofridos</small></div><div><small>Moral</small><b>${t.morale}</b><small>de 100</small></div><div><small>Mercado</small><b>${mk?.open ? 'Aberto' : 'Fechado'}</b><small>${esc(mk?.open ? (mk.always ? 'sempre aberto' : 'até à jornada ' + mk.closesAfter) : 'abre na jornada ' + (mk?.opensAt || '—'))}</small></div></div>` +
-      `<div class="cols wide-left"><div>${panel(nf.cup ? 'Próxima eliminatória' : 'Próximo jogo', fixture + `<div class="row"><button class="btn" data-act="go" data-screen="plantel">Preparar o onze</button><button class="btn" data-act="go" data-screen="tatica">Tática</button></div>`)}
+      `<div class="cols wide-left"><div>${panel(nf.cup ? 'Próxima eliminatória' : 'Próximo jogo', fixture + oppReportHTML(t, g) + `<div class="row"><button class="btn" data-act="go" data-screen="tatica">Preparar o onze e a tática</button></div>`)}
         ${panel('Notícias do mundo', news ? `<ul class="list news">${news}</ul>` : empty('Sem notícias.'))}</div>
         <div>${panel(`${t.div}.ª Divisão`, miniTable(t.div), `<button class="btn ghost small" data-act="go" data-screen="classificacao">Ver todas</button>`, true)}
         ${panel(isLocal() ? 'Treinadores neste PC' : 'Treinadores do mundo', `<ul class="list">${coaches}</ul>${isLocal() && w.hostId === S.user.id ? `<p style="margin-top:10px"><button class="btn small" data-act="go" data-screen="opcoes">Juntar ou retirar amigos</button></p>` : ''}`)}</div></div>`;

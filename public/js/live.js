@@ -52,9 +52,12 @@ register('jogo', {
           ${side ? `<button class="btn small tac-toggle" data-act="tac-panel">Tática</button><div class="tac-panel" id="tacPanel" hidden>${tacPanelHTML()}</div>` : ''}
           <div class="imm-tools"><button class="btn small imm-in" data-act="immersive" title="Ver o jogo no ecrã inteiro">⤢ Ecrã inteiro</button><button class="btn small imm-only" data-act="bench-panel">Banco e relato</button><button class="btn small imm-only" data-act="immersive-off" title="Sair do ecrã inteiro">✕</button></div>
           <div class="moment" id="moment"></div>
+          <div class="scorer-card" id="scorerCard" hidden></div>
+          <div class="replay-tag" id="replayTag" hidden><span>REPETIÇÃO</span><button class="btn small" data-act="skip-replay">Saltar ›</button></div>
           <div id="stageOverlay"></div>
         </div>
-        <div class="stage-tools">${speedSlider(true)}${prefView() === '3d' ? `<div class="seg" id="camSeg">${cams.map(([k, l]) => `<button class="${cam === k ? 'on' : ''}" data-act="cam" data-cam="${k}">${l}</button>`).join('')}</div>` : ''}${prefView() === '3d' ? `<button class="btn small ghost" data-act="radar" title="Mostrar ou esconder o radar">Radar</button>` : ''}<div class="seg">${[['3d', '3D'], ['2d', '2D']].map(([k, l]) => `<button class="${prefView() === k ? 'on' : ''}" data-act="live-view" data-v="${k}">${l}</button>`).join('')}</div></div>
+        <div class="stage-tools">${speedSlider(true)}${prefView() === '3d' ? `<div class="seg" id="camSeg">${cams.map(([k, l]) => `<button class="${cam === k ? 'on' : ''}" data-act="cam" data-cam="${k}">${l}</button>`).join('')}</div>` : ''}${prefView() === '3d' ? `<button class="btn small ghost" data-act="radar" title="Mostrar ou esconder o radar">Radar</button><button class="btn small ghost ${replaysOn() ? 'on' : ''}" data-act="replays" title="Repetir os golos">Repetições ${replaysOn() ? 'sim' : 'não'}</button>` : ''}<div class="seg">${[['3d', '3D'], ['2d', '2D']].map(([k, l]) => `<button class="${prefView() === k ? 'on' : ''}" data-act="live-view" data-v="${k}">${l}</button>`).join('')}</div></div>
+        <div class="squad-bar" id="squadBar">${squadBarHTML(m)}</div>
         <div class="ticker"><span class="dotlive"></span><span id="ticker">${esc(home.name)} – ${esc(away.name)} · ${m.cup ? esc(S.world.live.cupStage || 'Taça') : `${m.division}.ª Divisão`}${m.derby ? ' · dérbi' : ''}</span></div>
         ${liveTabsHTML(m)}
       </div>
@@ -160,15 +163,17 @@ function statsHTML(m) {
   return row('Posse de bola', p.home, p.away, v => v + '%') + row('Remates', m.shots?.home, m.shots?.away) + row('À baliza', m.shotsOnTarget?.home, m.shotsOnTarget?.away) + row('Golos esperados', m.xg?.home, m.xg?.away, v => Number(v).toFixed(2)) + row('Passes certos', m.accuratePasses?.home, m.accuratePasses?.away) + row('Cantos', m.corners?.home, m.corners?.away) + row('Faltas', m.fouls?.home, m.fouls?.away) + row('Foras de jogo', m.offsides?.home, m.offsides?.away);
 }
 // V14.4: under the pitch — tabs for live scores, match stats and both teams' players (fatigue, goals, shots, cards)
-const LIVE_TABS = [['res', 'Resultados ao vivo'], ['stats', 'Estatísticas'], ['players', 'Jogadores']];
-function liveTab() { const t = localStorage.getItem('rf14-livetab'); return LIVE_TABS.some(x => x[0] === t) ? t : 'res'; }
+// V16: one tab per team (your team's tab is where substitutions are made)
+const liveTabs = m => [['res', 'Resultados ao vivo'], ['stats', 'Estatísticas'], ['home', shortName(club(m.home) || {}) || 'Casa'], ['away', shortName(club(m.away) || {}) || 'Fora']];
+function liveTab(m) { let t = localStorage.getItem('rf14-livetab'); if (t === 'players') t = sideOf(m) || 'home'; return ['res', 'stats', 'home', 'away'].includes(t) ? t : 'res'; }
 function liveTabsHTML(m) {
-  const tab = liveTab();
-  const seg = `<div class="seg live-tabs" role="tablist">${LIVE_TABS.map(([k, l]) => `<button role="tab" aria-selected="${tab === k}" class="${tab === k ? 'on' : ''}" data-act="live-tab" data-tab="${k}">${l}</button>`).join('')}</div>`;
+  const tab = liveTab(m), mine = sideOf(m);
+  const seg = `<div class="seg live-tabs" role="tablist">${liveTabs(m).map(([k, l]) => `<button role="tab" aria-selected="${tab === k}" class="${tab === k ? 'on' : ''} ${k === mine ? 'mine' : ''}" data-act="live-tab" data-tab="${k}">${k === 'home' || k === 'away' ? crest(club(m[k]), 's') + ' ' : ''}${esc(l)}${k === mine ? ' <small>(a tua)</small>' : ''}</button>`).join('')}</div>`;
   return `<section class="panel live-tabbed"><header>${seg}<span class="muted" id="liveProgress" ${tab === 'res' ? '' : 'hidden'}>${progress()}</span></header>
     <div class="body" data-pane="res" ${tab === 'res' ? '' : 'hidden'}><div class="scores" id="liveScores">${scoresHTML(false)}</div></div>
     <div class="body" data-pane="stats" ${tab === 'stats' ? '' : 'hidden'}><div id="stats">${statsHTML(m)}</div></div>
-    <div class="body flush" data-pane="players" ${tab === 'players' ? '' : 'hidden'}><div id="livePlayers">${playersHTML(m)}</div></div></section>`;
+    <div class="body flush" data-pane="home" ${tab === 'home' ? '' : 'hidden'}><div id="livePlayersHome">${playersHTML(m, 'home')}</div></div>
+    <div class="body flush" data-pane="away" ${tab === 'away' ? '' : 'hidden'}><div id="livePlayersAway">${playersHTML(m, 'away')}</div></div></section>`;
 }
 actions['live-tab'] = el => {
   localStorage.setItem('rf14-livetab', el.dataset.tab);
@@ -176,9 +181,15 @@ actions['live-tab'] = el => {
   box.querySelectorAll('[data-act="live-tab"]').forEach(b => { const on = b === el; b.classList.toggle('on', on); b.setAttribute('aria-selected', on); });
   box.querySelectorAll('[data-pane]').forEach(p => { p.hidden = p.dataset.pane !== el.dataset.tab; });
   const pr = document.getElementById('liveProgress'); if (pr) pr.hidden = el.dataset.tab !== 'res';
-  const m = watched(); if (m && el.dataset.tab === 'players') { const lp = document.getElementById('livePlayers'); if (lp) lp.innerHTML = playersHTML(m); }
+  const m = watched(); if (m) refreshTeamPanes(m, true);
 };
-function playersHTML(m) {
+function refreshTeamPanes(m, force) {
+  for (const [id, side] of [['livePlayersHome', 'home'], ['livePlayersAway', 'away']]) {
+    const el = document.getElementById(id); if (!el || (!force && el.closest('[hidden]'))) continue;
+    const h = playersHTML(m, side); if (el.dataset.h !== h) { el.dataset.h = h; el.innerHTML = h; }
+  }
+}
+function playersHTML(m, only) {
   const ev = visibleEvents(m), off = new Set(m.sentOff || []), outs = new Set(m.subbedOut || []), hurt = new Set(m.injured || []);
   // totals come from the server; moments the pitch has not shown yet are taken off, so nothing is spoiled
   const ahead = (m.events || []).filter(e => !ev.includes(e));
@@ -188,9 +199,15 @@ function playersHTML(m) {
     const a = ahead.filter(e => e.playerId === id);
     return { g: r.g - a.filter(e => e.type === 'goal' && e.scorerId !== null).length, sh: r.sh - a.filter(e => ['goal', 'shot', 'penalty-miss'].includes(e.type)).length };
   };
+  const rts = shownRatings(m);
   const team = side => {
     const t = club(m[side]); if (!t) return '';
-    const ids = [...(m.lineups?.[side] || [])];
+    const mine = sideOf(m) === side && m.phase !== 'finished', canSub = mine && (m.substitutions?.[side] ?? 0) < 3;
+    const lineup = m.lineups?.[side] || [];
+    // an injured player while the game is stopped for him: already picked to go off
+    const hurtNow = mine && m.phase === 'injury' && m.pausedSide === side ? lineup.find(id => (m.injured || []).includes(id)) : null;
+    const pickId = canSub ? (L.subOut || hurtNow) : null;
+    const ids = [...lineup];
     for (const id of outs) if (!ids.includes(id) && t.players.some(p => p.id === id)) ids.push(id);
     const order = { G: 0, D: 1, M: 2, A: 3 };
     const ps = ids.map(id => t.players.find(p => p.id === id)).filter(Boolean).sort((a, b) => (outs.has(a.id) - outs.has(b.id)) || order[a.pos] - order[b.pos]);
@@ -202,11 +219,67 @@ function playersHTML(m) {
       const cards = `${yc ? '<i class="card-y" title="Amarelo"></i>' : ''}${off.has(p.id) ? '<i class="card-r" title="Vermelho"></i>' : ''}`;
       const state = off.has(p.id) ? '<span class="tag red">expulso</span>' : outs.has(p.id) ? '<span class="tag">saiu</span>' : hurt.has(p.id) ? '<span class="tag red">lesionado</span>' : '';
       const lvl = cond < 60 ? 'low' : cond < 80 ? 'mid' : '';
-      return `<tr class="${outs.has(p.id) || off.has(p.id) ? 'gone' : ''}"><td>${posChip(p)}</td><td class="nm">${esc(p.name)} ${state}</td><td class="num c-force">${p.skill}</td><td class="cond-cell"><span class="cbar ${lvl}"><i style="width:${Math.max(0, Math.min(100, cond))}%"></i></span><b>${cond}%</b></td><td class="num">${goals || ''}</td><td class="num">${shots || ''}</td><td class="cards">${cards}</td></tr>`;
+      const onPitch = !outs.has(p.id) && !off.has(p.id);
+      const subBtn = canSub ? `<td class="sub-cell">${onPitch ? `<button type="button" class="btn small ${pickId === p.id ? 'primary' : 'ghost'}" data-act="sb-pick" data-id="${pickId === p.id ? '' : p.id}">${pickId === p.id ? 'Cancelar' : 'Trocar'}</button>` : ''}</td>` : '';
+      let subRow = '';
+      if (canSub && pickId === p.id) {
+        const bench = t.players.filter(q => !lineup.includes(q.id) && !outs.has(q.id) && !(q.injury > 0) && q.pos === p.pos).sort((a, b) => b.skill - a.skill);
+        subRow = `<tr class="sub-row"><td colspan="9"><span class="muted">Entra para o lugar de <b>${esc(p.name)}</b>:</span> ${bench.map(q => `<button type="button" class="sb-in" data-act="sb-sub" data-out="${p.id}" data-in="${q.id}">${posChip(q)}<span>${esc(q.name)}</span><b>${q.skill}</b></button>`).join('') || '<span class="muted">Não há suplentes para esta posição.</span>'}</td></tr>`;
+      }
+      return `<tr class="${outs.has(p.id) || off.has(p.id) ? 'gone' : ''} ${pickId === p.id ? 'picking' : ''}"><td>${posChip(p)}</td><td class="nm">${esc(p.name)} ${state}</td><td class="num c-force">${p.skill}</td><td class="cond-cell"><span class="cbar ${lvl}"><i style="width:${Math.max(0, Math.min(100, cond))}%"></i></span><b>${cond}%</b></td><td class="num">${goals || ''}</td><td class="num">${shots || ''}</td><td class="cards">${cards}</td><td class="num"><span class="sb-rt ${(rts[p.id] ?? 64) >= 80 ? 'top' : (rts[p.id] ?? 64) >= 70 ? 'good' : (rts[p.id] ?? 64) < 60 ? 'bad' : ''}">${((rts[p.id] ?? 64) / 10).toFixed(1)}</span></td>${subBtn}</tr>${subRow}`;
     }).join('');
-    return `<div class="lp-team"><h5>${crest(t, 's')} ${esc(t.name)}</h5><div class="table-wrap"><table class="lp"><thead><tr><th>Pos.</th><th>Jogador</th><th class="num c-force" title="Força">Força</th><th>Cansaço</th><th class="num" title="Golos">G</th><th class="num" title="Remates">Rem.</th><th>Cartões</th></tr></thead><tbody>${rows}</tbody></table></div></div>`;
+    const nSubs = m.substitutions?.[side] ?? 0;
+    const pend = mine ? (m.pendingSubs || []).filter(x => x.side === side).map(x => `<div class="sub-pend">⏳ <b>${esc(t.players.find(q => q.id === x.inId)?.name || '')}</b> entra para o lugar de <b>${esc(t.players.find(q => q.id === x.outId)?.name || '')}</b> quando a bola sair.</div>`).join('') : '';
+    const subHead = mine ? `<div class="sub-head"><b>Substituições ${nSubs}/3</b> <span class="muted">${canSub ? '· carrega em Trocar (⇄) no jogador que sai' : '· já fizeste as três'}</span></div>${pend}` : `<div class="sub-head muted">Equipa adversária · só para ver</div>`;
+    const benchList = t.players.filter(q => !lineup.includes(q.id) && !outs.has(q.id)).sort((a, b) => ({ G: 0, D: 1, M: 2, A: 3 })[a.pos] - ({ G: 0, D: 1, M: 2, A: 3 })[b.pos]);
+    const benchHTML = benchList.length ? `<div class="sub-bench"><span class="muted">Suplentes:</span> ${benchList.map(q => `<span class="bench-mini">${posChip(q)} ${esc(q.name.split(' ').slice(-1)[0])} <b>${q.skill}</b>${q.injury > 0 ? ' <i class="inj">+</i>' : ''}</span>`).join('')}</div>` : '';
+    return `<div class="lp-team">${subHead}<div class="table-wrap"><table class="lp"><thead><tr><th>Pos.</th><th>Jogador</th><th class="num c-force" title="Força">Força</th><th>Cansaço</th><th class="num" title="Golos">G</th><th class="num" title="Remates">Rem.</th><th>Cartões</th><th class="num" title="Nota do jogo">Nota</th>${canSub ? '<th></th>' : ''}</tr></thead><tbody>${rows}</tbody></table></div>${benchHTML}</div>`;
   };
-  return `<div class="lp-wrap">${team('home')}${team('away')}</div><p class="muted" style="padding:6px 14px 12px">A barra mostra a condição física: cheia é fresco, vermelha é muito cansado.</p>`;
+  return `<div class="lp-wrap one">${team(only || 'home')}</div><p class="muted" style="padding:6px 14px 12px">A barra mostra a condição física: cheia é fresco, vermelha é muito cansado.</p>`;
+}
+// V16: the squad bar under the pitch — your XI with condition and a live match rating (FM style)
+function shownRatings(m) {
+  const rt = { ...(m.rt || {}) };
+  const vis = new Set(visibleEvents(m));
+  const conc = side => (m.lineups?.[side] || []).map(id => club(m[side])?.players.find(p => p.id === id)).filter(Boolean);
+  for (const e of m.events || []) {
+    if (vis.has(e)) continue; // not on the pitch yet: take its effect off so nothing is spoiled
+    const add = (id, d) => { if (id && rt[id] !== undefined) rt[id] -= d; };
+    if (e.type === 'goal') {
+      add(e.scorerId, 10); add(e.assistId, 5);
+      for (const p of conc(e.side === 'home' ? 'away' : 'home')) add(p.id, p.pos === 'G' ? -3 : p.pos === 'D' ? -1 : 0);
+    } else if (e.type === 'card') add(e.playerId, -3);
+    else if (e.type === 'red') add(e.playerId, -15);
+    else if (e.type === 'penalty-miss') add(e.playerId, -6);
+  }
+  return rt;
+}
+function squadBarHTML(m) {
+  const side = sideOf(m) || 'home', t = club(m[side]); if (!t) return '';
+  const ev = visibleEvents(m), off = new Set(m.sentOff || []), outs = new Set(m.subbedOut || []);
+  const ros = L.view?.roster?.() || [], numOf = id => ros.find(r => r.id === id)?.n;
+  const rt = shownRatings(m), order = { G: 0, D: 1, M: 2, A: 3 };
+  const ids = (m.lineups?.[side] || []).filter(id => !outs.has(id));
+  const ps = ids.map(id => t.players.find(p => p.id === id)).filter(Boolean).sort((a, b) => order[a.pos] - order[b.pos]);
+  const mine = sideOf(m) === side && m.phase !== 'finished', canSub = mine && (m.substitutions?.[side] ?? 0) < 3;
+  const urgent = m.phase === 'injury' && m.pausedSide === side ? ps.find(p => (m.injured || []).includes(p.id)) : null;
+  const pick = canSub ? (ps.find(p => p.id === L.subOut) || urgent) : null;
+  const chips = ps.map(p => {
+    const cond = m.condition?.[p.id] ?? p.fitness ?? 100, r = rt[p.id] ?? 64, lvl = cond < 60 ? 'low' : cond < 80 ? 'mid' : '';
+    const g = ev.filter(e => e.type === 'goal' && e.scorerId === p.id).length, a = ev.filter(e => e.type === 'goal' && e.assistId === p.id).length;
+    const yc = ev.some(e => e.type === 'card' && e.playerId === p.id), red = off.has(p.id) || ev.some(e => e.type === 'red' && e.playerId === p.id);
+    const icons = `${'<i class="sb-goal" title="Golo"></i>'.repeat(g)}${a ? `<i class="sb-ast" title="Assistência">A${a > 1 ? a : ''}</i>` : ''}${yc && !red ? '<i class="card-y" title="Amarelo"></i>' : ''}${red ? '<i class="card-r" title="Vermelho"></i>' : ''}`;
+    const nm = p.name.split(' ').slice(-1)[0], n = numOf(p.id);
+    const cls = r >= 80 ? 'top' : r >= 70 ? 'good' : r < 60 ? 'bad' : '';
+    const tag = canSub && !red ? `button type="button" data-act="sb-pick" data-id="${p.id}"` : 'div';
+    return `<${tag} class="sb-p ${red ? 'gone' : ''} ${pick?.id === p.id ? 'sel' : ''}" title="${esc(p.name)} · condição ${cond}% · nota ${(r / 10).toFixed(1)}${canSub ? ' · toca para substituir' : ''}">${posChip(p)}<span class="sb-nm">${n ? `<b>${n}</b> ` : ''}${esc(nm)}</span><span class="sb-ic">${icons}</span><span class="cbar ${lvl}"><i style="width:${Math.max(0, Math.min(100, cond))}%"></i></span><span class="sb-rt ${cls}">${(r / 10).toFixed(1)}</span></${tag.split(' ')[0]}>`;
+  }).join('');
+  const subs = '';
+  return `<div class="sb-main"><div class="sb-head">${crest(t, 's')}<span>${esc(shortName(t))}</span></div><div class="sb-list">${chips}</div></div>${subs}`;
+}
+function patchSquadBar(m) {
+  const el = document.getElementById('squadBar'); if (!el) return;
+  const html = squadBarHTML(m); if (el.dataset.html !== html) { el.innerHTML = html; el.dataset.html = html; }
 }
 function visibleEvents(m) {
   const ev = m.events || [];
@@ -240,12 +313,9 @@ function controlsHTML(m, side) {
     <div class="fields"><label class="field"><span>Mentalidade</span>${sel('lvM', ['Defender', 'Normal', 'Atacar'], c.mentality)}</label><label class="field"><span>Intensidade</span>${sel('lvI', ['Baixa', 'Normal', 'Alta'], c.intensity)}</label>
     <label class="field"><span>Ritmo</span>${sel('lvT', ['Lento', 'Normal', 'Rápido'], c.tempo)}</label><label class="field"><span>Linha</span>${sel('lvL', ['Recuada', 'Normal', 'Subida'], c.line)}</label>
     <label class="field"><span>Passe</span>${sel('lvP', ['Curto', 'Misto', 'Direto'], c.pass)}</label><label class="field"><span>Largura</span>${sel('lvW', ['Estreito', 'Normal', 'Largo'], c.width)}</label></div>
+    ${(club_.tacticSlots || []).some(Boolean) ? `<label class="field" style="margin-top:8px"><span>Mudar para uma tática guardada</span><select data-change="live-slot"><option value="">Escolher…</option>${club_.tacticSlots.map((sl, i) => sl ? `<option value="${i}">Tática ${i + 1} · ${esc(sl.formation)} · ${esc(sl.mentality)}</option>` : '').join('')}</select></label>` : ''}
     <p class="muted" style="margin:8px 0 0">As mudanças entram logo em campo e mantêm-se na 2.ª parte.</p>
-    <h3 style="margin:16px 0 8px">Substituições <small class="muted">${m.substitutions[side]} de 3</small></h3>
-    ${(m.pendingSubs || []).filter(x => x.side === side).map(x => `<div class="notice">⏳ <b>${esc(club_.players.find(p => p.id === x.inId)?.name || '')}</b> entra para o lugar de <b>${esc(club_.players.find(p => p.id === x.outId)?.name || '')}</b> quando a bola sair.</div>`).join('')}
-    ${canSub ? `<div class="stack"><label class="field"><span>Sai (condição física)</span><select id="lvOut" data-change="sub-out">${playing.map(p => `<option value="${p.id}" ${chosen?.id === p.id ? 'selected' : ''}>${esc(p.name)} · ${p.pos} · ${m.condition?.[p.id] ?? 100}%${m.injured.includes(p.id) ? ' · lesionado' : ''}</option>`).join('')}</select></label>
-      <label class="field"><span>Entra</span><select id="lvIn">${bench.map(p => `<option value="${p.id}">${esc(p.name)} · ${p.pos} · força ${p.skill}</option>`).join('') || '<option value="">Sem suplentes desta posição</option>'}</select></label>
-      <button class="btn" data-act="live-sub" ${bench.length ? '' : 'disabled'}>Fazer substituição</button></div>` : '<p class="muted">Já fizeste as três substituições.</p>'}`;
+    <p class="muted" style="margin:12px 0 0">Substituições: ${m.substitutions[side]} de 3 · fazem-se no separador da tua equipa, por baixo do campo.</p>`;
 }
 const structOf = (m, side) => [m.id, m.phase, m.substitutions?.[side], (m.pendingSubs || []).length, (m.lineups?.[side] || []).join(','), m.halfReady?.[side], (m.injured || []).join(','), (m.sentOff || []).join(','), L.subOut].join('|');
 
@@ -435,6 +505,7 @@ function contrastOn(hex) {
   return (r * 299 + g * 587 + b * 114) / 1000 > 150 ? '#111' : '#fff';
 }
 function onFrame(f) {
+  if (L.view?.replaying) { const lab = document.getElementById('ownerLabel'); if (lab) lab.hidden = true; const pm = document.getElementById('pMarks'); if (pm && pm.innerHTML) pm.innerHTML = ''; return; }   // a replay: score, clock, commentary and bar stay where the match is
   L.shownClock = f.clock; L.shownTick = f.playhead;
   const m = watched(); if (!m) return;
   const running = m.phase === 'first' || m.phase === 'second' || ((m.phase === 'finished' || m.phase === 'halftime') && !caughtUp(m));
@@ -458,6 +529,7 @@ function onFrame(f) {
   }
   if (L.kind === '3d') drawMarks(); else { const pm = document.getElementById('pMarks'); if (pm && pm.innerHTML) pm.innerHTML = ''; }
   if (running) refreshEvents(m);
+  if ((L.sbTick = (L.sbTick || 0) + 1) % 12 === 0) patchSquadBar(m);
   if (L.kind === '3d' && (L.radarTick = (L.radarTick || 0) + 1) % 2 === 0) drawRadar();
 }
 // V14.4: over the 3D players — the name (and yellow card, if booked) of the players you click
@@ -504,6 +576,42 @@ function showMoment(text, sub = '', goal = false, icon = '') {
 }
 function onMoment(mo) { if (RES[mo.res] && mo.res !== 'goal') showMoment(RES[mo.res]); }
 function onGoal(side) { const m = watched(); if (m) showMoment('Golo!', club(side ? m.away : m.home)?.name, true); }
+// V16: lower-third card with the scorer (kit colour, number, name, assist), a moment after "Golo!"
+const replaysOn = () => localStorage.getItem('rf14-replays') !== '0';
+// V16: goal replays (3D): when the celebration ends, the last seconds again from behind the goal, slower
+function scheduleReplay(m, e) {
+  clearTimeout(L.rpT);
+  if (L.kind !== '3d' || !L.view?.replay || !replaysOn()) return;
+  const id = L.matchId;
+  L.rpT = setTimeout(() => {
+    const v = L.view; if (!v?.replay || L.matchId !== id || v.replaying) return;
+    const p = v.replay(e.tick - 45, e.tick + 10, 10); if (!p) return;
+    const tag = document.getElementById('replayTag'); if (tag) tag.hidden = false;
+    const cap = document.getElementById('caption'); if (cap) cap.hidden = true;
+    L.cap = null;
+    p.then(() => { const t = document.getElementById('replayTag'); if (t) t.hidden = true; L.capTick = null; });
+  }, 6800);
+}
+function showScorer(m, e, vis) {
+  const el = document.getElementById('scorerCard'); if (!el) return;
+  const side = e.side === 'away' ? 'away' : 'home', t = club(m[side]); if (!t) return;
+  const kits = matchKits(club(m.home), club(m.away)), kit = kits[side];
+  const og = e.scorerId === null, pen = /^PENÁLTI/.test(e.text);
+  const ros = L.view?.roster?.() || [];
+  const scorer = og ? null : t.players.find(p => p.id === e.scorerId);
+  const ogName = og ? (e.text.match(/Autogolo de ([^!]+)!/) || [])[1] : null;
+  const n = scorer ? ros.find(r => r.id === scorer.id)?.n : null;
+  const assist = e.assistId ? t.players.find(p => p.id === e.assistId)?.name : (e.text.match(/Assistência de ([^.]+)\./) || [])[1];
+  const nth = scorer ? vis.filter(x => x.type === 'goal' && x.scorerId === scorer.id).length : 0;
+  const sub = og ? 'Autogolo' : [pen ? 'De penálti' : /de cabeça/.test(e.text) ? 'De cabeça' : '', assist ? `Assistência: ${assist}` : ''].filter(Boolean).join(' · ');
+  const extra = nth === 2 ? 'BIS!' : nth === 3 ? 'HAT-TRICK!' : nth > 3 ? `${nth} golos!` : '';
+  el.style.setProperty('--sc', kit[0]); el.style.setProperty('--scText', contrastOn(kit[0]));
+  el.innerHTML = `<div class="sc-num">${n || '⚽'}</div><div class="sc-body"><div class="sc-top">${crest(t, 's')}<span>${esc(t.name)}</span><span class="sc-min">${esc(String(e.minute))}'</span></div><div class="sc-name">${esc(og ? ogName || '' : scorer?.name || '')}${extra ? ` <em>${extra}</em>` : ''}</div>${sub ? `<div class="sc-sub">${esc(sub)}</div>` : ''}</div>`;
+  clearTimeout(L.scT1); clearTimeout(L.scT2);
+  scheduleReplay(m, e);
+  L.scT1 = setTimeout(() => { el.hidden = false; el.classList.remove('out'); void el.offsetWidth; el.classList.add('in'); }, 1500);
+  L.scT2 = setTimeout(() => { el.classList.add('out'); setTimeout(() => { el.hidden = true; el.classList.remove('in', 'out'); }, 400); }, 6500);
+}
 function refreshEvents(m) {
   const box = document.getElementById('events'); if (!box) return;
   const vis = visibleEvents(m); const key = vis.length + ':' + (vis.at(-1)?.text || '');
@@ -512,11 +620,12 @@ function refreshEvents(m) {
   // substitutions, injuries and cards get a caption on the pitch when the picture reaches them
   L.capShown ||= new Set();
   for (const e of vis) {
-    if (!['sub', 'injury', 'red', 'card'].includes(e.type) || e.tick === undefined) continue;
+    if (!['sub', 'injury', 'red', 'card', 'goal'].includes(e.type) || e.tick === undefined) continue;
     const key = m.id + e.tick + e.text; if (L.capShown.has(key)) continue;
     L.capShown.add(key);
     if (e.tick < L.shownTick - 80) continue; // old news (e.g. after opening the match late)
     const team = club(e.side === 'away' ? m.away : m.home)?.name || '';
+    if (e.type === 'goal') { showScorer(m, e, vis); continue; }
     if (e.type === 'sub') { const mm = e.text.match(/sai (.+), entra (.+)\.$/); showMoment('Substituição', mm ? `Sai ${mm[1]} · entra ${mm[2]}` : e.text); }
     else if (e.type === 'injury') { const mm = e.text.match(/Lesão de ([^.]+)\./); showMoment('Jogador lesionado', `${mm ? mm[1] : ''} (${team})`); }
     else if (e.type === 'red') showMoment('Expulsão!', e.text.replace(/^[^A-Za-zÀ-ú]+/, ''), false, cardIcon(e));
@@ -531,7 +640,7 @@ function patch() {
   const sk = document.getElementById('skipBox'); if (sk) { const h = skipBtn(); if (sk.dataset.h !== h) { sk.dataset.h = h; sk.innerHTML = h; } }
   const m = watched(); if (!m) return;
   const st = document.getElementById('stats'); if (st) st.innerHTML = statsHTML(m);
-  const lp = document.getElementById('livePlayers'); if (lp && !lp.closest('[hidden]')) lp.innerHTML = playersHTML(m);
+  refreshTeamPanes(m);
   refreshEvents(m);
   const side = sideOf(m), ctl = document.getElementById('controls');
   if (ctl && side) {
@@ -547,6 +656,8 @@ actions.cam = el => { localStorage.setItem('rf14-cam', el.dataset.cam); L.view?.
 actions['live-view'] = el => { localStorage.setItem('rf14-view', el.dataset.v); destroyView(); emit('rerender'); };
 actions.watch = el => { L.pick = el.dataset.id || null; destroyView(); L.matchId = null; emit('rerender'); };
 actions['tac-panel'] = () => { const p = document.getElementById('tacPanel'); if (p) { p.hidden = !p.hidden; if (!p.hidden) p.innerHTML = tacPanelHTML(); } };
+actions.replays = (el) => { const on = !replaysOn(); localStorage.setItem('rf14-replays', on ? '1' : '0'); const b = el?.closest?.('button') || document.querySelector('[data-act=replays]'); if (b) { b.classList.toggle('on', on); b.textContent = `Repetições ${on ? 'sim' : 'não'}`; } if (!on) { clearTimeout(L.rpT); L.view?.skipReplay?.(); } };
+actions['skip-replay'] = () => { L.view?.skipReplay?.(); };
 actions.radar = () => { const on = localStorage.getItem('rf14-radar') !== '0'; localStorage.setItem('rf14-radar', on ? '0' : '1'); const cv = document.getElementById('radar'); if (cv) cv.remove(); else { const c = document.createElement('canvas'); c.className = 'radar'; c.id = 'radar'; c.width = 210; c.height = 136; document.getElementById('stage')?.appendChild(c); } };
 // tactics: every change is sent at once (debounced) and both panels show the same choice
 const TAC_IDS = { mentality: ['tpM', 'lvM'], intensity: ['tpI', 'lvI'], tempo: ['tpT', 'lvT'], line: ['tpL', 'lvL'], pass: ['tpP', 'lvP'], width: ['tpW', 'lvW'] };
@@ -559,6 +670,13 @@ function sendTac(next, label) {
   tacTimer = setTimeout(() => { const v = { ...L.tac }; run(() => post('live-tactics', v), label || 'Tática aplicada.'); }, 350);
 }
 actions['tac-preset'] = el => { const [name, v] = PRESETS[Number(el.dataset.i)]; sendTac(v, `Tática: ${name.toLowerCase()}.`); };
+// V16: a saved tactic in one go (mentality, intensity and the team instructions; the formation stays as it is in this game)
+changes['live-slot'] = el => {
+  const m = watched(), side = m && sideOf(m), sl = side && club(m[side])?.tacticSlots?.[Number(el.value)]; if (!sl) return;
+  const x = sl.tactics || {};
+  sendTac({ mentality: sl.mentality, intensity: sl.intensity, tempo: x.tempo || 'Normal', line: x.line || 'Normal', pass: x.pass || 'Misto', width: x.width || 'Normal', trap: !!x.trap }, `Tática ${Number(el.value) + 1} aplicada.`);
+  el.value = '';
+};
 changes['live-tac'] = el => {
   if (el.id === 'tpX') return sendTac({ trap: el.checked });
   const key = Object.keys(TAC_IDS).find(k => TAC_IDS[k].includes(el.id));
@@ -567,6 +685,18 @@ changes['live-tac'] = el => {
 actions['live-skip'] = () => { if (L.skipping) return; L.skipping = true; const sk = document.getElementById('skipBox'); if (sk) sk.innerHTML = skipBtn(); run(() => post('live-skip', {}), 'A saltar para os resultados finais…').then(r => { if (r === undefined) { L.skipping = false; const b = document.getElementById('skipBox'); if (b) b.innerHTML = skipBtn(); } }); };
 actions['half-go'] = () => run(() => post('live-continue', {}), 'Pronto para a 2.ª parte.');
 changes['sub-out'] = el => { L.subOut = el.value; const m = watched(), side = m && sideOf(m); if (side) { L.struct = structOf(m, side); document.getElementById('controls').innerHTML = controlsHTML(m, side); } };
+actions['sb-pick'] = el => {
+  L.subOut = el.dataset.id === L.subOut ? null : (el.dataset.id || null);
+  const m = watched(); if (!m) return;
+  // from the squad bar: open your team's tab, where the bench is
+  const side = sideOf(m), tabBtn = side && document.querySelector(`[data-act="live-tab"][data-tab="${side}"]`);
+  if (L.subOut && tabBtn && liveTab(m) !== side) { actions['live-tab'](tabBtn); tabBtn.scrollIntoView({ block: 'nearest', behavior: 'smooth' }); }
+  patchSquadBar(m); refreshTeamPanes(m, true);
+};
+actions['sb-sub'] = el => {
+  const outId = el.dataset.out, inId = el.dataset.in; L.subOut = null;
+  run(() => post('live-sub', { outId, inId }), r => r?.result?.pending ? 'Substituição pronta: entra quando a bola sair.' : 'Substituição feita.');
+};
 actions['live-sub'] = () => {
   const outId = document.getElementById('lvOut')?.value, inId = document.getElementById('lvIn')?.value;
   if (!outId || !inId) return toast('Escolhe quem sai e quem entra.');

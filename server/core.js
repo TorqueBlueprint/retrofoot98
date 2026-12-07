@@ -317,6 +317,9 @@ function advance(w, providedResults = null) {
       sh.ga += r.ag;
       sa.gf += r.ag;
       sa.ga += r.hg;
+      // V16: last 5 league results (V/E/D) for the opponent report
+      sh.form = ((sh.form || '') + (r.hg > r.ag ? 'V' : r.hg < r.ag ? 'D' : 'E')).slice(-5);
+      sa.form = ((sa.form || '') + (r.ag > r.hg ? 'V' : r.ag < r.hg ? 'D' : 'E')).slice(-5);
       if (r.hg > r.ag) {
         sh.won++;
         sh.pts += 3;

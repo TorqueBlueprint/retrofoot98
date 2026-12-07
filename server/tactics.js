@@ -38,7 +38,9 @@ function setAdvanced(t, body) {
       const hasPos = Number.isFinite(Number(v.px)) && Number.isFinite(Number(v.py)) && v.px !== null && v.py !== null && v.px !== '' && v.py !== '';
       const px = hasPos ? Math.round(Math.max(7, Math.min(93, Number(v.px))) * 10) / 10 : undefined, py = hasPos ? Math.round(Math.max(7, Math.min(84, Number(v.py))) * 10) / 10 : undefined;
       if (mark) markers++;
-      if (run || shoot || mark || stay || adx || ady || hasPos) { ins[pid] = { run: stay ? Math.min(0, run) : run, shoot, mark, stay }; if (adx || ady) { ins[pid].adx = adx; ins[pid].ady = ady; } if (hasPos) { ins[pid].px = px; ins[pid].py = py; } }
+      // V16: the role picked in the tactics screen (only its name; its effect is the instructions above)
+      const role = typeof v.role === 'string' && /^[a-z0-9]{1,8}$/.test(v.role) ? v.role : undefined;
+      if (run || shoot || mark || stay || adx || ady || hasPos || role) { ins[pid] = { run: stay ? Math.min(0, run) : run, shoot, mark, stay }; if (adx || ady) { ins[pid].adx = adx; ins[pid].ady = ady; } if (hasPos) { ins[pid].px = px; ins[pid].py = py; } if (role) ins[pid].role = role; }
     }
     t.instructions = ins;
   }
@@ -59,6 +61,23 @@ function setAdvanced(t, body) {
   }
 }
 
+/** V16: up to 3 saved tactics per club (Tática 1/2/3). Each one is checked with the same rules as the live tactic. */
+function setSlots(t, slots, formations) {
+  if (!Array.isArray(slots)) return;
+  t.tacticSlots = slots.slice(0, 3).map((sl, i) => {
+    if (!sl || typeof sl !== 'object') return null;
+    const tmp = { players: t.players };
+    setAdvanced(tmp, { tactics: sl.tactics || {}, instructions: sl.instructions || {}, planB: sl.planB || null });
+    return {
+      name: String(sl.name || `Tática ${i + 1}`).slice(0, 20),
+      formation: formations[sl.formation] ? sl.formation : t.formation,
+      mentality: pick(sl.mentality, OPTIONS.mentality, 'Normal'), intensity: pick(sl.intensity, OPTIONS.intensity, 'Normal'),
+      tactics: tmp.tactics, instructions: tmp.instructions, planB: tmp.planB
+    };
+  });
+  if (Number.isInteger(t.activeSlot) && !t.tacticSlots[t.activeSlot]) t.activeSlot = null;
+}
+
 /** Live: activates plan B once when its condition is met. Returns text for the commentary or null. */
 function checkPlanB(t, m, side) {
   const pb = t.planB;
@@ -77,4 +96,4 @@ function botTactics(t) {
   t.tactics = { line: r < 0.25 ? 'Recuada' : r > 0.8 ? 'Subida' : 'Normal', trap: Math.random() < 0.15, tempo: 'Normal', width: 'Normal', pass: Math.random() < 0.3 ? 'Direto' : 'Misto', cornerCB: Math.random() < 0.5, setp: {} };
 }
 
-module.exports = { OPTIONS, setAdvanced, checkPlanB, botTactics };
+module.exports = { OPTIONS, setAdvanced, setSlots, checkPlanB, botTactics };

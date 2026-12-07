@@ -412,6 +412,8 @@ async function api(req, res, url) {
     const error = game.validateLineup(team, b.lineup); if (error) { team.formation = previous; fail(400, error); }
     team.mentality = b.mentality; team.intensity = b.intensity; team.lineup = b.lineup;
     if (b.tactics || b.instructions || 'planB' in b) { try { tactics.setAdvanced(team, b); } catch (e) { fail(400, e.message); } }
+    if ('slots' in b) { try { tactics.setSlots(team, b.slots, game.FORMATIONS); } catch (e) { fail(400, e.message); } }
+    if ('activeSlot' in b) team.activeSlot = Number.isInteger(b.activeSlot) && b.activeSlot >= 0 && b.activeSlot < 3 ? b.activeSlot : null;
     return ok();
   }
   if (act === 'ready') {
