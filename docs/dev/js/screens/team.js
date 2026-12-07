@@ -379,9 +379,81 @@ function phaseBoardHTML(t, sq, d) {
   return `${seg}<div class="pitch-board phase-${phase}" role="group" aria-label="Onze titular"><div class="box top"></div><div class="box bottom"></div><div class="circle"></div><svg class="phase-lines" viewBox="0 0 100 100" preserveAspectRatio="none"><defs><marker id="phHead" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="4" markerHeight="4" orient="auto"><path d="M0,0 L10,5 L0,10 z"/></marker></defs>${lines}</svg>${dots}</div><p class="muted phase-help">${help}</p>`;
 }
 actions['tac-phase'] = el => { localStorage.setItem('rf-tac-phase', el.dataset.phase); emit('rerender'); };
+// V16: header meters (Intensidade · Risco · Eficácia) and the assistant's advice, worked out from the draft tactic
+function xiInfo(t, sq, d) {
+  return boardPlayers(t, d).map(sp => ({ ...sp, role: roleOf(d.instructions, sp.p, sp.x, sp.y) }));
+}
+function tacMeters(t, sq, d) {
+  const x = d.tactics || {}, xi = xiInfo(t, sq, d), ins = d.instructions;
+  const runners = xi.filter(q => (ins[q.p.id]?.run | 0) > 0).length;
+  const stayers = xi.filter(q => ins[q.p.id]?.stay).length;
+  const cl = v => Math.max(0, Math.min(10, Math.round(v)));
+  let i = { Baixa: 2, Normal: 5, Alta: 8 }[sq.intensity] ?? 5; const iWhy = [`intensidade ${sq.intensity.toLowerCase()}`];
+  if (x.tempo === 'Rápido') { i += 1; iWhy.push('ritmo rápido'); } else if (x.tempo === 'Lento') { i -= 1; iWhy.push('ritmo lento'); }
+  if (x.line === 'Subida') { i += 1; iWhy.push('linha subida'); }
+  if (runners) { i += runners * 0.3; iWhy.push(`${runners} jogador(es) a subir muito`); }
+  let r = { Defender: 2, Normal: 4, Atacar: 7 }[sq.mentality] ?? 4; const rWhy = [`mentalidade ${sq.mentality.toLowerCase()}`];
+  if (x.line === 'Subida') { r += 1.5; rWhy.push('linha subida'); } else if (x.line === 'Recuada') { r -= 1; rWhy.push('linha recuada'); }
+  if (x.trap) { r += 1.5; rWhy.push('armadilha de fora de jogo'); }
+  if (x.pass === 'Direto') { r += 0.5; rWhy.push('passe direto'); }
+  if (runners > 2) { r += (runners - 2) * 0.5; rWhy.push('muita gente a subir'); }
+  if (stayers) { r -= stayers * 0.4; rWhy.push(`${stayers} a ficar atrás`); }
+  const stars = xi.map(q => roleStars(t, q.p, q.role, q.p.pos));
+  const e = stars.reduce((a, b) => a + b, 0) / Math.max(1, stars.length) * 2;
+  return [
+    { k: 'Intensidade', v: cl(i), why: `Cansa mais quanto mais alto. Vem de: ${iWhy.join(', ')}.` },
+    { k: 'Risco', v: cl(r), why: `Mais golos a favor e contra quanto mais alto. Vem de: ${rWhy.join(', ')}.` },
+    { k: 'Eficácia', v: cl(e), why: `Média das estrelas dos 11 nas funções escolhidas (${(e / 2).toFixed(1)} de 5).` }
+  ];
+}
+function metersHTML(ms) {
+  return `<div class="tac-meters">${ms.map(m => `<div class="tm" title="${esc(m.why)}"><span>${m.k}</span><span class="tm-bar tm-${m.k === 'Eficácia' ? 'eff' : m.v >= 7 ? 'hi' : m.v <= 3 ? 'lo' : 'mid'}">${Array.from({ length: 10 }, (_, j) => `<i class="${j < m.v ? 'on' : ''}"></i>`).join('')}</span><b>${m.v}</b></div>`).join('')}</div>`;
+}
+function adviceList(t, sq, d) {
+  const x = d.tactics || {}, xi = xiInfo(t, sq, d), ins = d.instructions, out = [];
+  const outfield = t.players.filter(p => p.pos !== 'G').map(p => p.stats?.speed ?? p.skill).sort((a, b) => a - b);
+  const med = outfield[Math.floor(outfield.length / 2)] || 20;
+  const cbs = xi.filter(q => q.p.pos === 'D' && roleGroup(q.p, q.x, q.y) === 'DC');
+  const slowCB = cbs.filter(q => (q.p.stats?.speed ?? q.p.skill) < med * 0.88);
+  if ((x.line === 'Subida' || x.trap) && slowCB.length) out.push({ lvl: 'warn', txt: `${slowCB.length > 1 ? 'Os centrais' : 'O central'} ${slowCB.map(q => q.p.name.split(' ').slice(-1)[0]).join(' e ')} ${slowCB.length > 1 ? 'são lentos' : 'é lento'} para jogar com ${x.trap ? 'a armadilha de fora de jogo' : 'a linha subida'}. Uma bola nas costas e o avançado fica isolado.` });
+  for (const q of xi) {
+    const cond = q.p.fitness ?? 100;
+    if (q.p.injury > 0) out.push({ lvl: 'bad', txt: `${q.p.name} está lesionado e está no onze.` });
+    else if (cond < 75) {
+      const alt = t.players.filter(b => !sq.lineup.includes(b.id) && b.pos === q.p.pos && !(b.injury > 0) && (b.fitness ?? 100) >= 90 && b.skill >= q.p.skill - 3).sort((a, b) => b.skill - a.skill)[0];
+      out.push({ lvl: 'warn', txt: `${q.p.name} está cansado (${cond}%).${alt ? ` ${alt.name} (força ${alt.skill}) está fresco no banco.` : ''}` });
+    }
+    const st = roleStars(t, q.p, q.role, q.p.pos);
+    const best = ROLES[roleGroup(q.p, q.x, q.y)].map(r => ({ r, s: roleStars(t, q.p, r, q.p.pos) })).sort((a, b) => b.s - a.s)[0];
+    if (best && best.r.k !== q.role.k && best.s - st >= 1) out.push({ lvl: 'tip', txt: `${q.p.name} rende mais como ${best.r.n} (${best.s} ★) do que como ${q.role.n} (${st} ★).` });
+  }
+  const takers = xi.filter(q => q.p.pos !== 'G');
+  const bestBy = k => [...takers].sort((a, b) => (b.p.stats?.[k] ?? 0) - (a.p.stats?.[k] ?? 0))[0]?.p;
+  for (const [k, stat, label] of [['corner', 'pass', 'cantos'], ['fk', 'pass', 'livres'], ['pen', 'shot', 'penáltis']]) {
+    const id = x.setp?.[k]; if (!id) continue;
+    const cur = t.players.find(p => p.id === id), b = bestBy(stat);
+    if (cur && b && b.id !== cur.id && (b.stats?.[stat] ?? 0) - (cur.stats?.[stat] ?? 0) >= 5) out.push({ lvl: 'tip', txt: `Nos ${label}, ${b.name} (${stat === 'pass' ? 'passe' : 'remate'} ${b.stats[stat]}) é melhor do que ${cur.name} (${cur.stats[stat]}).` });
+  }
+  const mids = xi.filter(q => q.p.pos === 'M');
+  if (sq.mentality === 'Atacar' && mids.length && !mids.some(q => ins[q.p.id]?.stay || q.role.k === 'mdf') && xi.filter(q => (ins[q.p.id]?.run | 0) > 0).length >= 3) out.push({ lvl: 'warn', txt: 'Estás a atacar com muita gente e nenhum médio fica atrás. Um Médio Defensivo protege a defesa nos contra-ataques.' });
+  if (sq.intensity === 'Alta' && xi.filter(q => (q.p.fitness ?? 100) < 85).length >= 4) out.push({ lvl: 'warn', txt: 'Vários titulares já vêm cansados. Com intensidade alta vão quebrar na 2.ª parte.' });
+  return out;
+}
+function adviceHTML(list) {
+  if (!list.length) return `<div class="advice ok"><b>Conselho do adjunto</b><span>Nada a apontar. A equipa está bem montada.</span></div>`;
+  const ico = { bad: '⛔', warn: '⚠️', tip: '💡' };
+  const first = list.slice(0, 3), rest = list.slice(3);
+  return `<div class="advice"><b>Conselho do adjunto</b><ul>${first.map(a => `<li class="${a.lvl}">${ico[a.lvl]} ${esc(a.txt)}</li>`).join('')}</ul>${rest.length ? `<details><summary>Mais ${rest.length}</summary><ul>${rest.map(a => `<li class="${a.lvl}">${ico[a.lvl]} ${esc(a.txt)}</li>`).join('')}</ul></details>` : ''}</div>`;
+}
 const TAC_TABS = [['onze', 'Onze'], ['instrucoes', 'Instruções'], ['bolas', 'Bolas paradas'], ['planob', 'Plano B']];
 const isDirty = () => !!(S.drafts.squad?.dirty || S.drafts.tac?.dirty);
-function dirtyTag() { const el = document.getElementById('tacDirty'); if (el) el.hidden = !isDirty(); }
+function dirtyTag() {
+  const el = document.getElementById('tacDirty'); if (el) el.hidden = !isDirty();
+  // meters and advice follow every change straight away
+  const t = myClub(), mt = document.querySelector('.tac-meters'), ad = document.querySelector('.advice');
+  if (t && mt) mt.outerHTML = metersHTML(tacMeters(t, draft(), tacDraft()));
+  if (t && ad) ad.outerHTML = adviceHTML(adviceList(t, draft(), tacDraft()));
+}
 register('tatica', {
   label: 'Tática', title: 'Tática',
   render() {
@@ -419,21 +491,23 @@ register('tatica', {
     }
     return head('Tática', 'O onze, as instruções, as bolas paradas e o plano B, tudo num sítio. Só conta depois de carregar em Guardar.') +
       (lock ? '<div class="notice">Estás pronto para a jornada. Para mudar a equipa, carrega no botão em cima e volta a preparar.</div>' : '') +
-      bar + (issue ? `<div class="notice red">${esc(issue)}</div>` : '') + tabs('tatica', TAC_TABS, tab) + body;
+      bar + metersHTML(tacMeters(t, sq, d)) + (issue ? `<div class="notice red">${esc(issue)}</div>` : '') + adviceHTML(adviceList(t, sq, d)) + tabs('tatica', TAC_TABS, tab) + body;
   }
 });
 actions['tac-undo'] = () => { S.drafts.squad = null; S.drafts.tac = null; emit('rerender'); toast('Voltaste à tática guardada.'); };
 changes.tac = el => {
-  const d = tacDraft(); d.dirty = true; dirtyTag(); const path = el.dataset.key.split('.');
+  const d = tacDraft(); d.dirty = true; const path = el.dataset.key.split('.');
   let o = d; for (const k of path.slice(0, -1)) o = (o[k] ||= {});
   const k = path.at(-1);
   o[k] = el.type === 'checkbox' ? el.checked : el.type === 'number' ? Number(el.value) : el.value;
   if (path[1] === 'setp' && !el.value) delete o[k];
+  dirtyTag();
 };
 changes.ins = el => {
-  const d = tacDraft(); d.dirty = true; dirtyTag(); const v = (d.instructions[el.dataset.id] ||= {}); const k = el.dataset.key; delete v.role;
+  const d = tacDraft(); d.dirty = true; const v = (d.instructions[el.dataset.id] ||= {}); const k = el.dataset.key; delete v.role;
   if (k === 'mark' && el.checked && Object.values(d.instructions).filter(x => x.mark).length >= 2) { el.checked = false; return toast('Máximo de 2 marcações homem a homem.'); }
   v[k] = el.type === 'checkbox' ? el.checked : Number(el.value);
+  dirtyTag();
 };
 actions['save-tactics'] = async () => {
   const t = myClub(), sq = draft(), d = tacDraft();
