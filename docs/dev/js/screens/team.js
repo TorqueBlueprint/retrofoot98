@@ -355,6 +355,30 @@ changes['xi-pick'] = el => {
   if (b >= 0) [d.lineup[a], d.lineup[b]] = [d.lineup[b], d.lineup[a]]; else d.lineup[a] = inn;
   d.sel = null; d.dirty = true; emit('rerender');
 };
+// V16: the Onze board in three views — where each player defends (Sem bola), where he goes when we have the ball (Com bola), or both
+const PHASES = [['com', 'Com bola'], ['sem', 'Sem bola'], ['ambos', 'Ambos']];
+function phaseOf() { const v = localStorage.getItem('rf-tac-phase'); return PHASES.some(([k]) => k === v) ? v : 'ambos'; }
+function phaseBoardHTML(t, sq, d) {
+  const phase = phaseOf(), ins = d.instructions, x = d.tactics || {};
+  const lineShift = x.line === 'Recuada' ? 6 : x.line === 'Subida' ? -5 : 0;
+  const clampP = (v, lo, hi) => Math.max(lo, Math.min(hi, v));
+  const pts = boardPlayers(t, d).map(sp => {
+    const [ax, ay] = sp.p.pos === 'G' ? [0, 0] : arrowOf(ins[sp.p.id]);
+    const def = { x: sp.x, y: sp.p.pos === 'G' ? sp.y : clampP(sp.y + lineShift, 8, 86) };
+    const att = { x: clampP(sp.x + ax, 5, 95), y: clampP(sp.y + ay, 5, 90) };
+    return { ...sp, def, att, moves: Math.hypot(att.x - def.x, att.y - def.y) > 2 };
+  });
+  const dot = (p, pos, ghost) => `<button class="dot ${p.pos} ${ghost ? 'ghost' : ''} ${sq.sel === p.id ? 'sel' : ''} ${(p.fitness ?? 100) < 80 ? 'tired' : ''}" style="left:${pos.x}%;top:${pos.y}%" ${ghost ? 'tabindex="-1" aria-hidden="true"' : `data-act="pick" data-id="${p.id}"`} title="${esc(p.name)} · força ${p.skill}"><i>${p.skill}</i><span>${esc(p.name.split(' ').slice(-1)[0])}</span></button>`;
+  let lines = '', dots = '';
+  if (phase === 'ambos') {
+    lines = pts.filter(q => q.moves).map(q => `<line x1="${q.def.x}" y1="${q.def.y}" x2="${q.att.x}" y2="${q.att.y}" marker-end="url(#phHead)"/>`).join('');
+    dots = pts.map(q => (q.moves ? dot(q.p, q.def, true) : '') + dot(q.p, q.att, false)).join('');
+  } else dots = pts.map(q => dot(q.p, phase === 'com' ? q.att : q.def, false)).join('');
+  const seg = `<div class="seg phase-seg" role="tablist">${PHASES.map(([k, l]) => `<button role="tab" class="${phase === k ? 'on' : ''}" aria-selected="${phase === k}" data-act="tac-phase" data-phase="${k}">${l}</button>`).join('')}</div>`;
+  const help = phase === 'sem' ? 'Onde cada jogador fica quando o adversário tem a bola (a linha defensiva sobe ou desce o bloco).' : phase === 'com' ? 'Para onde cada jogador vai quando a tua equipa tem a bola (setas e funções).' : 'Círculo apagado: sem bola. Círculo cheio: com bola. A linha mostra o caminho entre os dois.';
+  return `${seg}<div class="pitch-board phase-${phase}" role="group" aria-label="Onze titular"><div class="box top"></div><div class="box bottom"></div><div class="circle"></div><svg class="phase-lines" viewBox="0 0 100 100" preserveAspectRatio="none"><defs><marker id="phHead" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="4" markerHeight="4" orient="auto"><path d="M0,0 L10,5 L0,10 z"/></marker></defs>${lines}</svg>${dots}</div><p class="muted phase-help">${help}</p>`;
+}
+actions['tac-phase'] = el => { localStorage.setItem('rf-tac-phase', el.dataset.phase); emit('rerender'); };
 const TAC_TABS = [['onze', 'Onze'], ['instrucoes', 'Instruções'], ['bolas', 'Bolas paradas'], ['planob', 'Plano B']];
 const isDirty = () => !!(S.drafts.squad?.dirty || S.drafts.tac?.dirty);
 function dirtyTag() { const el = document.getElementById('tacDirty'); if (el) el.hidden = !isDirty(); }
@@ -374,8 +398,8 @@ register('tatica', {
     let body = '';
     if (tab === 'onze') {
       const spots = boardSpots(t, sq);
-      const board = `<div class="pitch-board" role="group" aria-label="Onze titular"><div class="box top"></div><div class="box bottom"></div><div class="circle"></div>${spots.map(({ p, x: px, y }) => `<button class="dot ${p.pos} ${sq.sel === p.id ? 'sel' : ''} ${(p.fitness ?? 100) < 80 ? 'tired' : ''}" style="left:${px}%;top:${y}%" data-act="pick" data-id="${p.id}" title="${esc(p.name)} · força ${p.skill}"><i>${p.skill}</i><span>${esc(p.name.split(' ').slice(-1)[0])}</span></button>`).join('')}</div>`;
-      body = `<div class="board-wrap"><div>${board}<p class="muted" style="margin-top:8px">Toca num titular e depois noutro jogador para trocar, ou escolhe na lista.</p></div>${panel('Onze titular', elevenListHTML(t, sq, lock))}</div>`;
+      const board = phaseBoardHTML(t, sq, d);
+      body = `<div class="board-wrap"><div>${board}<p class="muted" style="margin-top:4px">Toca num titular e depois noutro jogador para trocar, ou escolhe na lista. As setas e as posições mudam-se no separador Instruções.</p></div>${panel('Onze titular', elevenListHTML(t, sq, lock))}</div>`;
     } else if (tab === 'instrucoes') {
       const team = Object.entries({ line: 'Linha defensiva', tempo: 'Ritmo', width: 'Largura', pass: 'Estilo de passe' }).map(([k, l]) => `<label class="field"><span>${l}</span>${sel('tactics.' + k, T_OPTS[k], x[k] || (k === 'pass' ? 'Misto' : 'Normal'), lock)}</label><p class="muted">${T_HELP[k]}</p>`).join('') +
         `<label class="check"><input type="checkbox" data-change="tac" data-key="tactics.trap" ${x.trap ? 'checked' : ''} ${lock ? 'disabled' : ''}> Armadilha de fora de jogo</label><p class="muted">A defesa sobe toda ao mesmo tempo. Apanha muitos foras de jogo, mas quando falha o avançado fica isolado.</p>`;
