@@ -629,3 +629,4 @@ html.immersive .caption { bottom: calc(60px + env(safe-area-inset-bottom, 0px));
 .replay-tag span { font-family: var(--head); font-weight: 800; letter-spacing: 0.08em; background: #c8102e; color: #fff; padding: 4px 10px; border-radius: 3px; animation: rpBlink 1.2s steps(2) infinite; }
 @keyframes rpBlink { 50% { opacity: 0.55; } }
 .stage:has(.replay-tag:not([hidden])) .imm-tools { visibility: hidden; }
+.replay-tag[hidden], .scorer-card[hidden] { display: none; }

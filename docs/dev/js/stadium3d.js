@@ -1393,9 +1393,9 @@ export function createStadium3D(container, opts = {}) {
   const tmp = new THREE.Vector3(), tmp2 = new THREE.Vector3(), tmp3 = new THREE.Vector3(), ballV = new THREE.Vector3();
   function endReplay() {
     const r = st.rp; if (!r) return;
-    st.rp = null; st.camSnap = false; st.lastScore = null; st.lastOwner = -1;
-    const latest = latestTick();
-    st.playhead = Math.max(st.frames[0]?.[0] || 0, latest - DELAY * st.hz);
+    st.rp = null; st.camSnap = false; st.lastOwner = -1;
+    // back to where the match was, then catch up a little faster: jumping ahead could skip a goal
+    st.playhead = Math.max(st.frames[0]?.[0] || 0, r.resume); st.catchUp = true;
     r.done?.();
   }
   function startReplay(from, to, ticksPerSec) {
@@ -1404,7 +1404,7 @@ export function createStadium3D(container, opts = {}) {
     const gx = Math.sign(s.a[2] / 10 - W / 2) || 1;
     for (const a of actsBetween(from - 1, to + 1)) st.actDone.delete(actKey(a));
     for (const t of [...st.dived]) if (t >= from - 5 && t <= to + 5) st.dived.delete(t);
-    st.rp = { from, to, gx, ticksPerSec, speed: 0.75, slowSpeed: 0.4, slowFrom: Math.round(ticksPerSec * 1.8) };
+    st.rp = { from, to, gx, ticksPerSec, speed: 0.8, slowSpeed: 0.45, slowFrom: Math.round(ticksPerSec * 1.6), resume: st.playhead ?? to };
     st.playhead = from; st.camSnap = false; st.lastOwner = -1;
     return new Promise(res => { st.rp.done = res; });
   }
@@ -1424,8 +1424,9 @@ export function createStadium3D(container, opts = {}) {
     else if (st.paused) { /* replay seek */ }
     else if (st.free) st.playhead += (st.playDt ?? dt) * st.hz;
     else if (st.playhead === null && st.frames[0] && st.frames[0][0] <= 2 && target - st.frames[0][0] < st.hz * 6) st.playhead = st.frames[0][0]; // opened at the start: show the kick-off
-    else if (st.playhead === null || target - st.playhead > st.hz * 6 || st.playhead > latest + 2) { if (window.__rfSlide && st.playhead !== null) (window.__rfSlide.snaps ||= []).push([Math.round(st.playhead), Math.round(target), latest, st.hz]); st.playhead = Math.max(st.frames[0]?.[0] || 0, target); st.lastScore = null; }  // a jump (hidden tab, late open): no celebration for goals scored meanwhile
-    else { const lag = target - st.playhead; const k = st.slow < 0.98 ? st.slow : clamp(1 + lag / (st.hz * 4), 0.85, 1.25); st.playhead = Math.min(latest, st.playhead + (st.playDt ?? dt) * st.hz * k); }
+    else if (st.playhead === null || target - st.playhead > st.hz * (st.catchUp ? 60 : 6) || st.playhead > latest + 2) { st.catchUp = false; if (window.__rfSlide && st.playhead !== null) (window.__rfSlide.snaps ||= []).push([Math.round(st.playhead), Math.round(target), latest, st.hz]); st.playhead = Math.max(st.frames[0]?.[0] || 0, target); st.lastScore = null; }  // a jump (hidden tab, late open): no celebration for goals scored meanwhile
+    else { const lag = target - st.playhead; if (st.catchUp && lag < st.hz * 1.5) st.catchUp = false;
+      const k = st.slow < 0.98 ? st.slow : st.catchUp ? 1.7 : clamp(1 + lag / (st.hz * 4), 0.85, 1.25); st.playhead = Math.min(latest, st.playhead + (st.playDt ?? dt) * st.hz * k); }
     while (st.rosterQ?.length && st.rosterQ[0][0] <= st.playhead) { const [, r, sig] = st.rosterQ.shift(); st.roster = r; st.rosterSig = sig; applyLooks(); }
     const s = sample(st.playhead);
     if (!s) return null;
@@ -1551,9 +1552,9 @@ export function createStadium3D(container, opts = {}) {
     } else if (st.rp) {
       // replay: high behind the goal that was scored in, a little to the side, following the ball
       const g = st.rp.gx;
-      desired.set(g * (W / 2 + 14), 9, clamp(bp.z * 0.5, -10, 10) + 6);
-      look.set(lerp(bp.x, g * W / 2, 0.25), 0.8, bp.z * 0.85);
-      camera.fov = lerp(camera.fov, 34, dt * 2);
+      desired.set(g * (W / 2 + 6), 6.5, clamp(bp.z * 0.45, -8, 8) - 3);
+      look.set(lerp(bp.x, g * W / 2, 0.15), 0.8, bp.z * 0.9);
+      camera.fov = lerp(camera.fov, 46, dt * 2);
     } else if (st.cam === 'tv') {
       tvBroadcast(dt, info, desired, look);
     } else if (st.cam === 'alto') {

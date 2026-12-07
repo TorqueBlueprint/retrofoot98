@@ -478,7 +478,7 @@ function contrastOn(hex) {
   return (r * 299 + g * 587 + b * 114) / 1000 > 150 ? '#111' : '#fff';
 }
 function onFrame(f) {
-  if (L.view?.replaying) { if (L.kind === '3d') drawMarks(); return; }   // a replay: score, clock, commentary and bar stay where the match is
+  if (L.view?.replaying) { const lab = document.getElementById('ownerLabel'); if (lab) lab.hidden = true; const pm = document.getElementById('pMarks'); if (pm && pm.innerHTML) pm.innerHTML = ''; return; }   // a replay: score, clock, commentary and bar stay where the match is
   L.shownClock = f.clock; L.shownTick = f.playhead;
   const m = watched(); if (!m) return;
   const running = m.phase === 'first' || m.phase === 'second' || ((m.phase === 'finished' || m.phase === 'halftime') && !caughtUp(m));
@@ -557,8 +557,8 @@ function scheduleReplay(m, e) {
   if (L.kind !== '3d' || !L.view?.replay || !replaysOn()) return;
   const id = L.matchId;
   L.rpT = setTimeout(() => {
-    const v = L.view; if (!v?.replay || L.matchId !== id || !running(watched() || {})) return;
-    const p = v.replay(e.tick - 55, e.tick + 12, 10); if (!p) return;
+    const v = L.view; if (!v?.replay || L.matchId !== id || v.replaying) return;
+    const p = v.replay(e.tick - 45, e.tick + 10, 10); if (!p) return;
     const tag = document.getElementById('replayTag'); if (tag) tag.hidden = false;
     const cap = document.getElementById('caption'); if (cap) cap.hidden = true;
     L.cap = null;
