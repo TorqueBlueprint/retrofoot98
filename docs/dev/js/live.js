@@ -53,9 +53,10 @@ register('jogo', {
           <div class="imm-tools"><button class="btn small imm-in" data-act="immersive" title="Ver o jogo no ecrã inteiro">⤢ Ecrã inteiro</button><button class="btn small imm-only" data-act="bench-panel">Banco e relato</button><button class="btn small imm-only" data-act="immersive-off" title="Sair do ecrã inteiro">✕</button></div>
           <div class="moment" id="moment"></div>
           <div class="scorer-card" id="scorerCard" hidden></div>
+          <div class="replay-tag" id="replayTag" hidden><span>REPETIÇÃO</span><button class="btn small" data-act="skip-replay">Saltar ›</button></div>
           <div id="stageOverlay"></div>
         </div>
-        <div class="stage-tools">${speedSlider(true)}${prefView() === '3d' ? `<div class="seg" id="camSeg">${cams.map(([k, l]) => `<button class="${cam === k ? 'on' : ''}" data-act="cam" data-cam="${k}">${l}</button>`).join('')}</div>` : ''}${prefView() === '3d' ? `<button class="btn small ghost" data-act="radar" title="Mostrar ou esconder o radar">Radar</button>` : ''}<div class="seg">${[['3d', '3D'], ['2d', '2D']].map(([k, l]) => `<button class="${prefView() === k ? 'on' : ''}" data-act="live-view" data-v="${k}">${l}</button>`).join('')}</div></div>
+        <div class="stage-tools">${speedSlider(true)}${prefView() === '3d' ? `<div class="seg" id="camSeg">${cams.map(([k, l]) => `<button class="${cam === k ? 'on' : ''}" data-act="cam" data-cam="${k}">${l}</button>`).join('')}</div>` : ''}${prefView() === '3d' ? `<button class="btn small ghost" data-act="radar" title="Mostrar ou esconder o radar">Radar</button><button class="btn small ghost ${replaysOn() ? 'on' : ''}" data-act="replays" title="Repetir os golos">Repetições ${replaysOn() ? 'sim' : 'não'}</button>` : ''}<div class="seg">${[['3d', '3D'], ['2d', '2D']].map(([k, l]) => `<button class="${prefView() === k ? 'on' : ''}" data-act="live-view" data-v="${k}">${l}</button>`).join('')}</div></div>
         <div class="squad-bar" id="squadBar">${squadBarHTML(m)}</div>
         <div class="ticker"><span class="dotlive"></span><span id="ticker">${esc(home.name)} – ${esc(away.name)} · ${m.cup ? esc(S.world.live.cupStage || 'Taça') : `${m.division}.ª Divisão`}${m.derby ? ' · dérbi' : ''}</span></div>
         ${liveTabsHTML(m)}
@@ -477,6 +478,7 @@ function contrastOn(hex) {
   return (r * 299 + g * 587 + b * 114) / 1000 > 150 ? '#111' : '#fff';
 }
 function onFrame(f) {
+  if (L.view?.replaying) { if (L.kind === '3d') drawMarks(); return; }   // a replay: score, clock, commentary and bar stay where the match is
   L.shownClock = f.clock; L.shownTick = f.playhead;
   const m = watched(); if (!m) return;
   const running = m.phase === 'first' || m.phase === 'second' || ((m.phase === 'finished' || m.phase === 'halftime') && !caughtUp(m));
@@ -548,6 +550,21 @@ function showMoment(text, sub = '', goal = false, icon = '') {
 function onMoment(mo) { if (RES[mo.res] && mo.res !== 'goal') showMoment(RES[mo.res]); }
 function onGoal(side) { const m = watched(); if (m) showMoment('Golo!', club(side ? m.away : m.home)?.name, true); }
 // V16: lower-third card with the scorer (kit colour, number, name, assist), a moment after "Golo!"
+const replaysOn = () => localStorage.getItem('rf14-replays') !== '0';
+// V16: goal replays (3D): when the celebration ends, the last seconds again from behind the goal, slower
+function scheduleReplay(m, e) {
+  clearTimeout(L.rpT);
+  if (L.kind !== '3d' || !L.view?.replay || !replaysOn()) return;
+  const id = L.matchId;
+  L.rpT = setTimeout(() => {
+    const v = L.view; if (!v?.replay || L.matchId !== id || !running(watched() || {})) return;
+    const p = v.replay(e.tick - 55, e.tick + 12, 10); if (!p) return;
+    const tag = document.getElementById('replayTag'); if (tag) tag.hidden = false;
+    const cap = document.getElementById('caption'); if (cap) cap.hidden = true;
+    L.cap = null;
+    p.then(() => { const t = document.getElementById('replayTag'); if (t) t.hidden = true; L.capTick = null; });
+  }, 6800);
+}
 function showScorer(m, e, vis) {
   const el = document.getElementById('scorerCard'); if (!el) return;
   const side = e.side === 'away' ? 'away' : 'home', t = club(m[side]); if (!t) return;
@@ -564,6 +581,7 @@ function showScorer(m, e, vis) {
   el.style.setProperty('--sc', kit[0]); el.style.setProperty('--scText', contrastOn(kit[0]));
   el.innerHTML = `<div class="sc-num">${n || '⚽'}</div><div class="sc-body"><div class="sc-top">${crest(t, 's')}<span>${esc(t.name)}</span><span class="sc-min">${esc(String(e.minute))}'</span></div><div class="sc-name">${esc(og ? ogName || '' : scorer?.name || '')}${extra ? ` <em>${extra}</em>` : ''}</div>${sub ? `<div class="sc-sub">${esc(sub)}</div>` : ''}</div>`;
   clearTimeout(L.scT1); clearTimeout(L.scT2);
+  scheduleReplay(m, e);
   L.scT1 = setTimeout(() => { el.hidden = false; el.classList.remove('out'); void el.offsetWidth; el.classList.add('in'); }, 1500);
   L.scT2 = setTimeout(() => { el.classList.add('out'); setTimeout(() => { el.hidden = true; el.classList.remove('in', 'out'); }, 400); }, 6500);
 }
@@ -611,6 +629,8 @@ actions.cam = el => { localStorage.setItem('rf14-cam', el.dataset.cam); L.view?.
 actions['live-view'] = el => { localStorage.setItem('rf14-view', el.dataset.v); destroyView(); emit('rerender'); };
 actions.watch = el => { L.pick = el.dataset.id || null; destroyView(); L.matchId = null; emit('rerender'); };
 actions['tac-panel'] = () => { const p = document.getElementById('tacPanel'); if (p) { p.hidden = !p.hidden; if (!p.hidden) p.innerHTML = tacPanelHTML(); } };
+actions.replays = (el) => { const on = !replaysOn(); localStorage.setItem('rf14-replays', on ? '1' : '0'); const b = el?.closest?.('button') || document.querySelector('[data-act=replays]'); if (b) { b.classList.toggle('on', on); b.textContent = `Repetições ${on ? 'sim' : 'não'}`; } if (!on) { clearTimeout(L.rpT); L.view?.skipReplay?.(); } };
+actions['skip-replay'] = () => { L.view?.skipReplay?.(); };
 actions.radar = () => { const on = localStorage.getItem('rf14-radar') !== '0'; localStorage.setItem('rf14-radar', on ? '0' : '1'); const cv = document.getElementById('radar'); if (cv) cv.remove(); else { const c = document.createElement('canvas'); c.className = 'radar'; c.id = 'radar'; c.width = 210; c.height = 136; document.getElementById('stage')?.appendChild(c); } };
 // tactics: every change is sent at once (debounced) and both panels show the same choice
 const TAC_IDS = { mentality: ['tpM', 'lvM'], intensity: ['tpI', 'lvI'], tempo: ['tpT', 'lvT'], line: ['tpL', 'lvL'], pass: ['tpP', 'lvP'], width: ['tpW', 'lvW'] };

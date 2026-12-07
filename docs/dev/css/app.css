@@ -623,3 +623,9 @@ html.immersive .caption { bottom: calc(60px + env(safe-area-inset-bottom, 0px));
 .sc-sub { font-size: 12px; color: #d7e0ee; }
 @media (prefers-reduced-motion: reduce) { .scorer-card.in, .scorer-card.out { animation-duration: 0.01s; } }
 @media (max-width: 700px) { .scorer-card { left: 2%; bottom: 4%; } .sc-num { font-size: 1.4rem; min-width: 1.8em; } .sc-body { padding: 4px 9px 5px; } .sc-top { font-size: 10px; } }
+
+/* V16: goal replay tag */
+.replay-tag { position: absolute; top: 12px; right: 12px; z-index: 6; display: flex; align-items: center; gap: 8px; }
+.replay-tag span { font-family: var(--head); font-weight: 800; letter-spacing: 0.08em; background: #c8102e; color: #fff; padding: 4px 10px; border-radius: 3px; animation: rpBlink 1.2s steps(2) infinite; }
+@keyframes rpBlink { 50% { opacity: 0.55; } }
+.stage:has(.replay-tag:not([hidden])) .imm-tools { visibility: hidden; }

@@ -1391,13 +1391,37 @@ export function createStadium3D(container, opts = {}) {
   }
 
   const tmp = new THREE.Vector3(), tmp2 = new THREE.Vector3(), tmp3 = new THREE.Vector3(), ballV = new THREE.Vector3();
+  function endReplay() {
+    const r = st.rp; if (!r) return;
+    st.rp = null; st.camSnap = false; st.lastScore = null; st.lastOwner = -1;
+    const latest = latestTick();
+    st.playhead = Math.max(st.frames[0]?.[0] || 0, latest - DELAY * st.hz);
+    r.done?.();
+  }
+  function startReplay(from, to, ticksPerSec) {
+    if (st.rp || !st.frames.length || from < st.frames[0][0]) return null;
+    const s = sample(to); if (!s) return null;
+    const gx = Math.sign(s.a[2] / 10 - W / 2) || 1;
+    for (const a of actsBetween(from - 1, to + 1)) st.actDone.delete(actKey(a));
+    for (const t of [...st.dived]) if (t >= from - 5 && t <= to + 5) st.dived.delete(t);
+    st.rp = { from, to, gx, ticksPerSec, speed: 0.75, slowSpeed: 0.4, slowFrom: Math.round(ticksPerSec * 1.8) };
+    st.playhead = from; st.camSnap = false; st.lastOwner = -1;
+    return new Promise(res => { st.rp.done = res; });
+  }
   function stepMatch(dt, now) {
     const latest = latestTick();
     const target = latest - DELAY * st.hz;
     // slow motion around shots: the shot and its outcome are shown close to real time, whatever the game speed
     const SH = st.hz / 10, near = st.playhead !== null && st.moments.some(mo => mo.res && !NOT_SHOT.has(mo.res) && st.playhead > mo.tick - 14 && st.playhead < mo.tick + 9);
     st.slow = lerp(st.slow || 1, near && !st.free ? clamp(1.25 / SH, 0.3, 1) : 1, Math.min(1, dt * 6));
-    if (st.paused) { /* replay seek */ }
+    if (st.rp) {   // V16: goal replay — the last seconds again, slower, from behind the goal
+      const r = st.rp, left = r.to - st.playhead;
+      const sp = r.ticksPerSec * (left < r.slowFrom ? r.slowSpeed : r.speed);
+      st.slow = sp / st.hz;   // animations time their kicks from hz × slow, so they stay in step with the replay speed
+      st.playhead += (st.playDt ?? dt) * sp;
+      if (st.playhead >= r.to || !st.frames.length || r.from < st.frames[0][0]) endReplay();
+    }
+    else if (st.paused) { /* replay seek */ }
     else if (st.free) st.playhead += (st.playDt ?? dt) * st.hz;
     else if (st.playhead === null && st.frames[0] && st.frames[0][0] <= 2 && target - st.frames[0][0] < st.hz * 6) st.playhead = st.frames[0][0]; // opened at the start: show the kick-off
     else if (st.playhead === null || target - st.playhead > st.hz * 6 || st.playhead > latest + 2) { if (window.__rfSlide && st.playhead !== null) (window.__rfSlide.snaps ||= []).push([Math.round(st.playhead), Math.round(target), latest, st.hz]); st.playhead = Math.max(st.frames[0]?.[0] || 0, target); st.lastScore = null; }  // a jump (hidden tab, late open): no celebration for goals scored meanwhile
@@ -1501,12 +1525,12 @@ export function createStadium3D(container, opts = {}) {
     const hg = a[6], ag = a[7];
     if (st.lastScore && (hg > st.lastScore[0] || ag > st.lastScore[1])) {
       const scorer = hg > st.lastScore[0] ? 0 : 1;
-      for (const p of st.players) if (!p.gk) { const pool = p.side === scorer ? CELEBRATIONS : DEJECTED, n = pool[(p.i * 7 + hg + ag) % pool.length]; oneShot(p, p.A[n] ? n : p.side === scorer ? 'Victory' : 'Disappointed', 2.6); }
-      st.cheer = 3.5;
+      if (!st.rp) for (const p of st.players) if (!p.gk) { const pool = p.side === scorer ? CELEBRATIONS : DEJECTED, n = pool[(p.i * 7 + hg + ag) % pool.length]; oneShot(p, p.A[n] ? n : p.side === scorer ? 'Victory' : 'Disappointed', 2.6); }
+      if (!st.rp) st.cheer = 3.5;
       // the net bulges where the ball went in
       const n = stadium.nets.find(q => Math.sign(q.x) === Math.sign(toX(bx)));
       if (n) st.ripple = { net: n, z: clamp(toZ(by), -GOAL_W / 2, GOAL_W / 2), y: clamp(bz, 0.2, GOAL_H), t: 0 };
-      opts.onGoal?.(scorer);
+      if (!st.rp) opts.onGoal?.(scorer);
     }
     st.lastScore = [hg, ag];
     st.cur = { bx, by, owner, players: st.players.map((p, i) => p.holder.visible ? [p.pos.x + W / 2, p.pos.z + H / 2, p.side, i] : null) };
@@ -1524,6 +1548,12 @@ export function createStadium3D(container, opts = {}) {
       const a = now / 30000;
       desired.set(Math.sin(a) * 50, 13 + Math.sin(a * 1.7) * 2, Math.cos(a) * 33);
       look.set(-Math.sin(a) * 30, 7, -Math.cos(a) * 20);
+    } else if (st.rp) {
+      // replay: high behind the goal that was scored in, a little to the side, following the ball
+      const g = st.rp.gx;
+      desired.set(g * (W / 2 + 14), 9, clamp(bp.z * 0.5, -10, 10) + 6);
+      look.set(lerp(bp.x, g * W / 2, 0.25), 0.8, bp.z * 0.85);
+      camera.fov = lerp(camera.fov, 34, dt * 2);
     } else if (st.cam === 'tv') {
       tvBroadcast(dt, info, desired, look);
     } else if (st.cam === 'alto') {
@@ -1551,7 +1581,7 @@ export function createStadium3D(container, opts = {}) {
     nearCut.constant = !opts.demo && camera.position.z < nearEdge ? -nearEdge : 1e6;
     // the ball is drawn bigger when the camera is far away, so it never disappears on screen
     ball.scale.setScalar(1.35); // always the same size (slightly larger than real so it reads on TV shots)
-    if (st.slow < 0.9 && !opts.demo && st.cam !== 'tv') camera.fov = lerp(camera.fov, Math.max(18, camera.fov - 6), dt * 2);
+    if (st.slow < 0.9 && !opts.demo && st.cam !== 'tv' && !st.rp) camera.fov = lerp(camera.fov, Math.max(18, camera.fov - 6), dt * 2);
     camera.updateProjectionMatrix();
   }
 
@@ -1704,6 +1734,10 @@ export function createStadium3D(container, opts = {}) {
     officials() { return st.officials.map(o => [o.role, +o.pos.x.toFixed(1), +o.pos.z.toFixed(1), o.cur]); },
     get failed() { return !!st.failed; },
     seek(t) { st.playhead = t; st.paused = true; },
+    /** V16: replay ticks [from, to] from behind the goal; resolves when it ends. ticksPerSec = engine ticks per match second. */
+    replay(from, to, ticksPerSec = 10) { return startReplay(from, to, ticksPerSec); },
+    skipReplay() { endReplay(); },
+    get replaying() { return !!st.rp; },
     play(t) { st.playhead = t; st.paused = false; st.free = true; st.lastScore = null; st.lastOwner = -1; st.shownMoment.clear(); },
     /** Projects a world position (engine metres) to container pixels, for HTML labels. */
     project(x, y, z = 2.3) { const v = new THREE.Vector3(toX(x), z, toZ(y)).project(camera); const r = renderer.domElement.getBoundingClientRect(); return { x: (v.x + 1) / 2 * r.width, y: (1 - v.y) / 2 * r.height, visible: v.z < 1 }; },
