@@ -289,11 +289,11 @@ function roleOf(ins, p, x, y) {
   return (v.run || v.shoot || v.stay || v.mark || v.adx || v.ady) ? { ...def, k: 'custom', n: 'Personalizada' } : def;
 }
 function roleScore(p, r) { const st = p.stats || {}; let s = 0, w = 0; for (const [k, v] of Object.entries(r.w)) { s += (st[k] ?? p.skill) * v; w += v; } return s / w; }
-/** 0.5–5 stars for a player in a role, against the best the club has for that role. */
+/** 0.5–5 stars for a player in a role, on a fixed scale for the whole game (stats go 1–50):
+ *  about 20 in the key stats = 2 stars, 30 = 3½, 40 or more = 5. Out of his position it drops a lot. */
 function roleStars(t, p, r, pos) {
-  const top = Math.max(...t.players.filter(q => q.pos === pos).map(q => roleScore(q, r)), 1);
-  const base = 5 * Math.pow(roleScore(p, r) / top, 1.6) * (p.pos === pos ? 1 : 0.45);
-  return Math.max(0.5, Math.round(base * 2) / 2);
+  const base = (roleScore(p, r) - 6) / 7 * (p.pos === pos ? 1 : 0.45);
+  return Math.max(0.5, Math.min(5, Math.round(base * 2) / 2));
 }
 function applyRole(pid, r, x) {
   const d = tacDraft(), v = (d.instructions[pid] ||= {});
@@ -333,12 +333,6 @@ function slotLabel(p, x, y) {
 function starsHTML(v) {
   const full = Math.floor(v), half = v - full >= 0.5;
   return `<span class="stars" title="${v.toFixed(1)} de 5">${'<i class="st f"></i>'.repeat(full)}${half ? '<i class="st h"></i>' : ''}${'<i class="st"></i>'.repeat(5 - full - (half ? 1 : 0))}</span>`;
-}
-/** 0.5–5 stars: how good he is for this slot compared with the best player the club has there. */
-function fitStars(t, p, pos) {
-  const top = Math.max(...t.players.filter(q => q.pos === pos).map(q => q.skill), 1);
-  const base = 5 * Math.pow(p.skill / top, 1.6) * (p.pos === pos ? 1 : 0.45);
-  return Math.max(0.5, Math.round(base * 2) / 2);
 }
 function elevenListHTML(t, sq, lock) {
   const spots = boardSpots(t, sq);

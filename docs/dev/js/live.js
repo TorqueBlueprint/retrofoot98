@@ -236,6 +236,9 @@ function squadBarHTML(m) {
   const rt = shownRatings(m), order = { G: 0, D: 1, M: 2, A: 3 };
   const ids = (m.lineups?.[side] || []).filter(id => !outs.has(id));
   const ps = ids.map(id => t.players.find(p => p.id === id)).filter(Boolean).sort((a, b) => order[a.pos] - order[b.pos]);
+  const mine = sideOf(m) === side && m.phase !== 'finished', canSub = mine && (m.substitutions?.[side] ?? 0) < 3;
+  const urgent = m.phase === 'injury' && m.pausedSide === side ? ps.find(p => (m.injured || []).includes(p.id)) : null;
+  const pick = canSub ? (ps.find(p => p.id === L.subOut) || urgent) : null;
   const chips = ps.map(p => {
     const cond = m.condition?.[p.id] ?? p.fitness ?? 100, r = rt[p.id] ?? 64, lvl = cond < 60 ? 'low' : cond < 80 ? 'mid' : '';
     const g = ev.filter(e => e.type === 'goal' && e.scorerId === p.id).length, a = ev.filter(e => e.type === 'goal' && e.assistId === p.id).length;
@@ -243,9 +246,23 @@ function squadBarHTML(m) {
     const icons = `${'<i class="sb-goal" title="Golo"></i>'.repeat(g)}${a ? `<i class="sb-ast" title="Assistência">A${a > 1 ? a : ''}</i>` : ''}${yc && !red ? '<i class="card-y" title="Amarelo"></i>' : ''}${red ? '<i class="card-r" title="Vermelho"></i>' : ''}`;
     const nm = p.name.split(' ').slice(-1)[0], n = numOf(p.id);
     const cls = r >= 80 ? 'top' : r >= 70 ? 'good' : r < 60 ? 'bad' : '';
-    return `<div class="sb-p ${red ? 'gone' : ''}" title="${esc(p.name)} · condição ${cond}% · nota ${(r / 10).toFixed(1)}">${posChip(p)}<span class="sb-nm">${n ? `<b>${n}</b> ` : ''}${esc(nm)}</span><span class="sb-ic">${icons}</span><span class="cbar ${lvl}"><i style="width:${Math.max(0, Math.min(100, cond))}%"></i></span><span class="sb-rt ${cls}">${(r / 10).toFixed(1)}</span></div>`;
+    const tag = canSub && !red ? `button type="button" data-act="sb-pick" data-id="${p.id}"` : 'div';
+    return `<${tag} class="sb-p ${red ? 'gone' : ''} ${pick?.id === p.id ? 'sel' : ''}" title="${esc(p.name)} · condição ${cond}% · nota ${(r / 10).toFixed(1)}${canSub ? ' · toca para substituir' : ''}">${posChip(p)}<span class="sb-nm">${n ? `<b>${n}</b> ` : ''}${esc(nm)}</span><span class="sb-ic">${icons}</span><span class="cbar ${lvl}"><i style="width:${Math.max(0, Math.min(100, cond))}%"></i></span><span class="sb-rt ${cls}">${(r / 10).toFixed(1)}</span></${tag.split(' ')[0]}>`;
   }).join('');
-  return `<div class="sb-head">${crest(t, 's')}<span>${esc(shortName(t))}</span></div><div class="sb-list">${chips}</div>`;
+  let subs = '';
+  if (mine) {
+    const used = new Set(m.subbedOut || []), lineup = m.lineups?.[side] || [];
+    const pend = (m.pendingSubs || []).filter(x => x.side === side).map(x => `<span class="sb-pend">⏳ ${esc(t.players.find(p => p.id === x.inId)?.name || '')} entra para ${esc(t.players.find(p => p.id === x.outId)?.name || '')} quando a bola sair</span>`).join('');
+    let body;
+    if (!canSub) body = '<span class="muted">Já fizeste as três substituições.</span>';
+    else if (!pick) body = '<span class="muted">Toca num jogador para o substituir.</span>';
+    else {
+      const bench = t.players.filter(p => !lineup.includes(p.id) && !used.has(p.id) && !(p.injury > 0) && p.pos === pick.pos).sort((a, b) => b.skill - a.skill);
+      body = `<span class="sb-out">Sai <b>${esc(pick.name.split(' ').slice(-1)[0])}</b> · entra:</span>` + (bench.map(p => `<button type="button" class="sb-in" data-act="sb-sub" data-out="${pick.id}" data-in="${p.id}">${posChip(p)}<span>${esc(p.name.split(' ').slice(-1)[0])}</span><b>${p.skill}</b></button>`).join('') || '<span class="muted">Não há suplentes para esta posição.</span>') + '<button type="button" class="btn small ghost" data-act="sb-pick" data-id="">Cancelar</button>';
+    }
+    subs = `<div class="sb-subs"><span class="sb-count">Substituições ${m.substitutions?.[side] ?? 0}/3</span>${body}${pend}</div>`;
+  }
+  return `<div class="sb-main"><div class="sb-head">${crest(t, 's')}<span>${esc(shortName(t))}</span></div><div class="sb-list">${chips}</div></div>${subs}`;
 }
 function patchSquadBar(m) {
   const el = document.getElementById('squadBar'); if (!el) return;
@@ -284,11 +301,7 @@ function controlsHTML(m, side) {
     <label class="field"><span>Ritmo</span>${sel('lvT', ['Lento', 'Normal', 'Rápido'], c.tempo)}</label><label class="field"><span>Linha</span>${sel('lvL', ['Recuada', 'Normal', 'Subida'], c.line)}</label>
     <label class="field"><span>Passe</span>${sel('lvP', ['Curto', 'Misto', 'Direto'], c.pass)}</label><label class="field"><span>Largura</span>${sel('lvW', ['Estreito', 'Normal', 'Largo'], c.width)}</label></div>
     <p class="muted" style="margin:8px 0 0">As mudanças entram logo em campo e mantêm-se na 2.ª parte.</p>
-    <h3 style="margin:16px 0 8px">Substituições <small class="muted">${m.substitutions[side]} de 3</small></h3>
-    ${(m.pendingSubs || []).filter(x => x.side === side).map(x => `<div class="notice">⏳ <b>${esc(club_.players.find(p => p.id === x.inId)?.name || '')}</b> entra para o lugar de <b>${esc(club_.players.find(p => p.id === x.outId)?.name || '')}</b> quando a bola sair.</div>`).join('')}
-    ${canSub ? `<div class="stack"><label class="field"><span>Sai (condição física)</span><select id="lvOut" data-change="sub-out">${playing.map(p => `<option value="${p.id}" ${chosen?.id === p.id ? 'selected' : ''}>${esc(p.name)} · ${p.pos} · ${m.condition?.[p.id] ?? 100}%${m.injured.includes(p.id) ? ' · lesionado' : ''}</option>`).join('')}</select></label>
-      <label class="field"><span>Entra</span><select id="lvIn">${bench.map(p => `<option value="${p.id}">${esc(p.name)} · ${p.pos} · força ${p.skill}</option>`).join('') || '<option value="">Sem suplentes desta posição</option>'}</select></label>
-      <button class="btn" data-act="live-sub" ${bench.length ? '' : 'disabled'}>Fazer substituição</button></div>` : '<p class="muted">Já fizeste as três substituições.</p>'}`;
+    <p class="muted" style="margin:12px 0 0">Substituições: ${m.substitutions[side]} de 3 · faz-se na barra da tua equipa, por baixo do campo.</p>`;
 }
 const structOf = (m, side) => [m.id, m.phase, m.substitutions?.[side], (m.pendingSubs || []).length, (m.lineups?.[side] || []).join(','), m.halfReady?.[side], (m.injured || []).join(','), (m.sentOff || []).join(','), L.subOut].join('|');
 
@@ -651,6 +664,11 @@ changes['live-tac'] = el => {
 actions['live-skip'] = () => { if (L.skipping) return; L.skipping = true; const sk = document.getElementById('skipBox'); if (sk) sk.innerHTML = skipBtn(); run(() => post('live-skip', {}), 'A saltar para os resultados finais…').then(r => { if (r === undefined) { L.skipping = false; const b = document.getElementById('skipBox'); if (b) b.innerHTML = skipBtn(); } }); };
 actions['half-go'] = () => run(() => post('live-continue', {}), 'Pronto para a 2.ª parte.');
 changes['sub-out'] = el => { L.subOut = el.value; const m = watched(), side = m && sideOf(m); if (side) { L.struct = structOf(m, side); document.getElementById('controls').innerHTML = controlsHTML(m, side); } };
+actions['sb-pick'] = el => { L.subOut = el.dataset.id === L.subOut ? null : (el.dataset.id || null); const m = watched(); if (m) patchSquadBar(m); };
+actions['sb-sub'] = el => {
+  const outId = el.dataset.out, inId = el.dataset.in; L.subOut = null;
+  run(() => post('live-sub', { outId, inId }), r => r?.result?.pending ? 'Substituição pronta: entra quando a bola sair.' : 'Substituição feita.');
+};
 actions['live-sub'] = () => {
   const outId = document.getElementById('lvOut')?.value, inId = document.getElementById('lvIn')?.value;
   if (!outId || !inId) return toast('Escolhe quem sai e quem entra.');
