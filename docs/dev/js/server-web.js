@@ -956,7 +956,10 @@ function makePlayer(e, side, slot, pl, num, ins) {
     ins: { run: ins?.run | 0, mark: !!ins?.mark, shoot: ins?.shoot | 0, stay: !!ins?.stay, ...arrowShape(ins) },
     id: pl.id, nm: shortName(pl.name), s: side, k: slot.k, pos: slot.pos, role: slot.role, sx: slot.x, sy: slot.y,
     x: 0, y: 0, vx: 0, vy: 0, en: clamp((pl.fitness ?? 100) / 100, 0.5, 1), yc: 0, off: false, inj: false,
-    cd: 0, tk: 0, run: 0, rx: 0, ry: 0, num, a: attrsOf(pl)
+    cd: 0, tk: 0, run: 0, rx: 0, ry: 0, num, a: attrsOf(pl),
+    // V17 off-ball state: smoothed target (gx, gy) and the tick it was last used (gt), zonal mark id (mk),
+    // side a team-mate slid to open a passing lane (ls). Declared here so every player has the same shape.
+    gx: 0, gy: 0, gt: -9, mk: null, ls: 0
   };
 }
 
@@ -988,7 +991,7 @@ function create(teams, seed) {
     tac: teams.map(makeTac),
     form: teams.map(t => t.formation || '4-4-2'),
     spirit: teams.map(t => clamp(t.spirit || 1, 0.85, 1.15)), derby: !!teams[0]?.derby,
-    ticksPoss: [0, 0], acc: 0, celebrate: 0, nextNum: [12, 12],
+    ticksPoss: [0, 0], pressPrev: [[], []], acc: 0, celebrate: 0, nextNum: [12, 12],
     // V15: average strength of each eleven (the better side creates and finishes better) and home ground
     str: teams.map(t => { const ps = (t.players || []).filter(Boolean); return ps.length ? ps.reduce((a, p) => a + (p.skill || 20), 0) / ps.length : 20; }),
     neutral: !!teams[0]?.neutral
@@ -1041,39 +1044,86 @@ function shapeTarget(e, p, ballF, ballFY, inPoss, offLine) {
     // tactic-board arrows: forward/back and to the sides when the team has the ball
     if (p.ins?.ax) tx += p.ins.ax;
     if (p.ins?.ay) ty += p.ins.ay;
+    // V17: centre-forwards stretch the play: once the ball is out of the first phase they play on the
+    // shoulder of the last defender (a few metres onside) instead of dropping 10+ m short of the line.
+    if (p.role === 'ST' && !p.ins?.stay && ballF > 0.3) tx = Math.max(tx, offLine - 0.04);
+    // V17: the ball-side full-back / wing-back supports an attack down his flank from ~15-20 m behind the
+    // ball (ready to overlap) instead of staying ~30 m back.
+    if ((p.role === 'FB' || p.role === 'WB') && !p.ins?.stay && t.m !== 'Defender' && ballF > 0.55 && (p.sy - 0.5) * (ballFY - 0.5) > 0 && Math.abs(ballFY - 0.5) > 0.15)
+      tx = Math.max(tx, ballF - (p.role === 'WB' ? 0.14 : 0.18));
     tx = Math.min(tx, Math.max(offLine - 0.01, ballF - 0.02));
   } else {
     const wing = p.role === 'W';            // wingers track back into midfield
-    tx = 0.1 + (wing ? Math.min(p.sx, 0.47) : p.sx) * 0.6 + (ballF - 0.5) * 0.36 + ms * 0.8 + press;
+    // V17: the defending block is built around ONE common back line. Every defender (full-backs and
+    // wing-backs included) takes the same depth instead of his own formation depth, so the line is
+    // flat and steps up / drops off together with the ball.
+    const DEF_SX = 0.19;
+    const lineX = Math.max(Math.min(0.1 + DEF_SX * 0.6 + (ballF - 0.5) * 0.36 + ms * 0.8 + press + line, Math.max(0.07, ballF - 0.04)), 0.095);
+    const sx = p.pos === 'D' ? DEF_SX : wing ? Math.min(p.sx, 0.47) : p.sx;
+    tx = 0.1 + sx * 0.6 + (ballF - 0.5) * 0.36 + ms * 0.8 + press;
     if (p.pos === 'A' && !wing) tx += t.m === 'Defender' ? 0.01 : 0.07;
-    if (p.pos === 'D') { tx += line; tx = Math.min(tx, Math.max(0.07, ballF - 0.04)); }
+    if (p.pos === 'D') tx = lineX;
     else if (p.pos === 'M') tx += line * 0.5;
+    // V17: vertical compactness: midfield screens 7-14 m in front of the back line and the forwards
+    // stay within ~30 m of it, so the block is ~30-35 m deep instead of ~41 m.
+    if (p.pos === 'M') tx = clamp(tx, lineX + 0.065, lineX + 0.135);
+    else if (p.pos === 'A') tx = Math.min(tx, lineX + (wing ? 0.2 : 0.29));
     // never collapse onto the goal line: hold the edge of the six-yard box / penalty spot area
-    tx = Math.max(tx, p.pos === 'D' ? 0.085 + (p.role === 'FB' || p.role === 'WB' ? 0.02 : 0) : p.pos === 'M' ? 0.15 : 0.25);
+    tx = Math.max(tx, p.pos === 'D' ? 0.095 : p.pos === 'M' ? 0.15 : 0.25);
     const width = t.m === 'Defender' ? 0.6 : t.m === 'Atacar' ? 0.8 : 0.72;
-    ty = 0.5 + (p.sy - 0.5) * (wing ? width * 0.92 : width) + (ballFY - 0.5) * 0.38;
+    // V17: the whole block slides towards the ball (horizontal shift) and the defender on the far
+    // side tucks in to cover the centre-backs (balance) instead of marking empty space on his wing.
+    const farSide = (p.sy - 0.5) * (ballFY - 0.5) < 0 && Math.abs(ballFY - 0.5) > 0.12;
+    const tuck = farSide && (p.pos === 'D' || p.role === 'WM' || wing) ? 0.72 : 1;
+    ty = 0.5 + (p.sy - 0.5) * (wing ? width * 0.92 : width) * tuck + (ballFY - 0.5) * (p.pos === 'A' ? 0.38 : 0.46);
   }
   return { x: wx(e, p.s, clamp(tx, 0.03, 0.96)), y: wy(e, p.s, clamp(ty, 0.04, 0.96)) };
 }
 
 function keeperTarget(e, p) {
   const gx = ownGoalX(e, p.s), b = e.ball;
+  // V17: the keeper stands on the bisector of the angle between the ball and the two posts (the line
+  // that halves the shooting angle), not on the line to the centre of the goal.
+  const a1 = Math.atan2(CY - GOAL_HALF - b.y, gx - b.x), a2 = Math.atan2(CY + GOAL_HALF - b.y, gx - b.x);
+  let am = (a1 + a2) / 2; if (Math.abs(a1 - a2) > Math.PI) am += Math.PI;
+  const ux = Math.cos(am), uy = Math.sin(am);                    // from the ball towards the goal
   const dx = b.x - gx, dy = b.y - CY, d = hyp(dx, dy) || 1;
-  const off = clamp(d * 0.11, 0.8, 5.5);
-  let x = gx + dx / d * off, y = CY + dy / d * off;
+  let off = clamp(d * 0.11, 0.8, 5.5);
+  // V17: sweeper-keeper: with the ball far away (> 35 m) he leaves his line to stay within ~18 m of
+  // his last outfield man, up to the edge of the box, so balls played in behind a high line are his.
+  if (d > 35) {
+    let last = W;
+    for (const q of e.players) if (q.s === p.s && !q.off && q.pos !== 'G') last = Math.min(last, Math.abs(q.x - gx));
+    off = clamp(Math.max(off, last - 18), off, Math.min(BOX_D - 2, off + (d - 35) * 0.5));
+  }
+  // the point on the bisector 'off' metres out from the goal line (never beyond the ball)
+  const x = gx + Math.sign(dx || 1) * Math.min(off, Math.abs(dx));
+  let y = b.y + (x - b.x) * (Math.abs(ux) > 0.05 ? uy / ux : 0);
   y = clamp(y, CY - GOAL_HALF - 1.2, CY + GOAL_HALF + 1.2);
   return { x, y };
 }
 
+// V17: how open the passing lane from the carrier to (x1, y1) is: distance (m, capped at 9) from the line
+// segment to the nearest opponent
+function laneClear(e, c, x1, y1) {
+  const lx = x1 - c.x, ly = y1 - c.y, L = lx * lx + ly * ly || 1;
+  let m = 9;
+  for (const o of e.players) {
+    if (o.s === c.s || o.off) continue;
+    const t = clamp(((o.x - c.x) * lx + (o.y - c.y) * ly) / L, 0, 1), d = hyp(o.x - c.x - t * lx, o.y - c.y - t * ly);
+    if (d < m) m = d;
+  }
+  return m;
+}
 function lerpN(a, b, t) { return a + (b - a) * t; }
 function maxSpeed(p) { return (5.4 + 2.8 * p.a.spd) * (0.55 + 0.45 * p.en) * (p.inj ? 0.45 : 1); }
 
-function moveTo(e, p, tx, ty, urgency) {
+function moveTo(e, p, tx, ty, urgency, acc = 8) {
   const dx = tx - p.x, dy = ty - p.y, d = hyp(dx, dy);
   const vmax = maxSpeed(p) * urgency;
   const sp = Math.min(vmax, d * 2.2);
   const dvx = (d > 0.01 ? dx / d * sp : 0) - p.vx, dvy = (d > 0.01 ? dy / d * sp : 0) - p.vy;
-  const dv = hyp(dvx, dvy), amax = 8 * DT;
+  const dv = hyp(dvx, dvy), amax = acc * DT;
   const k = dv > amax ? amax / dv : 1;
   p.vx += dvx * k; p.vy += dvy * k;
 }
@@ -1454,7 +1504,8 @@ function aerialDuel(e) {
 }
 
 // ---------------------------------------------------------------- shooting
-const GOAL_K = 1.45, HOME_K = [1.12, 0.92], STR_EXP = 0.45;
+const GOAL_K = 1.58,   // V17: raised from 1.45 — tighter defending (V17 movement) and fewer cheap restarts lowered the goal rate
+      HOME_K = [1.12, 0.92], STR_EXP = 0.45;
 function homeK(e, s) { return e.neutral ? 1 : HOME_K[s]; }
 function strK(e, s) { const a = e.str?.[s] || 20, b = e.str?.[other(s)] || 20; return clamp(Math.pow(a / b, STR_EXP), 0.55, 1.8); }
 function shoot(e, p, penalty, freeKick) {
@@ -1916,7 +1967,12 @@ function tick(e, m) {
     if (carrier.pos === 'G' && inOwnBox(e, carrier)) n = 0; // a keeper holding the ball is not challenged
     const cand = e.players.map((p, i) => ({ p, i })).filter(o => o.p.s === ds && !o.p.off && o.p.pos !== 'G')
       .sort((a, c) => hyp(a.p.x - carrier.x, a.p.y - carrier.y) - hyp(c.p.x - carrier.x, c.p.y - carrier.y));
+    // V17: hysteresis: a player already pressing keeps the job unless a team-mate is clearly (2 m)
+    // closer, so the pressing player does not flip between two team-mates every tick (jitter).
+    const dC = o => hyp(o.p.x - carrier.x, o.p.y - carrier.y) - (e.pressPrev?.[ds]?.includes(o.i) ? 2 : 0);
+    cand.sort((a, c) => dC(a) - dC(c));
     cand.slice(0, n).forEach(o => pressers.add(o.i));
+    (e.pressPrev || (e.pressPrev = [[], []]))[ds] = cand.slice(0, n).map(o => o.i);
   }
   // marking assignments for the defending team
   const marks = new Map();
@@ -1931,14 +1987,40 @@ function tick(e, m) {
       if (tgt) { taken.add(tgt); marks.set(i, tgt); p.manMark = true; } else p.manMark = false;
     });
     const defenders = e.players.map((p, i) => ({ p, i })).filter(o => o.p.s === ds && !o.p.off && o.p.pos !== 'G' && !pressers.has(o.i) && !marks.has(o.i));
-    for (const o of defenders) {
-      const st = shapeTarget(e, o.p, ballF[ds], ballFY[ds], false, offL[ds]);
-      let best = null, bd = 9.5;
-      for (const a of attackers) { if (taken.has(a)) continue; const d = hyp(a.x - st.x, a.y - st.y); if (d < bd) { bd = d; best = a; } }
-      if (best) { taken.add(best); marks.set(o.i, best); }
+    // V17: zonal marking, most dangerous attacker first. Attackers are taken in order of how close they
+    // are to our goal and each one is picked up by the free defender whose zone (shape spot) is nearest.
+    // A defender keeps the man he already had while that man stays in reach (hysteresis: no swapping of
+    // marks every tick, which made defenders zig-zag). Before, each defender grabbed the nearest attacker
+    // in list order, so the forward in the box was often left free while a defender marked a midfielder.
+    const spot = new Map(defenders.map(o => [o.i, shapeTarget(e, o.p, ballF[ds], ballFY[ds], false, offL[ds])]));
+    const og = ownGoalX(e, ds), free = new Set(defenders.map(o => o.i));
+    const danger = attackers.filter(a => !taken.has(a)).sort((a, c) => hyp(a.x - og, a.y - CY) - hyp(c.x - og, c.y - CY));
+    for (const a of danger) {
+      const deep = fx(e, ds, a.x) < 0.36; // in our defensive third every runner is picked up
+      let best = -1, bd = deep ? 12.5 : 9.5;
+      const aF = fx(e, ds, a.x);
+      for (const i of free) {
+        const p = e.players[i], st = spot.get(i);
+        // distance from the defender's zone, measured half from his spot and half from where he is now
+        let d = hyp(a.x - (st.x + p.x) / 2, a.y - (st.y + p.y) / 2);
+        // a man in our third is picked up by a defender who is goal-side of him, not by a midfielder
+        // he has already run past (that one could only chase him from behind)
+        const behind = fx(e, ds, p.x) > aF + 0.02;
+        if (deep && behind) d += 5;
+        if (p.mk === a.id && !(deep && behind)) d -= 3;
+        if (d < bd) { bd = d; best = i; }
+      }
+      if (best >= 0) { free.delete(best); taken.add(a); marks.set(best, a); }
     }
+    for (const o of defenders) o.p.mk = marks.get(o.i)?.id ?? null;
   }
 
+  const carrierPres = carrier && !e.restart ? pressureOn(e, carrier) : 1;
+  // V17: the two midfielders closest to the carrier are his supporting options (see the off-ball code)
+  const supporters = new Set();
+  if (carrier && !e.restart) e.players.map((p, i) => ({ p, i, d: hyp(p.x - carrier.x, p.y - carrier.y) }))
+    .filter(o => o.p.s === carrier.s && !o.p.off && o.p !== carrier && o.p.pos === 'M' && o.p.role !== 'WB' && o.d < 36)
+    .sort((a, c) => a.d - c.d).slice(0, 2).forEach(o => supporters.add(o.i));
   e.players.forEach((p, i) => {
     if (p.off) { p.vx = p.vy = 0; return; }
     if (p.cd > 0) p.cd--; if (p.tk > 0) p.tk--; if (p.run > 0) p.run--;
@@ -1973,38 +2055,119 @@ function tick(e, m) {
       let urg = 0.62 + (tt.i === 'Alta' ? 0.08 : tt.i === 'Baixa' ? -0.07 : 0);
       // transition: after losing the ball, players caught upfield recover at different speeds
       if (!inPoss && fx(e, p.s, p.x) > ballF[p.s]) urg += tt.m === 'Defender' ? 0.25 : tt.m === 'Atacar' ? -0.08 : 0.1;
+      let deepMark = false; // V17: marking a man in our defensive third: never slowed to a jog below
       if (!inPoss && marks.has(i)) {
         const a = marks.get(i), gx = ownGoalX(e, p.s), dx = gx - a.x, dy = CY - a.y, d = hyp(dx, dy) || 1;
-        const mx = a.x + dx / d * 2.1, my = a.y + dy / d * 2.1;
-        const tight = p.manMark ? 0.84 : clamp(1 - Math.abs(fx(e, p.s, a.x) - fx(e, p.s, b.x)) * 1.6 + (tt.m === 'Defender' ? 0.15 : 0), 0.25, 0.92);
+        // V17: inside our defensive third a runner near the ball is marked tightly (goal-side, ~1.3 m);
+        // further up the pitch the marking stays loose/zonal as before.
+        // (with the ball more than 30 m away the man is only shadowed, ~60%, at a jog)
+        const near = hyp(b.x - a.x, b.y - a.y) < 30, deep = !p.manMark && fx(e, p.s, a.x) < 0.33, gs = deep ? (near ? 1.3 : 1.6) : 2.1;
+        let mx = a.x + dx / d * gs, my = a.y + dy / d * gs;
+        let tight = p.manMark ? 0.84 : clamp(1 - Math.abs(fx(e, p.s, a.x) - fx(e, p.s, b.x)) * 1.6 + (tt.m === 'Defender' ? 0.15 : 0), 0.25, 0.92);
+        if (deep) { tight = Math.max(tight, near ? 0.93 : 0.6); deepMark = near; }
+        // V17: a zonal defender does not follow a man deep into midfield and break the back line: he
+        // steps out at most ~6 m in front of the line (the midfield screen picks the man up there).
+        // With the ball far away (> 25 m) he does not drop off either: the line holds (within ~2-3 m) and
+        // the man behind it is left offside / to the keeper.
+        if (p.pos === 'D' && !p.manMark) {
+          const lf = fx(e, p.s, st.x), far = hyp(b.x - p.x, b.y - p.y) > 25;
+          mx = wx(e, p.s, clamp(fx(e, p.s, mx), far ? lf - 0.02 : 0, lf + (far ? 0.03 : 0.055)));
+        }
         st = { x: st.x * (1 - tight) + mx * tight, y: st.y * (1 - tight) + my * tight }; urg = Math.max(urg, 0.85);
       }
+      let overlap = false; // V17: an overlapping full-back (or a forward retaking the last line) is not slowed to a jog below
       if (inPoss && carrier) {
+        const cF = fx(e, p.s, carrier.x);
         // forward runs in behind
         const runP = (tt.m === 'Atacar' ? 0.022 : tt.m === 'Defender' ? 0.007 : 0.014) * (p.ins?.run > 0 ? 2.2 : p.ins?.run < 0 ? 0 : 1) * (tt.pass === 'Direto' ? 1.25 : 1);
         const runner = !p.ins?.stay && (p.ins?.run > 0 || p.pos === 'A' || (tt.m !== 'Defender' && (p.role === 'W' || p.role === 'AM')) || (tt.m === 'Atacar' && (p.role === 'WB' || p.role === 'FB' || p.role === 'CM')));
-        if (p.run === 0 && runner && ballF[p.s] > 0.4 && rnd(e) < runP) {
+        // V17: runs are timed on the last defender: the runner starts from an onside position, and only
+        // when the carrier is facing play with a moment on the ball (not under heavy pressure) and is not
+        // the keeper, so the run can actually be found instead of drifting offside.
+        if (p.run === 0 && runner && ballF[p.s] > 0.4 && carrier.pos !== 'G' && fx(e, p.s, p.x) <= offL[p.s] + 0.005 && carrierPres < 0.75 && rnd(e) < runP) {
           p.run = 14 + Math.floor(rnd(e) * 8);
           p.rx = wx(e, p.s, clamp(offL[p.s] + 0.07, 0, 0.93)); p.ry = clamp(p.y + (CY - p.y) * 0.25 + (rnd(e) - 0.5) * 8, 4, H - 4);
         }
         if (p.run > 0) { st = { x: p.rx, y: p.ry }; urg = 1; }
+        else {
+          // V17: a centre-forward more than 6 m short of the last defender gets back up onto his shoulder
+          // at a steady run (not a walk) to stretch the opposing line again.
+          if (p.role === 'ST' && !p.ins?.stay && cF > 0.3 && offL[p.s] - fx(e, p.s, p.x) > 0.06) overlap = true;
+          // V17: full-back overlap: when the wide player on his side has the ball in the opponents' half,
+          // the full-back / wing-back goes round the outside of him (unless told to stay or the team is
+          // defending). The full-back on the far side stays back and tucks in to keep the balance.
+          const wide = carrier.role === 'W' || carrier.role === 'WM' || carrier.role === 'WB' || Math.abs(carrier.y - CY) > 20;
+          const sameSide = (p.y - CY) * (carrier.y - CY) > 0;
+          if ((p.role === 'FB' || p.role === 'WB') && wide && carrier.pos !== 'D' && !p.ins?.stay && tt.m !== 'Defender' && cF > 0.5 && p.en > 0.55) {
+            if (sameSide) {
+              const tF = Math.min(cF + 0.06, offL[p.s] - 0.01), edge = carrier.y < CY ? 3.5 : H - 3.5;
+              st = { x: wx(e, p.s, Math.max(tF, fx(e, p.s, st.x))), y: Math.abs(carrier.y - CY) > 27 ? lerpN(carrier.y, CY, 0.25) : edge };
+              urg = Math.max(urg, 0.85); overlap = true;
+            } else st = { x: st.x, y: lerpN(st.y, CY, 0.3) };
+          }
+          // V17: the ball-side full-back pushing up to support (target well ahead of him) runs near the play
+          if ((p.role === 'FB' || p.role === 'WB') && !overlap && fx(e, p.s, st.x) - fx(e, p.s, p.x) > 0.1 && cF > 0.55 && (p.y - CY) * (carrier.y - CY) > 0) urg = Math.max(urg, 0.62);
+          // V17: support play: the two midfielders nearest the ball come to ~12-14 m of the carrier
+          // (instead of ~20 m), keeping their side of the pitch, so the carrier always has a short option.
+          const dc0 = hyp(st.x - carrier.x, st.y - carrier.y);
+          if (supporters.has(i) && dc0 > 13 && dc0 < 36) {
+            const k = 0.7, tgt = 12 / dc0;
+            st = { x: lerpN(st.x, carrier.x + (st.x - carrier.x) * tgt, k), y: lerpN(st.y, carrier.y + (st.y - carrier.y) * tgt, k) };
+          }
+          // V17: passing angles: a team-mate within passing range whose line to the carrier is blocked by
+          // an opponent slides 3.5 m sideways to the side that opens the lane (and keeps that side for a
+          // while instead of flipping every tick).
+          const dl = hyp(st.x - carrier.x, st.y - carrier.y);
+          if (dl > 5 && dl < 30) {
+            const ux = (st.x - carrier.x) / dl, uy = (st.y - carrier.y) / dl;
+            const c0 = laneClear(e, carrier, st.x, st.y);
+            if (c0 < 2 || p.ls) {
+              // the two candidate spots, 3.5 m either side of the line to the carrier
+              const xa = st.x + uy * 3.5, ya = clamp(st.y - ux * 3.5, 1, H - 1), xb = st.x - uy * 3.5, yb = clamp(st.y + ux * 3.5, 1, H - 1);
+              const va = laneClear(e, carrier, xa, ya) + (p.ls === -1 ? 0.8 : 0), vb = laneClear(e, carrier, xb, yb) + (p.ls === 1 ? 0.8 : 0);
+              const sg = va > vb ? -1 : 1, bv = Math.max(va, vb);
+              if (bv > c0 + 0.5 || (p.ls && sg === p.ls && c0 < 3)) { st = sg < 0 ? { x: xa, y: ya } : { x: xb, y: yb }; p.ls = sg; } else p.ls = 0;
+            }
+          } else p.ls = 0;
+        }
         // make space: avoid standing on top of the carrier
         const dc = hyp(p.x - carrier.x, p.y - carrier.y);
         if (dc < 7) { st = { x: st.x + (p.x - carrier.x) * 0.8, y: st.y + (p.y - carrier.y) * 0.8 }; }
       }
-      if (!inPoss && hyp(p.x - b.x, p.y - b.y) < 12) urg = 0.95;
+      // V17: near the ball only the men marking someone go flat out; the others close the space at a
+      // run (before, every defender within 12 m sprinted: 38% of near-ball time was spent sprinting).
+      if (!inPoss && hyp(p.x - b.x, p.y - b.y) < 12) urg = marks.has(i) ? 0.92 : Math.max(urg, 0.78);
       // V16: far from the ball (and not on a run, not in a transition) players jog or walk into position instead of running
+      // (V17: an overlapping full-back, a forward retaking the line or a man marking in our third keeps a steady run)
       if (!transition && p.run === 0 && !(p.manMark && !inPoss)) {
         const db = hyp(p.x - b.x, p.y - b.y);
-        if (db > 18) urg = Math.min(urg, lerpN(0.62, 0.4, Math.min(1, (db - 18) / 14)));
+        // V17: the back line moves as one unit: a defender far from the ball is slowed less than other
+        // players (that made the far full-back lag a few metres behind when the line stepped up).
+        // (only with the ball in our half: with the ball far upfield the defenders may still jog back)
+        const lineMan = p.pos === 'D' && !inPoss && !marks.has(i) && ballF[p.s] < 0.5;
+        // A defender more than 4 m off the line (e.g. a full-back back from an attack) runs to rejoin it.
+        const awayFromLine = lineMan && hyp(st.x - p.x, st.y - p.y) > 4;
+        if (db > 18) urg = Math.min(urg, overlap || deepMark ? 0.58 : awayFromLine ? 0.58 : lerpN(0.62, lineMan ? 0.5 : 0.4, Math.min(1, (db - 18) / 14)));
       }
+      // V17: after losing the ball the players far from it recover at a strong run, not a flat sprint
+      // (only those near the ball or behind it need to sprint back).
+      if (transition && !inPoss && p.run === 0 && hyp(p.x - b.x, p.y - b.y) > 30) urg = Math.min(urg, p.pos === 'A' ? 0.62 : 0.74);
       // the opposing keeper has the ball: get out of his box and let him play it
       if (!inPoss && carrier && carrier.pos === 'G' && inOwnBox(e, carrier)) {
         const gx = ownGoalX(e, carrier.s), out = gx > W / 2 ? -1 : 1;
         if (Math.abs(st.x - gx) < BOX_D + 3 && Math.abs(st.y - CY) < BOX_HALF + 2) st = { x: gx + out * (BOX_D + 3), y: st.y };
         urg = Math.max(urg, 0.7);
       }
-      moveTo(e, p, st.x, st.y, urg);
+      // V17: smooth movement. The positional target is low-pass filtered (~0.4 s near the ball, ~1 s far
+      // from it) so that small target changes (ball rolling, marks/lane updates) do not make a player
+      // zig-zag or stop-start. Runs in behind, marking a moving man (no lag allowed there) and big target
+      // jumps (> 12 m, e.g. a new phase of play) are followed directly.
+      if (!inPoss) p.ls = 0;
+      if (p.run > 0 || (!inPoss && marks.has(i)) || p.gt !== e.tick - 1 || hyp(st.x - p.gx, st.y - p.gy) > 12) { p.gx = st.x; p.gy = st.y; }
+      else { const db = hyp(p.x - b.x, p.y - b.y), k = transition || db < 15 || (p.pos === 'D' && !inPoss) ? 0.25 : db > 28 ? 0.1 : 0.17; p.gx += (st.x - p.gx) * k; p.gy += (st.y - p.gy) * k; }
+      p.gt = e.tick;
+      // far from the play there is no need for explosive starts/stops: gentler acceleration (5 m/s²)
+      moveTo(e, p, p.gx, p.gy, urg, !transition && p.run === 0 && !overlap && !(p.pos === 'D' && !inPoss) && hyp(p.x - b.x, p.y - b.y) > 25 ? 5 : 8);
     }
   });
 
