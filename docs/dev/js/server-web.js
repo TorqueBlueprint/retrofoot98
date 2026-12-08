@@ -881,6 +881,7 @@ module.exports = {
 
 const W = 105, H = 68, CY = H / 2;
 const GOAL_HALF = 3.66, GOAL_H = 2.44;
+const NET_D = 2.0;    // depth of the net behind the goal line (the 2D and 3D goals are 2 m deep at the ground)
 const DT = 0.1;                 // seconds of simulated play per tick
 const CLOCK = 12;               // game seconds per simulated second
 const TICKS_PER_MIN = 60 / (DT * CLOCK); // 40
@@ -1211,16 +1212,32 @@ const apexOf = (z0, vz) => z0 + (vz > 0 ? vz * vz / (2 * GRAV) : 0);
 // ---------------------------------------------------------------- ball actions
 function release(e, p) { e.ball.own = -1; p.cd = 0; }
 
-function kickBall(e, p, tx, ty, kind, receiver) {
-  const b = e.ball, d = hyp(tx - b.x, ty - b.y) || 0.1;
+// V17 (out of play): a kick may only leave the pitch for a reason. `forTouch` marks the one kick that is aimed out
+// on purpose (a clearance into touch under pressure); every other target is kept inside the pitch.
+function kickBall(e, p, tx, ty, kind, receiver, forTouch) {
+  const b = e.ball;
+  if (!forTouch) { tx = clamp(tx, 1.5, W - 1.5); ty = clamp(ty, 1.5, H - 1.5); } // nobody aims at the stands
+  const d = hyp(tx - b.x, ty - b.y) || 0.1;
   const pres = pressureOn(e, p);
   // execution error grows with distance, pressure and low passing ability
   const err = (0.025 + 0.11 * (1 - p.a.pas)) * (1 + pres * 0.9) * (kind === 'cross' ? 1.35 : 1) * (1.35 - 0.35 * p.en);
   const ang = Math.atan2(ty - b.y, tx - b.x) + gauss(e) * err;
-  // V15: now and then a pass is simply overhit (runs past everyone and often out of play)
-  const over = kind !== 'clear' && kind !== 'throw' && rnd(e) < err * 1.1 ? 1.5 + rnd(e) * 0.6 : 1;
-  const dd = d * (1 + gauss(e) * err * 0.8) * over;
-  const ex = b.x + Math.cos(ang) * dd, ey = b.y + Math.sin(ang) * dd;
+  // V15: now and then a pass is simply overhit (runs past everyone and often out of play).
+  // V17: the overrun is a few metres (more under pressure), not a multiple of the distance: a 50 m goal kick
+  // hit "1.8x" flew 90 m and out over the far line, and a corner cleared the far touchline.
+  const over = kind !== 'clear' && kind !== 'throw' && rnd(e) < err * 1.1 ? Math.min(d * (0.5 + rnd(e) * 0.6), 5 + rnd(e) * 6 + pres * 8) : 0;
+  const dd = d * (1 + gauss(e) * err * 0.8) + over;
+  let ex = b.x + Math.cos(ang) * dd, ey = b.y + Math.sin(ang) * dd;
+  // V17: without pressure a player does not miskick the ball out of play: only a weak or tired passer may still
+  // put an unhurried ball out (a realistic bad pass); otherwise the landing point stays a little inside the lines.
+  if (!forTouch && pres < 0.25) {
+    const outX = ex < 0 || ex > W, outY = ey < 0 || ey > H;
+    const sloppy = clamp((1 - p.a.pas) * 0.35 + (1 - p.en) * 0.5, 0, 0.4);
+    if ((outX || outY) && rnd(e) >= sloppy) {
+      const m = 2 + Math.min(6, dd * 0.06); // keep room for the bounce / roll of the ball
+      if (!(outX && Math.abs(ey - CY) < GOAL_HALF + 1)) { ex = clamp(ex, m, W - m); ey = clamp(ey, m, H - m); }
+    }
+  }
   const lofted = kind === 'cross' || kind === 'long' || kind === 'clear' || (kind === 'pass' && d > 30) || kind === 'throw-high';
   if (lofted) {
     const T = clamp(dd / (kind === 'clear' ? 22 : 19), 0.7, 2.3);
@@ -1365,10 +1382,15 @@ function execute(e, p, o) {
   if (!o || o.k === 'carry') { p.cd = Math.max(1, Math.round((3 + Math.floor(rnd(e) * 3)) * (TEMPO[e.tac[s].tempo] || 1))); return; }
   if (o.k === 'shoot') return shoot(e, p, false);
   if (o.k === 'clear') {
-    const d = dirOf(e, s);
-    // V15: about a third of clearances are hit for touch (the safe option), the rest up the pitch
-    const toTouch = rnd(e) < 0.45, ty = toTouch ? (p.y < CY ? -6 : H + 6) : clamp(p.y + (rnd(e) - 0.5) * 40, 3, H - 3);
-    return kickBall(e, p, clamp(p.x + d * (toTouch ? 15 + rnd(e) * 20 : 35 + rnd(e) * 20), 3, W - 3), ty, 'clear', null);
+    const d = dirOf(e, s), pres = pressureOn(e, p), wide = Math.abs(p.y - CY) > 14;
+    // V15: about a third of clearances are hit for touch (the safe option), the rest up the pitch.
+    // V17: only an outfield player who is really hurried puts it into touch: from a wide position under pressure,
+    // seldom from the middle (only with an opponent right on top of him, otherwise he hits it upfield). A keeper
+    // (who clears after holding the ball too long, nobody near him) never kicks it out: he hits it long, inside
+    // the pitch. Upfield clearances aim well inside the lines.
+    const toTouch = p.pos !== 'G' && (wide ? pres > 0.55 && rnd(e) < 0.55 : pres > 0.8 && rnd(e) < 0.3);
+    const ty = toTouch ? (p.y < CY ? -6 : H + 6) : clamp(p.y + (rnd(e) - 0.5) * 40, 8, H - 8);
+    return kickBall(e, p, clamp(p.x + d * (toTouch ? 15 + rnd(e) * 20 : 35 + rnd(e) * 20), 3, W - 3), ty, 'clear', null, toTouch);
   }
   if (o.offside && rnd(e) < 0.92) { // flag goes up when the ball is played
     return offsideCall(e, p, o.q);
@@ -1396,6 +1418,9 @@ function execute(e, p, o) {
 /** The cross arrives: keeper claim, defensive header or attacking header. */
 function aerialDuel(e) {
   const f = e.flight, b = e.ball, s = f.side;
+  // FIX (goal not given): a cross already over the goal line is out of play (checkOut decides: goal, goal kick or
+  // corner); the keeper must not claim it behind his line
+  if (b.x < 0 || b.x > W) return;
   const gx = goalX(e, s), lx = b.x, ly = b.y;
   const near = (side, r) => e.players.filter(p => p.s === side && !p.off && !p.inj && hyp(p.x - lx, p.y - ly) < r);
   const gk = e.players.find(p => p.s !== s && p.pos === 'G' && !p.off);
@@ -1474,16 +1499,24 @@ function shoot(e, p, penalty, freeKick) {
   if (outcome === 'goal' || outcome === 'saved') e.m.shotsOnTarget[side]++;
   // ball trajectory toward a target consistent with the outcome
   const kSide = keeper ? (keeper.y > CY ? -1 : 1) : (rnd(e) < 0.5 ? -1 : 1);
-  let ty, tz = 0;
-  if (outcome === 'goal') { ty = CY + kSide * (1.2 + rnd(e) * 2.2); tz = rnd(e) < 0.3 ? 1 + rnd(e) * 1.2 : 0; }
+  // FIX (goal not given): goal / wide / over are decided where the ball CROSSES THE GOAL LINE (yl, tz), not at the
+  // aim point 1.5 m behind it. Before, ty/tz were set at that aim point, so an angled shot from the far side could
+  // pass through the goal mouth on its way to a "wide" target (and a "goal" from a tight angle could cross the line
+  // beside the post), and a lob "over" could still be under the bar at the line.
+  let ty, tz = 0, yl = null;
+  if (outcome === 'goal') { yl = CY + kSide * (1.2 + rnd(e) * 2.2); tz = rnd(e) < 0.3 ? 1 + rnd(e) * 1.2 : 0; }
   else if (outcome === 'saved') { ty = keeper ? keeper.y + (rnd(e) - 0.5) * 2.2 : CY; tz = rnd(e) < 0.3 ? 1.2 : 0; }
-  else if (outcome === 'off') { const over = rnd(e) < 0.45; ty = over ? CY + (rnd(e) - 0.5) * 6 : CY + (rnd(e) < 0.5 ? -1 : 1) * (GOAL_HALF + 0.5 + rnd(e) * 4); tz = over ? 3.4 + rnd(e) * 1.8 : 0.4; e._over = over; }
+  else if (outcome === 'off') { const over = rnd(e) < 0.45; yl = over ? CY + (rnd(e) - 0.5) * 6 : CY + (rnd(e) < 0.5 ? -1 : 1) * (GOAL_HALF + 0.5 + rnd(e) * 4); tz = over ? 3.4 + rnd(e) * 1.8 : 0.4; e._over = over; }
   else { ty = blocked.y; }
   const tx = outcome === 'blocked' ? blocked.x : gx + (gx > W / 2 ? 1.5 : -1.5);
+  // carry the line point on to the aim point behind the line (straight path from the ball)
+  if (yl !== null) { const k = Math.abs(gx - b.x) > 0.3 ? (tx - b.x) / (gx - b.x) : 1; ty = b.y + (yl - b.y) * k; }
   const v = penalty ? 24 : 21 + 9 * p.a.sho;
   const d = hyp(tx - b.x, ty - b.y) || 1;
+  // height tz is reached at the goal line (for goal / off), at the aim point otherwise
+  const dz = yl !== null ? Math.max(0.5, Math.min(d, d * Math.abs(gx - b.x) / (Math.abs(tx - b.x) || 1))) : d;
   b.vx = (tx - b.x) / d * v; b.vy = (ty - b.y) / d * v; b.z = 0.15;
-  b.vz = tz > 0 ? (tz + GRAV * (d / v) * (d / v) / 2) / (d / v) : 0.6;
+  b.vz = tz > 0 ? (tz + GRAV * (dz / v) * (dz / v) / 2) / (dz / v) : 0.6;
   b.own = -1; b.last = s; b.lastP = e.players.indexOf(p); e.touch = 'site5';
   e.flight = null;
   // distance along the path at which the outcome happens (block point, save point or goal line)
@@ -1571,18 +1604,44 @@ function startGhost(e) {
   const b = e.ball;
   if (b.own >= 0) return;
   e.ghost = { x: b.x, y: b.y, z: b.z, vx: b.vx, vy: b.vy, vz: b.vz, t: 14 };
+  e.ghost.inNet = inNetBox(b.x, b.y, b.z); // a goal: the ball is already in the net
+}
+// inside the volume of either net (behind the goal line, between the posts, under the bar, up to the back net)
+function inNetBox(x, y, z) {
+  const beyond = x < W / 2 ? -x : x - W;
+  return beyond > 0 && beyond <= NET_D + 0.2 && Math.abs(y - CY) < GOAL_HALF && z < GOAL_H;
 }
 function stepGhost(e) {
   const g = e.ghost; if (!g) return;
   if (!e.restart || --g.t <= 0) { e.ghost = null; return; }
+  const ox = g.x, oy = g.y, oz = g.z;
   g.x += g.vx * DT; g.y += g.vy * DT;
   if (g.z > 0 || g.vz > 0) { g.vz -= GRAV * DT; g.z += g.vz * DT; if (g.z <= 0) { g.z = 0; g.vz = Math.abs(g.vz) > 2.5 ? -g.vz * 0.4 : 0; g.vx *= 0.7; g.vy *= 0.7; } }
   else { const v = hyp(g.vx, g.vy); if (v > 0) { const nv = Math.max(0, v - ROLL * 2 * DT); g.vx *= nv / v; g.vy *= nv / v; } }
   // inside the goal: the net stops the ball
+  // FIX (goal not given): this used to catch ANY ball behind the line between the posts, so a shot wide of the post
+  // or over the bar (and a parry or block going out for a corner) was pulled into the net on screen with no goal.
+  // Only a ball that went in through the goal mouth (a goal) is held by the net; any other ball hitting the net
+  // from outside drops onto the roof or bounces off the side netting.
+  if (!g.inNet) {
+    // test the step in short pieces: a fast ball moves 1–3 m per tick and could skip through a corner of the net
+    const n = Math.max(1, Math.ceil(hyp(g.x - ox, g.y - oy) / 0.25));
+    for (let k = 1; k <= n; k++) {
+      const t = k / n;
+      if (!inNetBox(ox + (g.x - ox) * t, oy + (g.y - oy) * t, oz + (g.z - oz) * t)) continue;
+      // stop at the last point outside the net and react to the face it hit
+      const t0 = (k - 1) / n, px = ox + (g.x - ox) * t0, py = oy + (g.y - oy) * t0, pz = oz + (g.z - oz) * t0;
+      g.x = px; g.y = py;
+      if (pz >= GOAL_H - 0.05) { g.z = GOAL_H + 0.11; g.vz = 0; g.vx *= 0.8; g.vy *= 0.8; }                    // onto the roof
+      else if (Math.abs(py - CY) >= GOAL_HALF) { g.y = CY + Math.sign(py - CY) * (GOAL_HALF + 0.05); g.vy *= -0.25; g.vx *= 0.5; } // side netting
+      else { g.vx *= -0.3; g.vy *= 0.3; }                                                                  // the frame / back of the net
+      break;
+    }
+  }
   for (const line of [0, W]) {
     const beyond = line === 0 ? -g.x : g.x - W;
-    if (beyond > 0 && Math.abs(g.y - CY) < GOAL_HALF && g.z < GOAL_H) {
-      if (beyond > 1.8) { g.x = line === 0 ? -1.8 : W + 1.8; g.vx *= -0.15; g.vy *= 0.3; g.vz = Math.min(g.vz, 0); }
+    if (g.inNet && beyond > 0 && Math.abs(g.y - CY) < GOAL_HALF && g.z < GOAL_H) {
+      if (beyond > NET_D - 0.2) { g.x = line === 0 ? -(NET_D - 0.2) : W + NET_D - 0.2; g.vx *= -0.15; g.vy *= 0.3; g.vz = Math.min(g.vz, 0); }
     }
   }
   // past the advertising boards the ball stops
@@ -1597,6 +1656,14 @@ function cornerOff(e, side, goalLineX, nearY) {
   b.vx = (goalLineX > W / 2 ? 1 : -1) * (7 + rnd(e) * 4);
   b.vy = (cy === 0 ? -1 : 1) * (2 + rnd(e) * 4);
   b.vz = 2.5 + rnd(e) * 2;
+  // FIX (goal not given): a parry / block / header in front of the goal used to fly straight back over the goal
+  // line between the posts (into the net on screen) before the corner. Send it out past the post on the corner's side.
+  if (Math.abs(b.y - CY) < GOAL_HALF + 1.5) {
+    const out = goalLineX > W / 2 ? 1 : -1, sp = hyp(b.vx, b.vy);
+    const tx = goalLineX + out * 1.0, ty = CY + (cy === 0 ? -1 : 1) * (GOAL_HALF + 0.8 + rnd(e) * 2);
+    const dl = hyp(tx - b.x, ty - b.y) || 1;
+    b.vx = (tx - b.x) / dl * sp; b.vy = (ty - b.y) / dl * sp;
+  }
   setRestart(e, 'corner', side, goalLineX, cy);
 }
 function setRestart(e, type, side, x, y) {
@@ -1988,7 +2055,13 @@ function tick(e, m) {
   // ---------- ball physics
   if (b.own >= 0) {
     const p = e.players[b.own], sp = hyp(p.vx, p.vy) || 1;
+    // FIX (goal not given): a player on the ball (mostly a keeper backing off after a catch) could carry it over a
+    // goal line between the posts, into the net on screen, with nothing happening. Keep a carrier in front of the line there.
+    if (Math.abs(p.y - CY) < GOAL_HALF + 1) p.x = clamp(p.x, 0.6, W - 0.6);
     b.x = p.x + p.vx / sp * 0.55; b.y = p.y + p.vy / sp * 0.55; b.z = 0; b.vx = p.vx; b.vy = p.vy;
+    // FIX: the "carried over a line" check below only ran on the tick the ball was won, so a player could keep
+    // dribbling behind the goal line (and shoot from there along the net). Check it on every carrying tick too.
+    if (!e.restart && !e.shot) carriedOut(e);
   } else if (!e.restart) {
     const bx0 = b.x, by0 = b.y;
     b.x += b.vx * DT; b.y += b.vy * DT;
@@ -2002,11 +2075,15 @@ function tick(e, m) {
     if (e.flight) e.flight.t++;
     if (e.flight && e.flight.kind === 'cross' && e.flight.t >= e.flight.T - 2) aerialDuel(e);
     if (e.shot) resolveShot(e);
-    else {
+    else if (!e.restart) { // V17: the aerial duel may already have put the ball out (corner): then nobody plays it
       // control / interception
       let best = -1, bd = 1e9;
+      // FIX (goal not given): a ball that has already crossed a goal line is out of play (a goal between the posts):
+      // nobody may control it any more, else a keeper within reach "caught" it behind his line and no goal was given.
+      // V17: the same for a ball over a touchline — it is dead and nobody should be blamed for the restart
+      const overLine = b.x < 0 || b.x > W || b.y < 0 || b.y > H;
       e.players.forEach((p, i) => {
-        if (p.off || (e.flight && e.flight.from === i && e.flight.t < 4)) return;
+        if (overLine || p.off || (e.flight && e.flight.from === i && e.flight.t < 4)) return;
         const d = hyp(p.x - b.x, p.y - b.y), reach = p.pos === 'G' && inOwnBox(e, p) ? 1.6 : 1.05;
         const headH = b.z > 1.0 && b.z < 2.6;
         if (d > reach || b.z > (p.pos === 'G' && inOwnBox(e, p) ? 2.7 : 2.6)) return;
@@ -2044,11 +2121,7 @@ function tick(e, m) {
     // out of play
     if (!e.restart && !e.shot && e.ball.own < 0) checkOut(e);
     else if (!e.restart && !e.shot && e.ball.own >= 0) {
-      // V15: a player running with the ball over a line has taken it out of play
-      const b = e.ball;
-      if (b.y < -0.4 || b.y > H + 0.4 || ((b.x < -0.4 || b.x > W + 0.4) && Math.abs(b.y - CY) > GOAL_HALF)) {
-        const p = e.players[b.own]; b.last = p.s; b.lastP = b.own; b.own = -1; checkOut(e);
-      }
+      carriedOut(e);
     }
   }
 
@@ -2066,6 +2139,13 @@ function tick(e, m) {
   if (tot) { m.possession.home = Math.round(e.ticksPoss[0] / tot * 100); m.possession.away = 100 - m.possession.home; }
 }
 
+// V15: a player running with the ball over a line has taken it out of play
+function carriedOut(e) {
+  const b = e.ball;
+  if (b.y < -0.4 || b.y > H + 0.4 || ((b.x < -0.4 || b.x > W + 0.4) && Math.abs(b.y - CY) > GOAL_HALF)) {
+    const p = e.players[b.own]; b.last = p.s; b.lastP = b.own; b.own = -1; checkOut(e);
+  }
+}
 function inOwnBox(e, p) { return Math.abs(p.x - ownGoalX(e, p.s)) < BOX_D && Math.abs(p.y - CY) < BOX_HALF; }
 
 function checkOut(e) {
