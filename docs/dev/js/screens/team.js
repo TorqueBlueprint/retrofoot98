@@ -1,7 +1,7 @@
 /* Ecrãs da equipa: plantel e onze (quadro tático), tática fina e treino. */
-import { S, esc, num, money, POS, actions, forms, changes, emit, myClub, ext, locked, posChip, valueOf, run, post, toast, modal, closeModal } from '../core.js?v=mxen5x4b';
-import { register, panel, head, tabs, empty } from './registry.js?v=mxen5x4b';
-import { playerCell } from './club.js?v=mxen5x4b';
+import { S, esc, num, money, POS, actions, forms, changes, emit, myClub, ext, locked, posChip, valueOf, run, post, toast, modal, closeModal } from '../core.js?v=mxer184p';
+import { register, panel, head, tabs, empty } from './registry.js?v=mxer184p';
+import { playerCell } from './club.js?v=mxer184p';
 
 const ORDER = 'GDMA';
 const sortSquad = list => [...list].sort((a, b) => ORDER.indexOf(a.pos) - ORDER.indexOf(b.pos) || b.skill - a.skill);
