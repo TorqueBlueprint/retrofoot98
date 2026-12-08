@@ -13,8 +13,8 @@ import { ShaderPass } from '../vendor/three/jsm/postprocessing/ShaderPass.js';
 import { UnrealBloomPass } from '../vendor/three/jsm/postprocessing/UnrealBloomPass.js';
 import { GTAOPass } from '../vendor/three/jsm/postprocessing/GTAOPass.js';
 import { OutputPass } from '../vendor/three/jsm/postprocessing/OutputPass.js';
-import { ROLE_ANIM } from './anim3d/index.js?v=mxermsqs';
-import { STADIUMS, levelOf, standFrame, tiers, tierTop, tierZ, isAisle, standTop, standDepth, tvCamera, PITCH } from './stadiums.js?v=mxermsqs';
+import { ROLE_ANIM } from './anim3d/index.js?v=mxesfbpj';
+import { STADIUMS, levelOf, standFrame, tiers, tierTop, tierZ, isAisle, standTop, standDepth, tvCamera, PITCH } from './stadiums.js?v=mxesfbpj';
 
 const W = 105, H = 68, IDX0 = 8;
 const GOAL_W = 7.32, GOAL_H = 2.44;
@@ -1546,7 +1546,7 @@ export function createStadium3D(container, opts = {}) {
         refAct('Ref_Point', 2.2, who.pos);
       }
       if ((mo.res === 'card' || mo.res === 'red') && who) { oneShot(who, 'Arguing', 2.6); refAct('Ref_Card', 2.4, who.pos, mo.res === 'red' ? 0xd81e1e : 0xffd400); }
-      if (mo.res === 'injury' && who) oneShot(who, 'Injured_Down', 3.8);
+      if (mo.res === 'injury' && who) { if (!oneShot(who, 'Fall_Flat', 4.0)) oneShot(who, 'Injured_Down', 3.8); } // V19: Injured_Down keeps the hips at standing height (he floated) — fall to the grass and stay down
       opts.onMoment?.(mo);
     }
     for (const p of st.players) p.mixer.update(dt);

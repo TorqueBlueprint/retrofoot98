@@ -1,6 +1,6 @@
 /* Tutorial guiado: mostra, ecrã a ecrã, tudo o que o treinador pode fazer.
  * Está dividido em partes; pode saltar-se por completo, por partes antes de começar ou a meio. */
-import { S, esc, actions } from './core.js?v=mxermsqs';
+import { S, esc, actions } from './core.js?v=mxesfbpj';
 
 const KEY = 'rf14-tutorial';
 const nav = k => `.sidenav [data-screen="${k}"], .mobile-nav [data-screen="${k}"]`;

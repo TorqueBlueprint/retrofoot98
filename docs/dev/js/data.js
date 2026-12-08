@@ -1,6 +1,6 @@
 /* RetroFoot '98 V14 · ligação ao servidor: lista de mundos, mundo aberto, atualizações em tempo real (SSE)
  * com recurso a consultas periódicas, e o resumo compacto das partidas ao vivo. */
-import { S, api, emit } from './core.js?v=mxermsqs';
+import { S, api, emit } from './core.js?v=mxesfbpj';
 
 let stream = null, lobby = null, pollTimer = null, liveTimer = null, lobbyTimer = null;
 let inflight = null, queued = false, liveInflight = null, liveLast = 0, epoch = 0;
