@@ -13,7 +13,8 @@ import { ShaderPass } from '../vendor/three/jsm/postprocessing/ShaderPass.js';
 import { UnrealBloomPass } from '../vendor/three/jsm/postprocessing/UnrealBloomPass.js';
 import { GTAOPass } from '../vendor/three/jsm/postprocessing/GTAOPass.js';
 import { OutputPass } from '../vendor/three/jsm/postprocessing/OutputPass.js';
-import { STADIUMS, levelOf, standFrame, tiers, tierTop, tierZ, isAisle, standTop, standDepth, tvCamera, PITCH } from './stadiums.js?v=mxemlpch';
+import { ROLE_ANIM } from './anim3d/index.js?v=mxen5x4b';
+import { STADIUMS, levelOf, standFrame, tiers, tierTop, tierZ, isAisle, standTop, standDepth, tvCamera, PITCH } from './stadiums.js?v=mxen5x4b';
 
 const W = 105, H = 68, IDX0 = 8;
 const GOAL_W = 7.32, GOAL_H = 2.44;
@@ -62,7 +63,7 @@ function loadPlayer() {
     // V15: the bundled Walk is broken (the left foot never lands); slow moves are a jog blended with a still stance
     if (clips.Breathing_Idle) { clips.Trot_Base = clips.Breathing_Idle.clone(); clips.Trot_Base.name = 'Trot_Base'; }
     // extra Mixamo moves (pass, strike, strafes, jog backwards, fall, keeper kicks and throws, celebrations)
-    for (const c of extra) { if (c.name === 'Walk') continue; try { clips[c.name] = THREE.AnimationClip.parse(c); } catch (e) { console.warn('animação', c.name, e); } }
+    for (const c of extra) { if (c.name === 'Walk') continue; try { const k = THREE.AnimationClip.parse(c); k.uuid = THREE.MathUtils.generateUUID(); clips[c.name] = k; }   /* V18: the JSON clips have no uuid and the mixer caches actions by uuid — without a fresh one every clip played as Soccer_Pass */ catch (e) { console.warn('animação', c.name, e); } }
     for (const c of more) clips[c.name] = c;
     // V15: the body is "Player"; the hair styles are separate meshes (Hair_Short, Hair_Long, Hair_Curly) shown one per player
     let body = null; g.scene.traverse(o => { if (o.isMesh && (!body || o.name === 'Player')) body = o; });
@@ -1045,6 +1046,15 @@ export function createStadium3D(container, opts = {}) {
     locomotion(p, p.vel.length(), dt, null);
   }
   // standing animations: if the engine moves the player during one of these, stop it and let him walk/run
+  // V18: the player's position (G/D/M/A) from the roster, and the shared helpers the position modules may use
+  function roleOf(p) { return p.gk ? 'G' : (st.roster?.[p.i]?.pos || 'M'); }
+  function roleHooks(p) { return ROLE_ANIM[roleOf(p)] || {}; }
+  const ANIM_CTX = {
+    THREE, st, play: (p, n, f) => play(p, n, f), oneShot: (p, n, d) => oneShot(p, n, d), trotBlend: (p, t, dt) => trotBlend(p, t, dt),
+    strideOf: (p, n) => strideOf(p, n), clamp, toX, toZ, sample: t => sample(t), roleOf: p => roleOf(p),
+    CONTACT, A: { TICK: A_TICK, KIND: A_KIND, P: A_P, X0: A_X0, Y0: A_Y0, X1: A_X1, Y1: A_Y1, APEX: A_APEX, OUT: A_OUT, RS: A_RS },
+    inHands: a => inHands(a), ballPos: () => ball.position, players: () => st.players, actsBetween: (a, b) => actsBetween(a, b)
+  };
   const IDLE = new Set(['Breathing_Idle', 'Goalkeeper_Idle']);
   const STANDING = new Set(['Receive_Ball', 'Trap_C', 'GK_Catch4', 'GK_Catch1', 'GK_Scoop2', 'GK_BodyBlock', 'GK_Overhand', 'GK_DropKick2', 'Cheer', 'FistPump', 'Excited', 'Clapping', 'Defeated', 'Angry', 'Surprised', 'Header_Stand', 'Soccer_Pass', 'GK_Scoop', 'Victory', 'Celebrate_Victory', 'Celebrate_Fist_Pump', 'Disappointed', 'Arguing', 'Throw_In', 'GK_Throw', 'GK_Drop_Kick', 'Penalty_Kick', 'Goalkeeper_Catch', 'GK_Catch_Stand', 'Ref_Point', 'Ref_Card']);
   function locomotion(p, speed, dt, faceTo) {
@@ -1064,6 +1074,8 @@ export function createStadium3D(container, opts = {}) {
       return;
     }
     if (p.busy > 0 && ((STANDING.has(p.cur) && real > 0.9) || ((p.cur === 'Fall_Flat' || p.cur === 'Tripping' || p.cur === 'SweepFall' || p.cur === 'KnockedDown') && real > 3))) p.busy = 0;
+    // V18: the player's position module may take over the locomotion for this frame
+    { const h = roleHooks(p).locomotion; if (h && h(p, { speed, real, rate, dt, faceTo, prevReal: p.lastReal ?? real }, ANIM_CTX) === true) return; }
     // the keeper shuffles sideways along his line, facing the ball
     if (p.gk && faceTo && !p.owner && p.busy <= 0 && real > 0.3 && real < 3.6 && (p.A.GK_Side_A || p.A.GK_Step_Left)) {
       turnTo(angTo(faceTo.x - p.pos.x, faceTo.z - p.pos.z), 6);
@@ -1314,6 +1326,7 @@ export function createStadium3D(container, opts = {}) {
   }
   /** The clip for an action: [animation, duration, fallback, fallback duration] or null (no suitable clip). */
   function clipForAct(p, a) {
+    { const h = roleHooks(p).clipForAct; if (h) { const r = h(p, a, ANIM_CTX); if (r !== undefined) return r; } }   // V18: position module first
     const kind = a[A_KIND], o = String(a[A_OUT] || ''), rs = a[A_RS] || '', apex = (a[A_APEX] || 0) / 10;
     const running = p.vel.length() / Math.max(0.3, (st.hz / 10) * (st.slow || 1)) > 1.8 && !!p.A.Strike_Run;
     if (kind === 'throw' || rs === 'throw') return ['Throw_In', 1.6, 'Soccer_Pass', 0.6];

@@ -1,8 +1,8 @@
 /* RetroFoot '98 V14 · jogo ao vivo.
  * O servidor simula; aqui mostra-se o jogo em 3D (ou 2D), o relato sincronizado com a imagem, as estatísticas,
  * os comandos do treinador (tática, substituições, intervalo) e os resultados dos outros jogos. */
-import { S, esc, num, speedSlider, actions, changes, on, emit, myClub, club, clubName, crest, matchKits, shortName, run, post, toast, isLocal, standingsOf, ext, posChip, safeColor } from './core.js?v=mxemlpch';
-import { register, panel, empty } from './screens/registry.js?v=mxemlpch';
+import { S, esc, num, speedSlider, actions, changes, on, emit, myClub, club, clubName, crest, matchKits, shortName, run, post, toast, isLocal, standingsOf, ext, posChip, safeColor } from './core.js?v=mxen5x4b';
+import { register, panel, empty } from './screens/registry.js?v=mxen5x4b';
 
 const L = window.__rfLive = { view: null, kind: null, matchId: null, since: 0, timer: null, inflight: false, shownTick: 0, shownClock: 0, shownScore: null, struct: '', evKey: '', pick: null, seen: {}, lastFetch: 0 };
 const ICON = { goal: '⚽', penalty: '⚽', 'penalty-award': '🎯', 'penalty-miss': '✖', card: '🟨', red: '🟥', injury: '✚', sub: '⇄', subwait: '⏳', tactics: '♟', shot: '◎', whistle: '📣', offside: '⚑', play: '·', pass: '·' };
@@ -337,7 +337,7 @@ async function mount() {
   let made = false;
   if (want === '3d') {
     try {
-      const mod = await import('./stadium3d.js?v=mxemlpch');
+      const mod = await import('./stadium3d.js?v=mxen5x4b');
       if (seq !== mountSeq || document.getElementById('stage') !== stage) return;
       if (mod.webglAvailable()) {
         // V15: the home club's stadium (its level) and a crowd that fits its size and the division

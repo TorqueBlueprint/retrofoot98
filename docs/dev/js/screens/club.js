@@ -1,6 +1,6 @@
 /* Ecrãs do clube: escolher clube, início, carreira, finanças, staff e formação. */
-import { S, emit, esc, num, money, season, POS, actions, forms, changes, me, myClub, club, clubName, ownerOf, ext, locked, isLocal, standingsOf, crest, posChip, portrait, stars, knowDots, skillText, valueOf, findPlayer, bar, timeAgo, modal, closeModal, run, post, toast, confirmBox, DIV_CAP } from '../core.js?v=mxemlpch';
-import { register, panel, head, tabs, empty, SCREENS } from './registry.js?v=mxemlpch';
+import { S, emit, esc, num, money, season, POS, actions, forms, changes, me, myClub, club, clubName, ownerOf, ext, locked, isLocal, standingsOf, crest, posChip, portrait, stars, knowDots, skillText, valueOf, findPlayer, bar, timeAgo, modal, closeModal, run, post, toast, confirmBox, DIV_CAP } from '../core.js?v=mxen5x4b';
+import { register, panel, head, tabs, empty, SCREENS } from './registry.js?v=mxen5x4b';
 
 actions.tab = el => { S.params[el.dataset.screen] = el.dataset.tab; emit('rerender'); };
 const sub = (screen, def) => S.params[screen] || def;
