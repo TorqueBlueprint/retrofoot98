@@ -1,6 +1,6 @@
 /* Competições: classificações, resultados da jornada (com resumos dos golos), taças e quadro de honra. */
-import { S, api, esc, num, season, actions, emit, myClub, club, clubName, ownerOf, ext, crest, standingsOf, matchKits, modal, toast } from '../core.js?v=mxesfbpj';
-import { register, panel, head, tabs, empty } from './registry.js?v=mxesfbpj';
+import { S, api, esc, num, season, actions, emit, myClub, club, clubName, ownerOf, ext, crest, standingsOf, matchKits, modal, toast } from '../core.js?v=mxetmqw8';
+import { register, panel, head, tabs, empty } from './registry.js?v=mxetmqw8';
 
 register('classificacao', {
   label: 'Classificações', title: 'Classificações',
@@ -52,7 +52,7 @@ actions['hl-play'] = async el => {
     const stage = box.querySelector('#hlStage');
     const kits = matchKits(home, away);
     const use3d = localStorage.getItem('rf14-view') !== '2d';
-    const m3 = use3d ? await import('../stadium3d.js?v=mxesfbpj') : null;
+    const m3 = use3d ? await import('../stadium3d.js?v=mxetmqw8') : null;
     if (seq !== replaySeq || !stage.isConnected) return;
     if (m3 && m3.webglAvailable()) {
       replay = m3.createStadium3D(stage, { colors: kits, names: [it.homeName, it.awayName], keep: 99999, camera: 'perto', night: true });

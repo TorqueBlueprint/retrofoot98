@@ -1,5 +1,5 @@
 /* RetroFoot '98 · arranque da versão de navegador (gerado por tools/build-web.js) */
-window.RFWebReady.then(function () { var s = document.createElement('script'); s.type = 'module'; s.src = 'js/main.js?v=mxemlpch'; document.body.appendChild(s); }).catch(function (e) {
+window.RFWebReady.then(function () { var s = document.createElement('script'); s.type = 'module'; s.src = 'js/main.js?v=mxetmqw8'; document.body.appendChild(s); }).catch(function (e) {
   if (e && e.shown) return;
   var app = document.getElementById('app'), box = document.createElement('div'), inner = document.createElement('div'), h = document.createElement('h2');
   box.className = 'boot'; h.textContent = 'O jogo não conseguiu arrancar.'; inner.appendChild(h);

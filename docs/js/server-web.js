@@ -1924,8 +1924,13 @@ function tick(e, m) {
     if (taker) {
       const sx = r.x - (r.type === 'corner' ? 0 : dirOf(e, taker.s) * 0.6);
       moveTo(e, taker, sx, r.y, 1);
-      if (r.wait <= 0 && e.celebrate <= 0 && hyp(taker.x - sx, taker.y - r.y) < 1.2) takeRestart(e, taker);
-      else if (r.wait < -25) takeRestart(e, taker);
+      // V18: throw-ins and corners have a set moment — the taker gets there, stops, picks his target — before the ball
+      // is played (the 3D shows him at the flag / on the line instead of the ball already being in the box)
+      const there = hyp(taker.x - sx, taker.y - r.y) < 1.2;
+      r.held = there ? (r.held || 0) + 1 : 0;
+      const HOLD = { throw: 14, corner: 20, freekick: 16 }[r.type] || 0;
+      if (r.wait <= 0 && e.celebrate <= 0 && there && r.held >= HOLD) takeRestart(e, taker);
+      else if (r.wait < -25 - HOLD) takeRestart(e, taker);
     }
   }
 
@@ -3711,6 +3716,7 @@ function runTick(w, m, now) {
     add(m, 'whistle', `Final da partida — ${m.hg}–${m.ag}.`);
     if (m.cup && m.hg === m.ag) penaltyShootout(w, m);
     recordForm(w, m);
+    restoreTactics(w, m);
   }
   return before !== m.events.length + ':' + m.hg + ':' + m.ag + ':' + m.minute;
 }
@@ -3849,10 +3855,21 @@ function halfContinue(w, m, side) {
   if (humans(w, m).every(s => m.halfReady[s])) { m.phase = 'second'; m.halfDeadline = null; if (m.eng) m.eng.wall = Date.now(); add(m, 'whistle', 'Começou a segunda parte!'); }
 }
 
+function restoreTactics(w, m) {
+  for (const [side, snap] of Object.entries(m.tacSnap || {})) {
+    const t = clubForSide(w, m, side); if (!t || !snap) continue;
+    t.mentality = snap.mentality; t.intensity = snap.intensity; t.tactics = snap.tactics;
+  }
+  m.tacSnap = null;
+}
+
 function tacticalChange(w, m, side, { mentality, intensity, line, tempo, width, pass, trap }) {
   const t = clubForSide(w, m, side);
   if (!['Defender', 'Normal', 'Atacar'].includes(mentality) || !['Baixa', 'Normal', 'Alta'].includes(intensity)) throw Error('Tática inválida.');
   if (!['halftime', 'first', 'second', 'injury'].includes(m.phase)) throw Error('A partida terminou.');
+  // V19: touchline changes last only for this match — keep what the manager set before kick-off and put it back at full time
+  m.tacSnap = m.tacSnap || {};
+  if (!m.tacSnap[side]) m.tacSnap[side] = { mentality: t.mentality, intensity: t.intensity, tactics: JSON.parse(JSON.stringify(t.tactics || {})) };
   t.mentality = mentality; t.intensity = intensity;
   const extra = {};
   if (tactics.OPTIONS.line.includes(line)) extra.line = line;

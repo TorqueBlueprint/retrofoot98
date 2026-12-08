@@ -9,7 +9,9 @@ test('16 jogos 2D independentes: intervalos, subs, READY e regresso ao menu só 
  const my=live.ownMatch(w,first.home),side=live.ownSide(my,first.home);
  assert.equal(side,'home');assert.deepEqual(my.lineups.home,core.club(w,first.home).lineup);
  assert.throws(()=>live.halfContinue(w,my,'home'),/intervalo/);
- live.tacticalChange(w,my,'home',{mentality:'Atacar',intensity:'Alta'});
+ const t0=core.club(w,my.home),before={m:t0.mentality,i:t0.intensity,tac:JSON.stringify(t0.tactics||{})};
+ live.tacticalChange(w,my,'home',{mentality:'Atacar',intensity:'Alta',tempo:'Rápido',line:'Subida'});
+ assert.equal(t0.mentality,'Atacar');
  const t=core.club(w,my.home),out=t.players.find(p=>my.lineups.home.includes(p.id)&&p.pos==='D');
  const incoming=t.players.find(p=>p.pos==='D'&&!my.lineups.home.includes(p.id));
  live.applySub(w,my,'home',out.id,incoming.id);
@@ -22,6 +24,8 @@ test('16 jogos 2D independentes: intervalos, subs, READY e regresso ao menu só 
  // Other 15 matches have independent clocks; finishing ours is not enough to conclude round.
  // a random injury in the last minute pauses the match: step on (the pause times out) until it ends
  my.minute=89;for(let k=0;k<40&&my.phase!=='finished';k++)live.stepMatch(w,my,Date.now()+k*60000);assert.equal(my.phase,'finished');
+ // touchline changes are for this match only: back to the pre-match set at full time
+ assert.equal(t0.mentality,before.m);assert.equal(t0.intensity,before.i);assert.equal(JSON.stringify(t0.tactics||{}),before.tac);
  assert.equal(live.tick(w).completed,false);
  for(const m of w.live.matches){if(m===my)continue;m.minute=89;m.phase='second';for(let k=0;k<40&&m.phase!=='finished';k++)live.stepMatch(w,m,Date.now()+k*60000);}
  const {completed}=live.tick(w);assert.equal(completed,true);
