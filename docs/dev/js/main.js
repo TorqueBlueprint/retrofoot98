@@ -1,14 +1,14 @@
 /* RetroFoot '98 V14 · arranque, menu principal (um jogador / online), entrada no mundo e a moldura do jogo. */
-import { tutorialCheck } from './tutorial.js?v=mxer184p';
-import { S, api, on, emit, esc, num, money, season, COUNTRIES, FLAGS, toast, modal, closeModal, confirmBox, actions, forms, changes, me, myClub, crest, isLocal, timeAgo, run, post } from './core.js?v=mxer184p';
-import { loadWorlds, watchLobby, stopLobby, openWorld, closeWorld, refresh, setCoach } from './data.js?v=mxer184p';
-import { SCREENS, NAV } from './screens/registry.js?v=mxer184p';
-import './screens/club.js?v=mxer184p';
-import './screens/team.js?v=mxer184p';
-import './screens/market.js?v=mxer184p';
-import './screens/comps.js?v=mxer184p';
-import './screens/world.js?v=mxer184p';
-import './live.js?v=mxer184p';
+import { tutorialCheck } from './tutorial.js?v=mxermsqs';
+import { S, api, on, emit, esc, num, money, season, COUNTRIES, FLAGS, toast, modal, closeModal, confirmBox, actions, forms, changes, me, myClub, crest, isLocal, timeAgo, run, post } from './core.js?v=mxermsqs';
+import { loadWorlds, watchLobby, stopLobby, openWorld, closeWorld, refresh, setCoach } from './data.js?v=mxermsqs';
+import { SCREENS, NAV } from './screens/registry.js?v=mxermsqs';
+import './screens/club.js?v=mxermsqs';
+import './screens/team.js?v=mxermsqs';
+import './screens/market.js?v=mxermsqs';
+import './screens/comps.js?v=mxermsqs';
+import './screens/world.js?v=mxermsqs';
+import './live.js?v=mxermsqs';
 
 const app = document.getElementById('app');
 let menuBg = null, menuPane = 'home';
@@ -37,7 +37,7 @@ async function startMenuBg() {
   const holder = document.getElementById('menuBg');
   if (!holder || menuBg) return;
   try {
-    const m = await import('./stadium3d.js?v=mxer184p');
+    const m = await import('./stadium3d.js?v=mxermsqs');
     if (!m.webglAvailable() || localStorage.getItem('rf14-no3d') === '1') return;
     if (!document.getElementById('menuBg')) return;
     // phones get a small ground behind the menu (the national stadium is the heaviest scene in the game)

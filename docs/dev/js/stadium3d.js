@@ -13,8 +13,8 @@ import { ShaderPass } from '../vendor/three/jsm/postprocessing/ShaderPass.js';
 import { UnrealBloomPass } from '../vendor/three/jsm/postprocessing/UnrealBloomPass.js';
 import { GTAOPass } from '../vendor/three/jsm/postprocessing/GTAOPass.js';
 import { OutputPass } from '../vendor/three/jsm/postprocessing/OutputPass.js';
-import { ROLE_ANIM } from './anim3d/index.js?v=mxer184p';
-import { STADIUMS, levelOf, standFrame, tiers, tierTop, tierZ, isAisle, standTop, standDepth, tvCamera, PITCH } from './stadiums.js?v=mxer184p';
+import { ROLE_ANIM } from './anim3d/index.js?v=mxermsqs';
+import { STADIUMS, levelOf, standFrame, tiers, tierTop, tierZ, isAisle, standTop, standDepth, tvCamera, PITCH } from './stadiums.js?v=mxermsqs';
 
 const W = 105, H = 68, IDX0 = 8;
 const GOAL_W = 7.32, GOAL_H = 2.44;
@@ -1326,7 +1326,20 @@ export function createStadium3D(container, opts = {}) {
     return false;
   }
   /** The clip for an action: [animation, duration, fallback, fallback duration] or null (no suitable clip). */
-  function clipForAct(p, a) {
+  // V18: a pass looks like a pass — the side-foot (Soccer_Pass) for every pass and through ball up to 30 m, for every
+  // position. The big kicking style (Strike / Strike_Run) stays for shots, crosses, clearances and long balls / switches.
+  const STRIKES = new Set(['Strike', 'Strike_Run', 'Kick_Soccerball', 'Scissor_Kick']);
+  function passStyle(p, a, clip) {
+    if (!clip || p.gk || !STRIKES.has(clip[0])) return clip;
+    const kind = a[A_KIND], rs = a[A_RS] || '';
+    if (kind !== 'pass' && kind !== 'through') return clip;
+    if (rs === 'corner' || rs === 'pen') return clip;
+    const len = Math.hypot(a[A_X1] - a[A_X0], a[A_Y1] - a[A_Y0]) / 10;
+    if (len > 30) return clip;
+    return ['Soccer_Pass', 0.6, 'Kick_Soccerball', 0.45];
+  }
+  function clipForAct(p, a) { return passStyle(p, a, clipForActRaw(p, a)); }
+  function clipForActRaw(p, a) {
     { const h = roleHooks(p).clipForAct; if (h) { const r = h(p, a, ANIM_CTX); if (r !== undefined) return r; } }   // V18: position module first
     const kind = a[A_KIND], o = String(a[A_OUT] || ''), rs = a[A_RS] || '', apex = (a[A_APEX] || 0) / 10;
     const running = p.vel.length() / Math.max(0.3, (st.hz / 10) * (st.slow || 1)) > 1.8 && !!p.A.Strike_Run;
