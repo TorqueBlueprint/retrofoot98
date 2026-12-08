@@ -18,21 +18,37 @@ const PORT = Number(process.env.PORT || 3210);
 const HOST = process.env.HOST || '127.0.0.1';
 const DATA_FILE = path.resolve(process.env.DATA_FILE || path.join(__dirname, '../data/state.json'));
 const ROOT = path.resolve(__dirname, '../public');
+let ROOT_REAL = ROOT; try { ROOT_REAL = fs.realpathSync ? fs.realpathSync(ROOT) : ROOT; } catch { /* the browser build has no public/ folder */ }
 const empty = () => ({ accounts: [], sessions: [], worlds: [] });
 
 // V15: a save broken by a crash or power cut no longer stops the game: fall back to the backup (or the last temp file)
 const BACKUP = DATA_FILE.replace(/\.json$/, '') + '.bak.json';
+// Security/robustness: a save that is valid JSON but not a game save (null, "x", worlds without clubs...) is treated
+// like a broken file instead of crashing the server at start.
+const isObj = v => !!v && typeof v === 'object' && !Array.isArray(v);
+function validDB(v) {
+  if (!isObj(v)) return false;
+  for (const k of ['accounts', 'sessions', 'worlds']) if (v[k] !== undefined && !Array.isArray(v[k])) return false;
+  return (v.worlds || []).every(w => isObj(w) && Array.isArray(w.members) && Array.isArray(w.clubs) && w.clubs.every(c => isObj(c) && Array.isArray(c.players)));
+}
+let brokenMain = false;   // the main save was unreadable: do not copy it over the good backup on the next save
 function loadDB() {
   let firstErr = null;
   for (const f of [DATA_FILE, BACKUP, DATA_FILE + '.tmp']) {
-    try { const v = JSON.parse(fs.readFileSync(f, 'utf8')); if (f !== DATA_FILE) console.warn(`Gravação principal ilegível: recuperada a partir de ${path.basename(f)}.`); return v; }
-    catch (e) { if (f === DATA_FILE) { if (e.code === 'ENOENT') { if (!fs.existsSync(BACKUP)) return empty(); } else firstErr = e; } }
+    try {
+      const v = JSON.parse(fs.readFileSync(f, 'utf8'));
+      if (!validDB(v)) throw Object.assign(new Error('A gravação não tem o formato esperado.'), { code: 'EBADSHAPE' });
+      if (f !== DATA_FILE) console.warn(`Gravação principal ilegível: recuperada a partir de ${path.basename(f)}.`);
+      return v;
+    } catch (e) {
+      if (f !== DATA_FILE) continue;
+      if (e.code === 'ENOENT') { if (!fs.existsSync(BACKUP)) return empty(); continue; }
+      firstErr = e; brokenMain = true;
+      // keep the broken file aside (never overwrite it) before trying the backup
+      try { fs.copyFileSync(DATA_FILE, DATA_FILE.replace(/\.json$/, '') + '.estragado-' + Date.now() + '.json'); } catch { /* ignore */ }
+    }
   }
-  if (firstErr) {
-    // nothing readable: keep the broken file aside (never overwrite it) and start clean
-    try { fs.copyFileSync(DATA_FILE, DATA_FILE.replace(/\.json$/, '') + '.estragado-' + Date.now() + '.json'); } catch { /* ignore */ }
-    console.error('Não foi possível ler a gravação; foi guardada uma cópia e o jogo começa vazio.', firstErr.message);
-  }
+  if (firstErr) console.error('Não foi possível ler a gravação; foi guardada uma cópia e o jogo começa vazio.', firstErr.message);
   return empty();
 }
 let db = loadDB();
@@ -60,51 +76,86 @@ function save() {
   fs.mkdirSync(path.dirname(DATA_FILE), { recursive: true });
   const temp = DATA_FILE + '.tmp', text = JSON.stringify(db);
   // write the whole file and flush it to the disk before it replaces the old one
-  if (fs.openSync && fs.fsyncSync) { const fd = fs.openSync(temp, 'w'); try { fs.writeSync(fd, text, null, 'utf8'); fs.fsyncSync(fd); } finally { fs.closeSync(fd); } }
+  if (fs.openSync && fs.fsyncSync) { const fd = fs.openSync(temp, 'w', 0o600); try { fs.writeSync(fd, text, null, 'utf8'); fs.fsyncSync(fd); } finally { fs.closeSync(fd); } }
   else fs.writeFileSync(temp, text, 'utf8');
   // a backup copy every few minutes (the previous good save)
-  if (Date.now() - lastBackup > 180000 && fs.existsSync(DATA_FILE)) { try { fs.copyFileSync(DATA_FILE, BACKUP); lastBackup = Date.now(); } catch { /* ignore */ } }
+  if (!brokenMain && Date.now() - lastBackup > 180000 && fs.existsSync(DATA_FILE)) { try { fs.copyFileSync(DATA_FILE, BACKUP); lastBackup = Date.now(); } catch { /* ignore */ } }
   // Windows: an antivirus holding the file makes the rename fail for a moment; try again
   for (let k = 0; ; k++) {
-    try { fs.renameSync(temp, DATA_FILE); break; }
+    try { fs.renameSync(temp, DATA_FILE); brokenMain = false; break; }
     catch (e) { if (k >= 4 || !['EPERM', 'EBUSY', 'EACCES'].includes(e.code)) throw e; const until = Date.now() + 40 * (k + 1); while (Date.now() < until) { /* short wait */ } }
   }
 }
 function send(res, code, data, headers = {}) { if (res.writableEnded) return; res.writeHead(code, { 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store', 'X-Content-Type-Options': 'nosniff', ...headers }); res.end(JSON.stringify(data)); }
 const fail = (code, message) => { const e = new Error(message); e.code = code; throw e; };
-const cookieToken = req => (req.headers.cookie || '').split(';').map(x => x.trim()).find(x => x.startsWith('sid='))?.slice(4);
+const cookieToken = req => { const v = String(req.headers.cookie || '').split(';').map(x => x.trim()).find(x => x.startsWith('sid='))?.slice(4); return v && /^[A-Za-z0-9_-]{1,128}$/.test(v) ? v : undefined; };
+// Security: the save file keeps only a SHA-256 of each session token, so a leaked state.json / backup does not hand
+// out live sessions. (The in-browser build has no createHash: there the token never leaves the page anyway.)
+// Sessions written by older versions (plain token) still work until they expire.
+const tokenKey = t => crypto.createHash ? 'h:' + crypto.createHash('sha256').update(String(t)).digest('hex') : String(t);
+const SESSION_MS = 30 * 86400 * 1000;
+function findSession(token) {
+  if (!token) return null;
+  const key = tokenKey(token), now = Date.now();
+  return db.sessions.find(s => s.expires > now && (s.token === key || (s.token === token && !String(s.token).startsWith('h:')))) || null;
+}
 function requireUser(req) {
-  const token = cookieToken(req);
-  const session = db.sessions.find(s => s.token === token && s.expires > Date.now());
+  const session = findSession(cookieToken(req));
   if (!session) fail(401, 'Inicia sessão para continuar.');
   const user = db.accounts.find(u => u.id === session.userId);
   if (!user) fail(401, 'Sessão inválida.');
   return user;
 }
 const pubAccount = user => ({ id: user.id, name: user.name, local: !!user.local });
-function createSession(user, res) {
-  const token = crypto.randomBytes(32).toString('hex');
-  db.sessions.push({ token, userId: user.id, expires: Date.now() + 30 * 86400 * 1000 });
-  db.sessions = db.sessions.filter(s => s.expires > Date.now()).slice(-10000);
-  const secure = process.env.SECURE_COOKIE === '1' ? '; Secure' : '';
-  res.setHeader('Set-Cookie', `sid=${token}; HttpOnly; SameSite=Lax; Path=/; Max-Age=2592000${secure}`);
+// Secure cookies when the page is served over HTTPS: SECURE_COOKIE=1, or a local tunnel/proxy (Cloudflare) saying so.
+const viaHttps = req => process.env.SECURE_COOKIE === '1' || (isLoopback(req) && (/^https$/i.test(String(req.headers['x-forwarded-proto'] || '')) || /"scheme":"https"/.test(String(req.headers['cf-visitor'] || ''))));
+const cookieFlags = req => `HttpOnly; SameSite=Lax; Path=/${viaHttps(req) ? '; Secure' : ''}`;
+function createSession(user, res, req) {
+  const token = crypto.randomBytes(32).toString('hex'), now = Date.now();
+  // a fresh token on every login (no session fixation); at most 10 open sessions per account
+  const mine = db.sessions.filter(s => s.userId === user.id && s.expires > now);
+  const drop = new Set(mine.slice(0, Math.max(0, mine.length - 9)));
+  db.sessions = db.sessions.filter(s => s.expires > now && !drop.has(s));
+  db.sessions.push({ token: tokenKey(token), userId: user.id, expires: now + SESSION_MS });
+  db.sessions = db.sessions.slice(-10000);
+  res.setHeader('Set-Cookie', `sid=${token}; ${cookieFlags(req)}; Max-Age=${SESSION_MS / 1000}`);
 }
+// Security: JSON bodies — 64 KB at most (413 before reading when Content-Length says so), UTF-8 safe, objects only,
+// and keys that could reach an object's prototype (__proto__, constructor, prototype) are dropped at any depth.
+const MAX_BODY = 65536;
+const BAD_KEYS = new Set(['__proto__', 'constructor', 'prototype']);
 function readJSON(req) {
   return new Promise((resolve, reject) => {
-    let buf = '', size = 0;
-    req.on('data', x => { size += x.length; if (size > 65536) { reject(Object.assign(new Error('Pedido demasiado grande.'), { code: 413 })); req.destroy(); return; } buf += x; });
-    req.on('end', () => { let v; try { v = JSON.parse(buf || '{}'); } catch { return reject(Object.assign(new Error('JSON inválido.'), { code: 400 })); } if (!v || typeof v !== 'object' || Array.isArray(v)) return reject(Object.assign(new Error('Pedido inválido.'), { code: 400 })); resolve(v); });
-    req.on('error', reject);
+    const tooBig = () => Object.assign(new Error('Pedido demasiado grande.'), { code: 413 });
+    if (Number(req.headers['content-length'] || 0) > MAX_BODY) { reject(tooBig()); return; }
+    const chunks = []; let size = 0, done = false;
+    req.on('data', x => { if (done) return; size += x.length; if (size > MAX_BODY) { done = true; reject(tooBig()); return; } chunks.push(x); });
+    req.on('end', () => {
+      if (done) return; done = true;
+      const text = chunks.every(c => typeof c === 'string') ? chunks.join('') : Buffer.concat(chunks.map(c => typeof c === 'string' ? Buffer.from(c) : c)).toString('utf8');
+      let v; try { v = JSON.parse(text || '{}', (k, val) => BAD_KEYS.has(k) ? undefined : val); } catch { return reject(Object.assign(new Error('JSON inválido.'), { code: 400 })); }
+      if (!v || typeof v !== 'object' || Array.isArray(v)) return reject(Object.assign(new Error('Pedido inválido.'), { code: 400 }));
+      resolve(v);
+    });
+    req.on('error', e => { if (!done) { done = true; reject(e); } });
   });
 }
 function clientEvent(wid, revision) { const set = streams.get(wid); if (!set) return; for (const res of [...set]) { if (res.destroyed) { set.delete(res); continue; } res.write(`event: update\ndata: ${JSON.stringify({ revision, when: Date.now() })}\n\n`); } }
 function lobbyEvent() { for (const res of [...lobbyStreams]) { if (res.destroyed) { lobbyStreams.delete(res); continue; } res.write(`event: update\ndata: ${JSON.stringify({ when: Date.now() })}\n\n`); } }
+// Security: live-update streams are capped (per session and in total) so nobody can hold thousands of sockets open.
+const streamCount = new Map(); let streamTotal = 0;
+const MAX_STREAMS_PER_SESSION = 6, MAX_STREAMS = 2000;
 function attachStream(req, res, set, rev) {
+  const owner = 's:' + (cookieToken(req) || clientIp(req));
+  if (streamTotal >= MAX_STREAMS || (streamCount.get(owner) || 0) >= MAX_STREAMS_PER_SESSION) fail(429, 'Demasiadas ligações abertas. Fecha outros separadores do jogo.');
+  streamCount.set(owner, (streamCount.get(owner) || 0) + 1); streamTotal++;
+  let closed = false;
+  const release = () => { if (closed) return; closed = true; streamTotal--; const n = (streamCount.get(owner) || 1) - 1; if (n > 0) streamCount.set(owner, n); else streamCount.delete(owner); };
   res.writeHead(200, { 'Content-Type': 'text/event-stream', 'Cache-Control': 'no-store, no-transform', Connection: 'keep-alive', 'X-Accel-Buffering': 'no' });
   res.write(`retry: 2500\nevent: connected\ndata: ${JSON.stringify({ revision: rev ?? null })}\n\n`);
   set.add(res);
   const heartbeat = setInterval(() => { if (!res.destroyed) res.write(': heartbeat\n\n'); }, 15000);
-  req.on('close', () => { clearInterval(heartbeat); set.delete(res); });
+  req.on('close', () => { clearInterval(heartbeat); set.delete(res); release(); });
 }
 function commit(w) { if (w) w.revision = (Number(w.revision) || 0) + 1; save(); if (w) clientEvent(w.id, w.revision); lobbyEvent(); }
 const capacityOf = w => w.type === 'local' ? 8 : w.startingDivision === '4' ? 8 : 32;
@@ -113,13 +164,26 @@ function worldSummary(w, user) {
   if (!mine && w.type !== 'public') return null;
   return { id: w.id, name: w.name, country: w.country, type: w.type, season: w.season, round: w.round, startingDivision: w.startingDivision, mode: w.mode, players: w.members.length, ready: w.members.filter(x => x.ready).length, capacity: capacityOf(w), mine, quick: !!w.quick, stage: w.stage, host: w.hostId === user.id, createdAt: w.createdAt };
 }
-const sameOrigin = req => { const o = req.headers.origin; if (!o) return true; try { return new URL(o).host === req.headers.host; } catch { return false; } };
+// Security (CSRF): state-changing requests must come from this site. Origin (or, without it, Referer) must match the
+// Host; browsers that send Sec-Fetch-Site must not say cross-site; and a body must be JSON (a cross-site HTML form
+// can only send form/text bodies). The session cookie is also SameSite=Lax.
+const sameHost = (v, req) => { try { return new URL(v).host === req.headers.host; } catch { return false; } };
+function sameOrigin(req) {
+  const site = req.headers['sec-fetch-site'];
+  if (site && !['same-origin', 'none'].includes(site)) return false;
+  if (req.headers.origin) return sameHost(req.headers.origin, req);
+  if (req.headers.referer) return sameHost(req.headers.referer, req);
+  return true;
+}
+const jsonBody = req => { const ct = req.headers['content-type']; return !ct || /^application\/json\s*(;|$)/i.test(String(ct)); };
 
 // "Um jogador" sem conta: só para quem abre o jogo no próprio PC (http://localhost). Pedidos que chegam por um
 // túnel (Cloudflare) ou proxy trazem cabeçalhos de reencaminhamento e outro Host, e nunca entram como convidado.
+function isLoopback(req) { const addr = req.socket?.remoteAddress || ''; return addr === '127.0.0.1' || addr === '::1' || addr === '::ffff:127.0.0.1'; }
+// behind the Cloudflare tunnel every visitor arrives from 127.0.0.1: use the visitor address the tunnel passes on
+const clientIp = req => isLoopback(req) && req.headers['cf-connecting-ip'] ? String(req.headers['cf-connecting-ip']).slice(0, 64) : String(req.socket?.remoteAddress || '?');
 function isLocalRequest(req) {
-  const addr = req.socket.remoteAddress || '';
-  const loop = addr === '127.0.0.1' || addr === '::1' || addr === '::ffff:127.0.0.1';
+  const loop = isLoopback(req);
   const host = String(req.headers.host || '').replace(/:\d+$/, '');
   const forwarded = ['x-forwarded-for', 'cf-connecting-ip', 'x-real-ip', 'forwarded', 'cf-ray'].some(h => req.headers[h]);
   return loop && ['localhost', '127.0.0.1', '[::1]'].includes(host) && !forwarded && process.env.NO_LOCAL_GUEST !== '1';
@@ -130,24 +194,34 @@ function isLocalRequest(req) {
 const TOKEN_FILE = path.join(path.dirname(DATA_FILE), 'local-token.txt');
 let LOCAL_TOKEN;
 try { LOCAL_TOKEN = fs.readFileSync(TOKEN_FILE, 'utf8').trim(); } catch { /* first run */ }
-if (!LOCAL_TOKEN || LOCAL_TOKEN.length < 20) { LOCAL_TOKEN = crypto.randomBytes(18).toString('hex'); fs.mkdirSync(path.dirname(TOKEN_FILE), { recursive: true }); fs.writeFileSync(TOKEN_FILE, LOCAL_TOKEN); }
+if (!LOCAL_TOKEN || LOCAL_TOKEN.length < 20) { LOCAL_TOKEN = crypto.randomBytes(18).toString('hex'); fs.mkdirSync(path.dirname(TOKEN_FILE), { recursive: true }); fs.writeFileSync(TOKEN_FILE, LOCAL_TOKEN, { mode: 0o600 }); }
 const WEB_MODE = process.env.WEB_MODE === '1'; // the browser-only build (GitHub Pages): the "server" runs inside the page
 const tokenOk = t => WEB_MODE || typeof t === 'string' && t.length === LOCAL_TOKEN.length && crypto.timingSafeEqual(Buffer.from(t), Buffer.from(LOCAL_TOKEN));
 
 // Each logged-in browser has its own limit: a Cloudflare tunnel proxies every friend via the same local IP.
 const rates = new Map();
-function rateLimit(req) {
-  const auth = req.url?.startsWith('/api/login') || req.url?.startsWith('/api/register');
-  const token = cookieToken(req);
-  // behind the Cloudflare tunnel every visitor arrives from 127.0.0.1: use the visitor address the tunnel passes on
-  const ip = (req.socket.remoteAddress === '127.0.0.1' || req.socket.remoteAddress === '::1') && req.headers['cf-connecting-ip'] ? String(req.headers['cf-connecting-ip']).slice(0, 64) : req.socket.remoteAddress;
-  const key = auth ? 'auth:' + ip : token ? 'session:' + token : 'guest:' + ip;
-  const now = Date.now(), v = rates.get(key) || { at: now, n: 0 };
-  if (now - v.at > 60000) { v.at = now; v.n = 0; }
-  v.n++; rates.set(key, v);
-  if (v.n > (auth ? 12 : 1500)) fail(429, 'Demasiados pedidos. Aguarda um pouco.');
-  if (rates.size > 5000) for (const [k, x] of rates) if (now - x.at > 120000) rates.delete(k);
+/** Fixed-window counter: true while `key` has made at most `max` hits in the last `windowMs`. */
+function hit(key, max, windowMs, count = true) {
+  const now = Date.now(); let v = rates.get(key);
+  if (!v || now - v.at > windowMs) { v = { at: now, n: 0, win: windowMs }; rates.set(key, v); }
+  if (count) v.n++;
+  if (rates.size > 20000) for (const [k, x] of rates) if (now - x.at > (x.win || 60000)) rates.delete(k);
+  return v.n <= max;
 }
+function rateLimit(req) {
+  const p = String(req.url || '');
+  const auth = p.startsWith('/api/login') || p.startsWith('/api/register') || p.startsWith('/api/guest');
+  const ip = clientIp(req), token = cookieToken(req);
+  // Security: only a real session gets its own budget; random cookies fall back to the address (no bypass, no memory flood)
+  const key = auth ? 'auth:' + ip : token && findSession(token) ? 'session:' + tokenKey(token) : 'guest:' + ip;
+  if (!hit(key, auth ? 12 : 1500, 60000)) fail(429, 'Demasiados pedidos. Aguarda um pouco.');
+  if (!auth && !hit('ip:' + ip, 20000, 60000)) fail(429, 'Demasiados pedidos. Aguarda um pouco.');
+}
+// Security: brute force on one account from many addresses — after 10 wrong passwords the name is locked for 15 min.
+const LOGIN_FAILS = 10, LOGIN_LOCK_MS = 15 * 60000;
+const loginKey = name => 'login:' + String(name).normalize('NFKC').toLowerCase().slice(0, 64);
+// a hash computed for unknown names too, so the answer time does not reveal which names exist
+const DUMMY_SALT = crypto.randomBytes(16).toString('hex');
 
 // ---------------------------------------------------------------- acting coach (local worlds: several coaches on one PC)
 /** Devolve o "utilizador" que age neste mundo: a própria conta ou um dos treinadores locais desta conta. */
@@ -201,13 +275,16 @@ function drawCareerClubs(w) {
     game.log(w, `Sorteio: ${mm.localName || 'o treinador'} vai treinar o ${t.name}.`);
   }
 }
-const cleanName = (raw, min = 3, max = 24) => { const name = String(raw || '').trim().replace(/\s+/g, ' '); if (name.length < min || name.length > max || !/^[-\p{L}\p{N}_ .']+$/u.test(name)) fail(400, `Nome: ${min} a ${max} letras, números ou espaços.`); return name; };
+const cleanName = (raw, min = 3, max = 24) => { const name = String(raw || '').normalize('NFKC').trim().replace(/\s+/g, ' '); if (name.length < min || name.length > max || !/^[-\p{L}\p{N}_ .']+$/u.test(name)) fail(400, `Nome: ${min} a ${max} letras, números ou espaços.`); return name; };
 
 const WORLD_ROUTES = 'stream|revision|live-frames|live-frame|club|tactics|ready|staff|training|offers|respond|loan-buy|live-continue|live-sub|live-tactics|live-skip|captain|physio|listing|career|auction|clause|academy|youth|scout|stadium|sponsor|contract|chat|highlights|quick|options|coach-add|coach-remove|delete|free-agent|release|rename-club';
 
 async function api(req, res, url) {
   rateLimit(req);
-  if (req.method !== 'GET' && !sameOrigin(req)) fail(403, 'Origem não permitida.');
+  if (req.method !== 'GET' && req.method !== 'HEAD') {
+    if (!sameOrigin(req)) fail(403, 'Origem não permitida.');
+    if (!jsonBody(req)) fail(415, 'Os pedidos têm de ser enviados em JSON.');
+  }
   const p = url.pathname;
   if (p === '/api/config' && req.method === 'GET') return send(res, 200, { version: VERSION, localGuest: isLocalRequest(req), web: WEB_MODE, speedRange: [0.5, 6] });
   if (p === '/api/me' && req.method === 'GET') { let me = null; try { me = pubAccount(requireUser(req)); } catch { /* not signed in */ } return send(res, 200, { user: me }); }
@@ -217,27 +294,36 @@ async function api(req, res, url) {
     if (!tokenOk(gb?.token)) fail(403, 'Para jogar sem conta abre o jogo pelo INICIAR_WINDOWS.bat (ou pelo endereço que aparece na janela do servidor).');
     let u = db.accounts.find(x => x.local);
     if (!u) { u = { id: game.id(), name: 'Jogador local', local: true, salt: '', hash: '' }; db.accounts.push(u); }
-    createSession(u, res); commit(); return send(res, 200, { user: pubAccount(u) });
+    createSession(u, res, req); commit(); return send(res, 200, { user: pubAccount(u) });
   }
   if (p === '/api/register' && req.method === 'POST') {
     const body = await readJSON(req), name = cleanName(body.name);
-    const password = String(body.password || '');
+    const password = typeof body.password === 'string' ? body.password : '';
     if (password.length < 8 || password.length > 128) fail(400, 'Palavra-passe: pelo menos 8 caracteres (máximo 128).');
-    if (db.accounts.some(x => x.name.toLowerCase() === name.toLowerCase())) fail(409, 'Nome já registado.');
+    if (db.accounts.some(x => x.name.normalize('NFKC').toLowerCase() === name.toLowerCase())) fail(409, 'Nome já registado.');
+    // Security: account creation is limited per address (20 a day) and in total
+    if (!hit('register:' + clientIp(req), 20, 86400000)) fail(429, 'Demasiadas contas criadas a partir deste endereço. Tenta amanhã.');
+    if (db.accounts.length >= 20000) fail(409, 'Limite de contas atingido nesta instalação.');
     const salt = crypto.randomBytes(16).toString('hex'), hash = crypto.scryptSync(password, salt, 64).toString('hex'), u = { id: game.id(), name, salt, hash };
-    db.accounts.push(u); createSession(u, res); commit(); return send(res, 201, { user: pubAccount(u) });
+    db.accounts.push(u); createSession(u, res, req); commit(); return send(res, 201, { user: pubAccount(u) });
   }
   if (p === '/api/login' && req.method === 'POST') {
-    const body = await readJSON(req), name = String(body.name || ''), password = String(body.password || '');
-    const u = db.accounts.find(x => !x.local && x.name.toLowerCase() === name.toLowerCase());
-    if (!u) fail(401, 'Credenciais incorretas.');
-    const attempt = crypto.scryptSync(password, u.salt, 64);
-    if (!crypto.timingSafeEqual(attempt, Buffer.from(u.hash, 'hex'))) fail(401, 'Credenciais incorretas.');
-    createSession(u, res); commit(); return send(res, 200, { user: pubAccount(u) });
+    const body = await readJSON(req);
+    const name = typeof body.name === 'string' ? body.name.normalize('NFKC').trim().replace(/\s+/g, ' ').slice(0, 64) : '';
+    const password = typeof body.password === 'string' ? body.password.slice(0, 1024) : '';
+    const lock = loginKey(name);
+    if (!hit(lock, LOGIN_FAILS - 1, LOGIN_LOCK_MS, false)) fail(429, 'Demasiadas tentativas falhadas para esta conta. Tenta daqui a 15 minutos.');
+    const u = db.accounts.find(x => !x.local && x.salt && x.name.normalize('NFKC').toLowerCase() === name.toLowerCase());
+    const stored = u ? Buffer.from(u.hash, 'hex') : null;
+    const attempt = crypto.scryptSync(password, u ? u.salt : DUMMY_SALT, 64);
+    const good = !!u && password.length <= 128 && stored.length === attempt.length && crypto.timingSafeEqual(attempt, stored);
+    if (!good) { hit(lock, LOGIN_FAILS, LOGIN_LOCK_MS); fail(401, 'Credenciais incorretas.'); }
+    rates.delete(lock);
+    createSession(u, res, req); commit(); return send(res, 200, { user: pubAccount(u) });
   }
   if (p === '/api/logout' && req.method === 'POST') {
-    const token = cookieToken(req); db.sessions = db.sessions.filter(s => s.token !== token);
-    res.setHeader('Set-Cookie', 'sid=; HttpOnly; SameSite=Lax; Path=/; Max-Age=0'); commit(); return send(res, 200, { ok: true });
+    const s = findSession(cookieToken(req)); if (s) db.sessions = db.sessions.filter(x => x !== s);
+    res.setHeader('Set-Cookie', `sid=; ${cookieFlags(req)}; Max-Age=0`); commit(); return send(res, 200, { ok: true });
   }
   const account = requireUser(req);
   if (p === '/api/worlds' && req.method === 'GET') return send(res, 200, { worlds: db.worlds.map(w => worldSummary(w, account)).filter(Boolean) });
@@ -247,6 +333,8 @@ async function api(req, res, url) {
     const b = await readJSON(req);
     if (!b || typeof b !== 'object') fail(400, 'Pedido inválido.');
     if (db.worlds.length >= 150) fail(409, 'Limite de mundos atingido nesta instalação.');
+    // Security: creating a world builds 32 squads and the fixtures: at most 20 per account per hour
+    if (!hit('create-world:' + account.id, 20, 3600000)) fail(429, 'Criaste demasiados mundos seguidos. Aguarda um pouco.');
     if (!account.local && db.worlds.filter(x => x.hostId === account.id).length >= 6) fail(409, 'Já tens 6 mundos criados. Apaga um antes de criar outro.');
     const type = ['public', 'private', 'local'].includes(b.type) ? b.type : 'private';
     if (account.local && type !== 'local') fail(403, 'Para jogar online cria uma conta (o jogador local só joga no modo um jogador).');
@@ -326,7 +414,7 @@ async function api(req, res, url) {
     if (!isHost) fail(403, 'Só o criador do mundo pode mudar os nomes dos clubes.');
     if (w.stage === 'live') fail(409, 'Espera pelo fim da jornada.');
     const t = game.club(w, String(b.clubId || '')); if (!t) fail(404, 'Clube inválido.');
-    const name = String(b.name ?? '').replace(/[<>]/g, '').replace(/\s+/g, ' ').trim();
+    const name = game.cleanText(b.name, 60).replace(/[<>]/g, '').trim();
     if (!name) { t.name = t.baseName || t.name; return ok(); }   // empty: back to the original made-up name
     if (name.length < 2 || name.length > 26) fail(400, 'O nome tem de ter entre 2 e 26 letras.');
     if (w.clubs.some(c => c !== t && c.name.toLowerCase() === name.toLowerCase())) fail(409, 'Já há um clube com esse nome.');
@@ -405,7 +493,7 @@ async function api(req, res, url) {
   if (act === 'tactics') {
     const { team } = requirePlanning(w, u);
     const form = String(b.formation || team.formation);
-    if (!game.FORMATIONS[form]) fail(400, 'Formação inválida.');
+    if (!game.own(game.FORMATIONS, form)) fail(400, 'Formação inválida.');
     if (!['Defender', 'Normal', 'Atacar'].includes(b.mentality)) fail(400, 'Comportamento inválido.');
     if (!['Baixa', 'Normal', 'Alta'].includes(b.intensity)) fail(400, 'Intensidade inválida.');
     const previous = team.formation; team.formation = form;
@@ -483,7 +571,7 @@ async function api(req, res, url) {
   if (act === 'free-agent') { const { team } = requirePlanning(w, u); const r = guard(() => transfers.signFree(w, team, String(b.playerId || ''), b.wage)); return ok({ result: r }); }
   if (act === 'loan-buy') {
     const { team } = requirePlanning(w, u);
-    const l = w.loans.find(x => x.id === b.loanId && x.borrowerId === team.id);
+    const l = w.loans.find(x => x.id === String(b.loanId || '') && x.borrowerId === team.id);
     if (!l || !l.option) fail(404, 'Opção de compra inexistente.');
     const seller = game.club(w, l.ownerId), pl = team.players.find(x => x.id === l.playerId);
     if (!pl) fail(404, 'Jogador indisponível.');
@@ -524,35 +612,62 @@ const CSP = "default-src 'self'; img-src 'self' data: blob:; style-src 'self' 'u
 function serveFile(req, res, url) {
   let rel; try { rel = decodeURIComponent(url.pathname); } catch { rel = '/__invalid__'; }
   if (rel === '/' || rel === '/index.html') rel = '/index.html';
-  if (!/^\/[a-zA-Z0-9_\-./]+$/.test(rel) || rel.includes('..')) { res.writeHead(404); res.end('Not found'); return; }
+  // Security: only plain names (no "..", no hidden ".files", no NUL or backslashes) under public/, and the real path
+  // (after symlinks) must still be inside public/
+  if (!/^\/[a-zA-Z0-9_\-./]+$/.test(rel) || rel.includes('..') || rel.includes('//') || /\/\./.test(rel)) { res.writeHead(404, { 'Content-Type': 'text/plain; charset=utf-8' }); res.end('Not found'); return; }
   const file = path.join(ROOT, rel);
   const ext = path.extname(file).toLowerCase();
-  if (!file.startsWith(ROOT + path.sep) || !MIME[ext] || !fs.existsSync(file) || !fs.statSync(file).isFile()) {
+  const inside = f => { try { const real = fs.realpathSync(f); return real === ROOT_REAL || real.startsWith(ROOT_REAL + path.sep); } catch { return false; } };
+  if (!file.startsWith(ROOT + path.sep) || !Object.hasOwn(MIME, ext) || !fs.existsSync(file) || !fs.statSync(file).isFile() || !inside(file)) {
     // a single-page app: unknown screens open the game
     if (!ext) { res.writeHead(302, { Location: '/' }); res.end(); return; }
-    res.writeHead(404); res.end('Not found'); return;
+    res.writeHead(404, { 'Content-Type': 'text/plain; charset=utf-8' }); res.end('Not found'); return;
   }
   const immutable = rel.startsWith('/vendor/') || rel.startsWith('/assets/');
   const headers = { 'Content-Type': MIME[ext], 'X-Content-Type-Options': 'nosniff', 'Cache-Control': immutable ? 'public, max-age=604800' : 'no-cache' };
   if (ext === '.html') headers['Content-Security-Policy'] = CSP;
+  headers.Vary = 'Accept-Encoding';
   const gz = file + '.gz';
   // the compressed copy is only used while it is at least as new as the file itself (an old .gz once served an old player model)
-  if ((ext === '.glb' || (ext === '.json' && rel.startsWith('/assets/'))) && fs.existsSync(gz) && fs.statSync(gz).mtimeMs >= fs.statSync(file).mtimeMs && /\bgzip\b/.test(req.headers['accept-encoding'] || '')) { headers['Content-Encoding'] = 'gzip'; res.writeHead(200, headers); fs.createReadStream(gz).pipe(res); return; }
+  if ((ext === '.glb' || (ext === '.json' && rel.startsWith('/assets/'))) && fs.existsSync(gz) && inside(gz) && fs.statSync(gz).mtimeMs >= fs.statSync(file).mtimeMs && /\bgzip\b/.test(req.headers['accept-encoding'] || '')) { headers['Content-Encoding'] = 'gzip'; res.writeHead(200, headers); fs.createReadStream(gz).pipe(res); return; }
   res.writeHead(200, headers); fs.createReadStream(file).pipe(res);
 }
 
+// Security headers on every response (the page's own CSP is added to HTML files in serveFile).
+const API_CSP = "default-src 'none'; frame-ancestors 'none'; base-uri 'none'";
+function securityHeaders(req, res, isApi) {
+  res.setHeader('X-Content-Type-Options', 'nosniff');
+  res.setHeader('X-Frame-Options', 'DENY');
+  res.setHeader('Referrer-Policy', 'same-origin');
+  res.setHeader('Permissions-Policy', 'camera=(), microphone=(), geolocation=(), payment=(), usb=(), interest-cohort=()');
+  res.setHeader('Cross-Origin-Opener-Policy', 'same-origin');
+  res.setHeader('Cross-Origin-Resource-Policy', 'same-origin');
+  if (isApi) res.setHeader('Content-Security-Policy', API_CSP);
+  if (viaHttps(req)) res.setHeader('Strict-Transport-Security', 'max-age=15552000');
+}
 const server = http.createServer(async (req, res) => {
   try {
-    const url = new URL(req.url, `http://${req.headers.host || 'localhost'}`);
-    if (url.pathname.startsWith('/api/')) await api(req, res, url);
+    // a fixed base: the Host header is never used to build URLs
+    const url = new URL(String(req.url || '/'), 'http://localhost');
+    const isApi = url.pathname.startsWith('/api/');
+    securityHeaders(req, res, isApi);
+    if (isApi) await api(req, res, url);
     else if (req.method === 'GET' || req.method === 'HEAD') serveFile(req, res, url);
     else fail(405, 'Método não permitido.');
   } catch (err) {
-    if (!res.headersSent) send(res, err.code && Number.isInteger(err.code) ? err.code : 500, { error: err.message || 'Erro interno.' });
+    const known = Number.isInteger(err.code) && err.code >= 400 && err.code < 600;
+    // Security: unexpected errors never send their message (paths, stack details) to the client
+    if (!res.headersSent) send(res, known ? err.code : 500, { error: known ? err.message : 'Erro interno.' }, known && err.code === 413 ? { Connection: 'close' } : {});
     else if (!res.writableEnded) res.end();
-    if (!Number.isInteger(err.code)) console.error(err);
+    if (!known) console.error(err);
   }
 });
+// Security: slow clients (slowloris) cannot keep a request half-sent forever. Open live streams are responses and
+// are not affected. (In the browser build `server` is a plain object and these lines do nothing.)
+server.headersTimeout = 20000;
+server.requestTimeout = 30000;
+server.keepAliveTimeout = 5000;
+server.maxHeadersCount = 100;
 
 let lastSave = 0;
 // The match engine advances every 100 ms (each match moves according to the wall clock and the world speed).

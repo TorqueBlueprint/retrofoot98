@@ -45,7 +45,7 @@ function upgradeStadium(w, t) {
   t.stadium.build = { to: t.stadium.level + 1, ready: w.roundsPlayed + 4 };
   core.log(w, `🏗 ${t.name} começou a ampliar o estádio (pronto em 4 jornadas).`);
 }
-function setPrice(t, price) { if (!PRICE[price]) throw Error('Preço inválido.'); t.stadium.price = price; }
+function setPrice(t, price) { if (!core.own(PRICE, price)) throw Error('Preço inválido.'); t.stadium.price = price; }
 
 // ---------------------------------------------------------------- sponsors
 function sponsorOffers(w, t) {

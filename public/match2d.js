@@ -53,7 +53,14 @@
 
     // ---------------------------------------------------------------- drawing helpers
     let S = 10, OX = 0, OY = 0;
-    const px = x => OX + (x + M) * S, py = y => OY + (y + M) * S;
+    // The 3D cameras (and the 3D radar) look at the pitch from the main stand, on the engine's y = 0 touchline, so
+    // there engine x grows to the LEFT and engine y grows AWAY from the viewer (up). The 2D view used to draw the raw
+    // engine axes (x to the right, y down), i.e. the picture turned by 180 degrees: each team attacked the opposite
+    // side from the 3D view. Turn the 2D view the same way as the 3D one (a rotation, not a mirror).
+    const px = x => OX + (W - x + M) * S, py = y => OY + (H - y + M) * S;
+    const ROT = Math.PI; // canvas angles of arcs turn with the picture
+    // a rectangle given in engine metres (any corner order) -> canvas rectangle
+    const rectE = (x0, y0, x1, y1) => { const a = px(x0), b = px(x1), c = py(y0), d = py(y1); return [Math.min(a, b), Math.min(c, d), Math.abs(b - a), Math.abs(d - c)]; };
 
     function drawPitch() {
       const w = canvas.width, h = canvas.height;
@@ -61,28 +68,28 @@
       ctx.fillStyle = '#2f6b2f'; ctx.fillRect(0, 0, w, h);
       // mowing stripes
       const stripes = 14;
-      for (let i = 0; i < stripes; i++) { ctx.fillStyle = i % 2 ? '#3a7d37' : '#367534'; ctx.fillRect(px(i * W / stripes), py(0), W / stripes * S + 1, H * S); }
+      for (let i = 0; i < stripes; i++) { ctx.fillStyle = i % 2 ? '#3a7d37' : '#367534'; const r = rectE(i * W / stripes, 0, (i + 1) * W / stripes, H); ctx.fillRect(r[0], r[1], r[2] + 1, r[3]); }
       ctx.strokeStyle = 'rgba(255,255,255,.9)'; ctx.lineWidth = Math.max(1.2, S * 0.14);
-      ctx.strokeRect(px(0), py(0), W * S, H * S);
+      ctx.strokeRect(...rectE(0, 0, W, H));
       ctx.beginPath(); ctx.moveTo(px(W / 2), py(0)); ctx.lineTo(px(W / 2), py(H)); ctx.stroke();
       ctx.beginPath(); ctx.arc(px(W / 2), py(H / 2), 9.15 * S, 0, Math.PI * 2); ctx.stroke();
       dot(W / 2, H / 2);
       for (const right of [false, true]) {
         const x0 = right ? W - 16.5 : 0, x1 = right ? W - 5.5 : 0;
-        ctx.strokeRect(px(x0), py(H / 2 - 20.16), 16.5 * S, 40.32 * S);
-        ctx.strokeRect(px(x1), py(H / 2 - 9.16), 5.5 * S, 18.32 * S);
+        ctx.strokeRect(...rectE(x0, H / 2 - 20.16, x0 + 16.5, H / 2 + 20.16));
+        ctx.strokeRect(...rectE(x1, H / 2 - 9.16, x1 + 5.5, H / 2 + 9.16));
         dot(right ? W - 11 : 11, H / 2);
-        ctx.beginPath(); ctx.arc(px(right ? W - 11 : 11), py(H / 2), 9.15 * S, right ? Math.PI * 0.705 : -Math.PI * 0.295, right ? Math.PI * 1.295 : Math.PI * 0.295); ctx.stroke();
-        // goal + net
+        ctx.beginPath(); ctx.arc(px(right ? W - 11 : 11), py(H / 2), 9.15 * S, (right ? Math.PI * 0.705 : -Math.PI * 0.295) + ROT, (right ? Math.PI * 1.295 : Math.PI * 0.295) + ROT); ctx.stroke();
+        // goal + net (2 m deep, like the 3D goal and the engine's net)
         const gx = right ? W : -2;
-        ctx.fillStyle = 'rgba(255,255,255,.18)'; ctx.fillRect(px(gx), py(H / 2 - 3.66), 2 * S, 7.32 * S);
-        ctx.strokeStyle = 'rgba(255,255,255,.95)'; ctx.strokeRect(px(gx), py(H / 2 - 3.66), 2 * S, 7.32 * S);
+        ctx.fillStyle = 'rgba(255,255,255,.18)'; ctx.fillRect(...rectE(gx, H / 2 - 3.66, gx + 2, H / 2 + 3.66));
+        ctx.strokeStyle = 'rgba(255,255,255,.95)'; ctx.strokeRect(...rectE(gx, H / 2 - 3.66, gx + 2, H / 2 + 3.66));
         ctx.save(); ctx.strokeStyle = 'rgba(255,255,255,.25)'; ctx.lineWidth = 1;
         for (let k = 1; k < 7; k++) { ctx.beginPath(); ctx.moveTo(px(gx), py(H / 2 - 3.66 + k * 1.046)); ctx.lineTo(px(gx + 2), py(H / 2 - 3.66 + k * 1.046)); ctx.stroke(); }
         ctx.restore();
         ctx.strokeStyle = 'rgba(255,255,255,.9)'; ctx.lineWidth = Math.max(1.2, S * 0.14);
       }
-      for (const [cx, cy, a0] of [[0, 0, 0], [W, 0, Math.PI / 2], [W, H, Math.PI], [0, H, -Math.PI / 2]]) { ctx.beginPath(); ctx.arc(px(cx), py(cy), S, a0, a0 + Math.PI / 2); ctx.stroke(); }
+      for (const [cx, cy, a0] of [[0, 0, 0], [W, 0, Math.PI / 2], [W, H, Math.PI], [0, H, -Math.PI / 2]]) { ctx.beginPath(); ctx.arc(px(cx), py(cy), S, a0 + ROT, a0 + ROT + Math.PI / 2); ctx.stroke(); }
     }
     function dot(x, y) { ctx.fillStyle = '#fff'; ctx.beginPath(); ctx.arc(px(x), py(y), Math.max(1.5, S * 0.22), 0, Math.PI * 2); ctx.fill(); }
 
@@ -114,14 +121,15 @@
 
     // referee follows the play diagonally; assistants run along the touchlines level with the second-last defender
     function stepRefs(dt, bx, by, xs) {
-      if (!st.refs) st.refs = [{ role: 'ref', x: W / 2 - 6, y: H / 2 + 8 }, { role: 'ar1', x: W / 2 + 10, y: H + 1.2 }, { role: 'ar2', x: W / 2 - 10, y: -1.2 }];
+      // like the 3D view: the assistant on the y = 0 touchline (near side, by the main stand) covers the x > W/2 half
+      if (!st.refs) st.refs = [{ role: 'ref', x: W / 2 - 6, y: H / 2 + 8 }, { role: 'ar1', x: W / 2 + 10, y: -1.2 }, { role: 'ar2', x: W / 2 - 10, y: H + 1.2 }];
       const rate = clamp((st.hz || 10) / 10, 0.5, 6);
       const right = xs.filter(x => x > W / 2).sort((p, q) => q - p), left = xs.filter(x => x < W / 2).sort((p, q) => p - q);
       for (const o of st.refs) {
         let tx, ty;
         if (o.role === 'ref') { const cx = bx - W / 2; tx = clamp(W / 2 + cx * 0.85 - Math.sign(cx || 1) * 5, 12, W - 12); ty = clamp(by + (by > H / 2 ? -7 : 7), 5, H - 5); }
-        else if (o.role === 'ar1') { tx = clamp(Math.max(bx, right[1] ?? W / 2, W / 2), W / 2, W); ty = H + 1.2; }
-        else { tx = clamp(Math.min(bx, left[1] ?? W / 2, W / 2), 0, W / 2); ty = -1.2; }
+        else if (o.role === 'ar1') { tx = clamp(Math.max(bx, right[1] ?? W / 2, W / 2), W / 2, W); ty = -1.2; }
+        else { tx = clamp(Math.min(bx, left[1] ?? W / 2, W / 2), 0, W / 2); ty = H + 1.2; }
         const dx = tx - o.x, dy = ty - o.y, d = Math.hypot(dx, dy), step = Math.min(d, 7.5 * rate * dt);
         if (d > 0.01) { o.x += dx / d * step; o.y += dy / d * step; }
         if (o.flag > 0) o.flag -= dt;
@@ -150,7 +158,8 @@
     // Front view of the goal during shots: shows clearly if the ball goes over the bar, wide or in.
     function drawGoalCam(cam, now) {
       const w = canvas.width, bw = Math.round(w * 0.24), bh = Math.round(bw * 0.5);
-      const bx = cam.right ? w - bw - S * 2 : S * 2, by = S * 1.2;
+      const onRight = px(cam.right ? W : 0) > w / 2; // the goal's side of the screen (the view is turned)
+      const bx = onRight ? w - bw - S * 2 : S * 2, by = S * 1.2;
       ctx.save();
       ctx.fillStyle = 'rgba(8,22,14,.88)'; ctx.fillRect(bx, by, bw, bh);
       ctx.strokeStyle = 'rgba(255,255,255,.5)'; ctx.lineWidth = 1; ctx.strokeRect(bx, by, bw, bh);
@@ -248,7 +257,8 @@
         if (st.caption && st.caption.text && st.caption.text !== 'GOLO!' && now - st.caption.at < 1400) {
           ctx.save(); ctx.globalAlpha = 1 - (now - st.caption.at) / 1400; ctx.fillStyle = '#ffd36b'; ctx.strokeStyle = 'rgba(0,0,0,.7)'; ctx.lineWidth = S * 0.4;
           ctx.font = `900 ${Math.round(S * 2.6)}px Arial, sans-serif`; ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
-          ctx.strokeText(st.caption.text, px(clamp(bx, 15, W - 15)), py(clamp(by - 6, 4, H - 4))); ctx.fillText(st.caption.text, px(clamp(bx, 15, W - 15)), py(clamp(by - 6, 4, H - 4))); ctx.restore();
+          const cx = px(clamp(bx, 15, W - 15)), cy = clamp(py(by) - 6 * S, py(H - 4), py(4)); // 6 m above the ball on screen
+          ctx.strokeText(st.caption.text, cx, cy); ctx.fillText(st.caption.text, cx, cy); ctx.restore();
         }
       }
       const clock = a[1], hg = a[6], ag = a[7];

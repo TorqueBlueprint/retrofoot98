@@ -33,6 +33,17 @@ const id = () => crypto.randomBytes(9).toString("hex");
 const clamp = (x, a, b) => Math.max(a, Math.min(b, x));
 const pick = (a) => a[Math.floor(Math.random() * a.length)];
 const number = (x, min, max) => (Number.isFinite(Number(x)) ? clamp(Math.round(Number(x)), min, max) : min);
+// Security: lookups keyed by text from a request must only hit the table's own keys
+// ("constructor", "__proto__", "toString"... would otherwise reach Object.prototype and turn money into NaN).
+const own = (table, key) => typeof key === "string" && Object.hasOwn(table, key);
+// Security: free text typed by players (chat, names): no control characters, no bidi overrides or zero-width marks.
+const cleanText = (raw, max) =>
+  String(raw ?? "")
+    .normalize("NFC")
+    .replace(/[\p{Cc}\u200B-\u200F\u2028-\u202E\u2060-\u2069\uFEFF]/gu, " ")
+    .replace(/\s+/g, " ")
+    .trim()
+    .slice(0, max);
 const names = require("./names");
 function randomName(nat, used) {
   const s = seed.RETRO_DB[nat]?.names || seed.RETRO_DB.PT.names;
@@ -164,7 +175,7 @@ function createWorld({ name, type, country, startingDivision, readyTimeoutMinute
   const teams = seed.RETRO_DB[country].clubs.split("|").map((club, i) => seedClub(club, country, i, patch));
   const w = {
     id: id(),
-    name: String(name).trim().slice(0, 55),
+    name: cleanText(name, 55),
     type,
     code: type === "private" ? crypto.randomBytes(4).toString("hex").toUpperCase() : null,
     country,
@@ -544,8 +555,8 @@ function duePayments(w) {
     }
 }
 function staffAction(w, t, role, kind) {
+  if (!own(STAFF_ROLES, role)) throw Error("Função de staff inválida.");
   const info = STAFF_ROLES[role];
-  if (!info) throw Error("Função de staff inválida.");
   t.staff ||= {};
   const level = t.staff[role] || 0;
   if (kind === "hire") {
@@ -568,7 +579,7 @@ function staffAction(w, t, role, kind) {
 }
 function training(w, t, { focus, group, intensity }) {
   if (t.trainingAt === w.roundsPlayed) throw Error("Já treinaste nesta jornada.");
-  if (!TRAINING_FOCUS[focus]) throw Error("Objetivo de treino inválido.");
+  if (!own(TRAINING_FOCUS, focus)) throw Error("Objetivo de treino inválido.");
   if (!["all", "xi", "reserve", "posG", "posD", "posM", "posA"].includes(group)) throw Error("Grupo de treino inválido.");
   if (!["Baixa", "Normal", "Alta"].includes(intensity)) throw Error("Intensidade de treino inválida.");
   let players =
@@ -669,6 +680,8 @@ module.exports = {
   id,
   clamp,
   number,
+  own,
+  cleanText,
   createWorld,
   member,
   club,

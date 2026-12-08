@@ -19,7 +19,14 @@ export async function api(path, method = 'GET', data, opts = {}) {
 export const post = (route, body = {}) => api(`/worlds/${S.world.id}/${route}`, 'POST', body);
 
 // ---------------------------------------------------------------- formatting
-export const esc = t => String(t ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]);
+// Escapes text for HTML element content AND quoted attribute values (" and ' and ` included).
+// Everything that comes from the world/server (names, chat, news, notes...) must go through it before innerHTML.
+const ESC = { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;', '`': '&#96;' };
+export const esc = t => String(t ?? '').replace(/[&<>"'`]/g, c => ESC[c]);
+/** Attribute values (title, value, data-*): same rules as esc, and also = so an unquoted attribute cannot be broken out of. */
+export const escAttr = t => esc(t).replace(/=/g, '&#61;');
+/** Only plain hex colours (#rgb / #rrggbb) may be put in style="" or CSS custom properties; anything else falls back. */
+export const safeColor = (c, fallback = '#888888') => /^#(?:[0-9a-f]{3}|[0-9a-f]{6})$/i.test(String(c ?? '')) ? String(c) : fallback;
 window.esc = esc;
 export const num = n => Math.round(Number(n || 0)).toLocaleString('pt-PT');
 export const money = n => `${num(n)} contos`;
@@ -63,7 +70,7 @@ export function matchKits(home, away) {
 export const initials = name => String(name || 'FC').split(/\s+/).filter(x => x.length > 2 || /^[A-Z]/.test(x)).map(x => x[0]).slice(0, 3).join('').toUpperCase() || 'FC';
 export function crest(t, size = '') {
   const [a, b] = kit(t);
-  return `<span class="crest ${size}" style="--a:${a};--b:${b}" aria-hidden="true">${esc(initials(t?.name))}</span>`;
+  return `<span class="crest ${esc(size)}" style="--a:${safeColor(a)};--b:${safeColor(b)}" aria-hidden="true">${esc(initials(t?.name))}</span>`;
 }
 export function shortName(t) {
   const words = String(t?.name || 'Clube').normalize('NFD').replace(/[\u0300-\u036f]/g, '').split(/\s+/).filter(x => !/^(FC|SC|CF|CD|AD|UD|SL|GD|de|da|do|dos)$/i.test(x));

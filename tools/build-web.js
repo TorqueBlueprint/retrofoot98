@@ -8,9 +8,15 @@ const path = require('node:path');
 const ROOT = path.resolve(__dirname, '..');
 const OUT = path.join(ROOT, 'docs');
 
+// Security: docs/ is published to the whole internet. Never copy files that look private (keys, env files, saves,
+// tokens, source maps, editor/OS leftovers); stop the build if one is found so it gets looked at, not silently shipped.
+const PRIVATE = /^\.env|\.(pem|key|p12|pfx|map|bak|log|sqlite|db)$|^id_(rsa|ed25519)|client_secret|credentials|service[-_]account|local-token|^state(\..*)?\.json|\.tmp$/i;
+const SKIP = /^\.(DS_Store|git|claude|vscode|idea)$|^Thumbs\.db$|~$/;
 function copyDir(src, dst) {
   fs.mkdirSync(dst, { recursive: true });
   for (const e of fs.readdirSync(src, { withFileTypes: true })) {
+    if (SKIP.test(e.name)) continue;
+    if (PRIVATE.test(e.name)) throw new Error(`build-web: recusado publicar ${path.join(src, e.name)} (parece um ficheiro privado)`);
     const s = path.join(src, e.name), d = path.join(dst, e.name);
     if (e.isDirectory()) copyDir(s, d);
     else if (!e.name.endsWith('.gz')) fs.copyFileSync(s, d);
@@ -37,13 +43,24 @@ fs.writeFileSync(path.join(OUT, 'js', 'server-web.js'), bundle);
 // ---- index.html: start the in-page server before the game
 let html = fs.readFileSync(path.join(OUT, 'index.html'), 'utf8');
 html = html.replace('<script src="portraits.js"></script>', '<script src="js/server-web.js"></script>\n<script src="js/boot-web.js"></script>\n<script src="portraits.js"></script>');
-html = html.replace('<script type="module" src="js/main.js"></script>', '<script>window.RFWebReady.then(function () { var s = document.createElement("script"); s.type = "module"; s.src = "js/main.js"; document.body.appendChild(s); }).catch(function (e) { if (e && e.shown) return; document.getElementById("app").innerHTML = "<div class=\\"boot\\"><div><h2>O jogo não conseguiu arrancar.</h2><p class=\\"muted\\">" + String((e && e.message) || e).replace(/</g, "&lt;") + "</p><p class=\\"muted\\">Recarrega a página. Se continuar, a gravação pode estar danificada: o jogo tenta usar a cópia de segurança automaticamente.</p></div></div>"; });</script>');
+// The starter used to be an inline <script>; it is a file now so the page's CSP can stay at script-src 'self'.
+const START = `/* RetroFoot '98 · arranque da versão de navegador (gerado por tools/build-web.js) */
+window.RFWebReady.then(function () { var s = document.createElement('script'); s.type = 'module'; s.src = 'js/main.js'; document.body.appendChild(s); }).catch(function (e) {
+  if (e && e.shown) return;
+  var app = document.getElementById('app'), box = document.createElement('div'), inner = document.createElement('div'), h = document.createElement('h2');
+  box.className = 'boot'; h.textContent = 'O jogo não conseguiu arrancar.'; inner.appendChild(h);
+  [String((e && e.message) || e), 'Recarrega a página. Se continuar, a gravação pode estar danificada: o jogo tenta usar a cópia de segurança automaticamente.'].forEach(function (t) { var p = document.createElement('p'); p.className = 'muted'; p.textContent = t; inner.appendChild(p); });
+  box.appendChild(inner); app.replaceChildren(box);
+});
+`;
+html = html.replace('<script type="module" src="js/main.js"></script>', '<script src="js/start-web.js"></script>');
 // V16: cache busting — GitHub Pages keeps files cached for ~10 minutes, so after a publish the browser could
 // keep running the old game. Every script, stylesheet and module import gets ?v=<build> so a reload is enough.
 const V = Date.now().toString(36);
 html = html.replace(/(src|href)="((?:js\/|css\/)?[\w./-]+\.(?:js|css))"/g, (m, a, f) => /^https?:/.test(f) ? m : `${a}="${f}?v=${V}"`)
-  .replace('s.src = "js/main.js"', `s.src = "js/main.js?v=${V}"`);
+  ;
 fs.writeFileSync(path.join(OUT, 'index.html'), html);
+fs.writeFileSync(path.join(OUT, 'js', 'start-web.js'), START.replace("s.src = 'js/main.js'", `s.src = 'js/main.js?v=${V}'`));
 fs.copyFileSync(path.join(__dirname, 'boot-web.js'), path.join(OUT, 'js', 'boot-web.js'));
 (function bust(dir) {
   for (const e of fs.readdirSync(dir, { withFileTypes: true })) {
@@ -56,5 +73,21 @@ fs.copyFileSync(path.join(__dirname, 'boot-web.js'), path.join(OUT, 'js', 'boot-
   }
 })(path.join(OUT, 'js'));
 fs.writeFileSync(path.join(OUT, '.nojekyll'), '');
-fs.writeFileSync(path.join(OUT, '404.html'), '<!doctype html><meta charset="utf-8"><script>location.replace(location.pathname.split("/").slice(0, 2).join("/") + "/")</script>');
+// 404: back to the game's start page (same site only; the test copy /dev/ goes back to /dev/). Pages only serves the
+// root 404.html, so it handles both. The path is checked so it can never become "//host" (another site).
+const R404 = 'var p = location.pathname.split("/"), b = /^[\\w.-]+$/.test(p[1] || "") && !/^\\.+$/.test(p[1]) ? "/" + p[1] + "/" : "/"; if (p[2] === "dev") b += "dev/"; if (b !== location.pathname) location.replace(location.origin + b);';
+const H404 = require('node:crypto').createHash('sha256').update(R404).digest('base64');   // the inline script is allowed by its hash only
+fs.writeFileSync(path.join(OUT, '404.html'), `<!doctype html><meta charset="utf-8"><meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'sha256-${H404}'"><meta name="referrer" content="no-referrer"><script>${R404}</script>`);
+
+// ---- last check before publishing: nothing that looks like a secret ended up in docs/
+const SECRET = /AKIA[0-9A-Z]{16}|gh[pousr]_[A-Za-z0-9]{30,}|github_pat_\w{20,}|xox[abprs]-[\w-]{10,}|AIza[\w-]{35}|-----BEGIN [A-Z ]*PRIVATE KEY|\bsk-(ant-)?[\w-]{20,}|\b[rs]k_live_\w{10,}|"type"\s*:\s*"service_account"|client_secret"?\s*[:=]\s*"[^"]{8,}/;
+(function scan(dir) {
+  for (const e of fs.readdirSync(dir, { withFileTypes: true })) {
+    const f = path.join(dir, e.name);
+    if (e.isDirectory()) { scan(f); continue; }
+    if (!/\.(js|json|html|css|txt|svg|md)$/i.test(e.name)) continue;
+    const m = fs.readFileSync(f, 'utf8').match(SECRET);
+    if (m) throw new Error(`build-web: possível segredo em ${path.relative(ROOT, f)} (${m[0].slice(0, 8)}…). Publicação parada.`);
+  }
+})(OUT);
 console.log('docs/ pronto:', (bundle.length / 1024).toFixed(0) + ' KB de servidor no navegador');

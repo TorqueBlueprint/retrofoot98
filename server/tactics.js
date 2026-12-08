@@ -10,10 +10,11 @@ const OPTIONS = {
   when: ['losing', 'drawing', 'winning']
 };
 const pick = (v, list, def) => list.includes(v) ? v : def;
+const plain = v => v && typeof v === 'object' && !Array.isArray(v) ? v : {};
 
 /** Validates and stores team instructions, player instructions, set-piece takers and plan B. */
 function setAdvanced(t, body) {
-  const x = body.tactics || {};
+  const x = plain(body.tactics);
   const ids = new Set(t.players.map(p => p.id));
   const setp = {};
   for (const k of ['corner', 'fk', 'pen']) if (x.setp?.[k]) { if (!ids.has(x.setp[k])) throw Error('Marcador de bolas paradas inválido.'); setp[k] = x.setp[k]; }
@@ -71,8 +72,8 @@ function setSlots(t, slots, formations) {
     const tmp = { players: t.players };
     setAdvanced(tmp, { tactics: sl.tactics || {}, instructions: sl.instructions || {}, planB: sl.planB || null });
     return {
-      name: String(sl.name || `Tática ${i + 1}`).slice(0, 20),
-      formation: formations[sl.formation] ? sl.formation : t.formation,
+      name: require('./core').cleanText(sl.name, 20) || `Tática ${i + 1}`,
+      formation: typeof sl.formation === 'string' && Object.hasOwn(formations, sl.formation) ? sl.formation : t.formation,
       mentality: pick(sl.mentality, OPTIONS.mentality, 'Normal'), intensity: pick(sl.intensity, OPTIONS.intensity, 'Normal'),
       tactics: tmp.tactics, instructions: tmp.instructions, planB: tmp.planB
     };

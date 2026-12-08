@@ -49,7 +49,7 @@ function afterRound(w, results) {
 
 // ---------------------------------------------------------------- chat
 function chat(w, user, text) {
-  const t = String(text || '').replace(/\s+/g, ' ').trim().slice(0, 300);
+  const t = core.cleanText(text, 300);
   if (!t) throw Error('Escreve uma mensagem.');
   w.chat ||= [];
   const last = w.chat.find(x => x.userId === user.id);

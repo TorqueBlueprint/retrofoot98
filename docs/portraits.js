@@ -1,5 +1,7 @@
 /* RetroFoot V11 — local deterministic illustrated portraits, no network or biometric source photos. */
 const v11PortraitCache = new Map();
+// own escaper: this file loads before js/core.js, so window.esc may not exist yet
+const v11Esc = t => String(t ?? '').replace(/[&<>"'`]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;', '`': '&#96;' })[c]);
 function v11Hash(s){let h=2166136261; for(const c of String(s||'jogador')){h=Math.imul(h^c.charCodeAt(0),16777619)}return h>>>0;}
 function v11Portrait(p, size='normal'){
  const id=p?.id||p?.name||'jogador';const k=String(id)+':'+(p?.pos||'M');
@@ -31,5 +33,5 @@ function v11Portrait(p, size='normal'){
   </svg>`;
   uri='data:image/svg+xml;charset=utf-8,'+encodeURIComponent(svg);v11PortraitCache.set(k,uri);
  }
- return `<img class="v11-face ${size==='large'?'v11-face-large':''}" src="${uri}" alt="Retrato ilustrado de ${typeof esc==='function'?esc(p.name||'jogador'):(p.name||'jogador')}" width="${size==='large'?76:37}" height="${size==='large'?80:39}" loading="lazy" decoding="async">`;
+ return `<img class="v11-face ${size==='large'?'v11-face-large':''}" src="${uri}" alt="Retrato ilustrado de ${v11Esc(p?.name||'jogador')}" width="${size==='large'?76:37}" height="${size==='large'?80:39}" loading="lazy" decoding="async">`;
 }

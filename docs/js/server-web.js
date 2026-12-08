@@ -50,7 +50,7 @@ function upgradeStadium(w, t) {
   t.stadium.build = { to: t.stadium.level + 1, ready: w.roundsPlayed + 4 };
   core.log(w, `🏗 ${t.name} começou a ampliar o estádio (pronto em 4 jornadas).`);
 }
-function setPrice(t, price) { if (!PRICE[price]) throw Error('Preço inválido.'); t.stadium.price = price; }
+function setPrice(t, price) { if (!core.own(PRICE, price)) throw Error('Preço inválido.'); t.stadium.price = price; }
 
 // ---------------------------------------------------------------- sponsors
 function sponsorOffers(w, t) {
@@ -209,6 +209,17 @@ const id = () => crypto.randomBytes(9).toString("hex");
 const clamp = (x, a, b) => Math.max(a, Math.min(b, x));
 const pick = (a) => a[Math.floor(Math.random() * a.length)];
 const number = (x, min, max) => (Number.isFinite(Number(x)) ? clamp(Math.round(Number(x)), min, max) : min);
+// Security: lookups keyed by text from a request must only hit the table's own keys
+// ("constructor", "__proto__", "toString"... would otherwise reach Object.prototype and turn money into NaN).
+const own = (table, key) => typeof key === "string" && Object.hasOwn(table, key);
+// Security: free text typed by players (chat, names): no control characters, no bidi overrides or zero-width marks.
+const cleanText = (raw, max) =>
+  String(raw ?? "")
+    .normalize("NFC")
+    .replace(/[\p{Cc}\u200B-\u200F\u2028-\u202E\u2060-\u2069\uFEFF]/gu, " ")
+    .replace(/\s+/g, " ")
+    .trim()
+    .slice(0, max);
 const names = require("./names");
 function randomName(nat, used) {
   const s = seed.RETRO_DB[nat]?.names || seed.RETRO_DB.PT.names;
@@ -340,7 +351,7 @@ function createWorld({ name, type, country, startingDivision, readyTimeoutMinute
   const teams = seed.RETRO_DB[country].clubs.split("|").map((club, i) => seedClub(club, country, i, patch));
   const w = {
     id: id(),
-    name: String(name).trim().slice(0, 55),
+    name: cleanText(name, 55),
     type,
     code: type === "private" ? crypto.randomBytes(4).toString("hex").toUpperCase() : null,
     country,
@@ -720,8 +731,8 @@ function duePayments(w) {
     }
 }
 function staffAction(w, t, role, kind) {
+  if (!own(STAFF_ROLES, role)) throw Error("Função de staff inválida.");
   const info = STAFF_ROLES[role];
-  if (!info) throw Error("Função de staff inválida.");
   t.staff ||= {};
   const level = t.staff[role] || 0;
   if (kind === "hire") {
@@ -744,7 +755,7 @@ function staffAction(w, t, role, kind) {
 }
 function training(w, t, { focus, group, intensity }) {
   if (t.trainingAt === w.roundsPlayed) throw Error("Já treinaste nesta jornada.");
-  if (!TRAINING_FOCUS[focus]) throw Error("Objetivo de treino inválido.");
+  if (!own(TRAINING_FOCUS, focus)) throw Error("Objetivo de treino inválido.");
   if (!["all", "xi", "reserve", "posG", "posD", "posM", "posA"].includes(group)) throw Error("Grupo de treino inválido.");
   if (!["Baixa", "Normal", "Alta"].includes(intensity)) throw Error("Intensidade de treino inválida.");
   let players =
@@ -845,6 +856,8 @@ module.exports = {
   id,
   clamp,
   number,
+  own,
+  cleanText,
   createWorld,
   member,
   club,
@@ -881,6 +894,7 @@ module.exports = {
 
 const W = 105, H = 68, CY = H / 2;
 const GOAL_HALF = 3.66, GOAL_H = 2.44;
+const NET_D = 2.0;    // depth of the net behind the goal line (the 2D and 3D goals are 2 m deep at the ground)
 const DT = 0.1;                 // seconds of simulated play per tick
 const CLOCK = 12;               // game seconds per simulated second
 const TICKS_PER_MIN = 60 / (DT * CLOCK); // 40
@@ -955,7 +969,10 @@ function makePlayer(e, side, slot, pl, num, ins) {
     ins: { run: ins?.run | 0, mark: !!ins?.mark, shoot: ins?.shoot | 0, stay: !!ins?.stay, ...arrowShape(ins) },
     id: pl.id, nm: shortName(pl.name), s: side, k: slot.k, pos: slot.pos, role: slot.role, sx: slot.x, sy: slot.y,
     x: 0, y: 0, vx: 0, vy: 0, en: clamp((pl.fitness ?? 100) / 100, 0.5, 1), yc: 0, off: false, inj: false,
-    cd: 0, tk: 0, run: 0, rx: 0, ry: 0, num, a: attrsOf(pl)
+    cd: 0, tk: 0, run: 0, rx: 0, ry: 0, num, a: attrsOf(pl),
+    // V17 off-ball state: smoothed target (gx, gy) and the tick it was last used (gt), zonal mark id (mk),
+    // side a team-mate slid to open a passing lane (ls). Declared here so every player has the same shape.
+    gx: 0, gy: 0, gt: -9, mk: null, ls: 0
   };
 }
 
@@ -987,7 +1004,7 @@ function create(teams, seed) {
     tac: teams.map(makeTac),
     form: teams.map(t => t.formation || '4-4-2'),
     spirit: teams.map(t => clamp(t.spirit || 1, 0.85, 1.15)), derby: !!teams[0]?.derby,
-    ticksPoss: [0, 0], acc: 0, celebrate: 0, nextNum: [12, 12],
+    ticksPoss: [0, 0], pressPrev: [[], []], acc: 0, celebrate: 0, nextNum: [12, 12],
     // V15: average strength of each eleven (the better side creates and finishes better) and home ground
     str: teams.map(t => { const ps = (t.players || []).filter(Boolean); return ps.length ? ps.reduce((a, p) => a + (p.skill || 20), 0) / ps.length : 20; }),
     neutral: !!teams[0]?.neutral
@@ -1040,39 +1057,86 @@ function shapeTarget(e, p, ballF, ballFY, inPoss, offLine) {
     // tactic-board arrows: forward/back and to the sides when the team has the ball
     if (p.ins?.ax) tx += p.ins.ax;
     if (p.ins?.ay) ty += p.ins.ay;
+    // V17: centre-forwards stretch the play: once the ball is out of the first phase they play on the
+    // shoulder of the last defender (a few metres onside) instead of dropping 10+ m short of the line.
+    if (p.role === 'ST' && !p.ins?.stay && ballF > 0.3) tx = Math.max(tx, offLine - 0.04);
+    // V17: the ball-side full-back / wing-back supports an attack down his flank from ~15-20 m behind the
+    // ball (ready to overlap) instead of staying ~30 m back.
+    if ((p.role === 'FB' || p.role === 'WB') && !p.ins?.stay && t.m !== 'Defender' && ballF > 0.55 && (p.sy - 0.5) * (ballFY - 0.5) > 0 && Math.abs(ballFY - 0.5) > 0.15)
+      tx = Math.max(tx, ballF - (p.role === 'WB' ? 0.14 : 0.18));
     tx = Math.min(tx, Math.max(offLine - 0.01, ballF - 0.02));
   } else {
     const wing = p.role === 'W';            // wingers track back into midfield
-    tx = 0.1 + (wing ? Math.min(p.sx, 0.47) : p.sx) * 0.6 + (ballF - 0.5) * 0.36 + ms * 0.8 + press;
+    // V17: the defending block is built around ONE common back line. Every defender (full-backs and
+    // wing-backs included) takes the same depth instead of his own formation depth, so the line is
+    // flat and steps up / drops off together with the ball.
+    const DEF_SX = 0.19;
+    const lineX = Math.max(Math.min(0.1 + DEF_SX * 0.6 + (ballF - 0.5) * 0.36 + ms * 0.8 + press + line, Math.max(0.07, ballF - 0.04)), 0.095);
+    const sx = p.pos === 'D' ? DEF_SX : wing ? Math.min(p.sx, 0.47) : p.sx;
+    tx = 0.1 + sx * 0.6 + (ballF - 0.5) * 0.36 + ms * 0.8 + press;
     if (p.pos === 'A' && !wing) tx += t.m === 'Defender' ? 0.01 : 0.07;
-    if (p.pos === 'D') { tx += line; tx = Math.min(tx, Math.max(0.07, ballF - 0.04)); }
+    if (p.pos === 'D') tx = lineX;
     else if (p.pos === 'M') tx += line * 0.5;
+    // V17: vertical compactness: midfield screens 7-14 m in front of the back line and the forwards
+    // stay within ~30 m of it, so the block is ~30-35 m deep instead of ~41 m.
+    if (p.pos === 'M') tx = clamp(tx, lineX + 0.065, lineX + 0.135);
+    else if (p.pos === 'A') tx = Math.min(tx, lineX + (wing ? 0.2 : 0.29));
     // never collapse onto the goal line: hold the edge of the six-yard box / penalty spot area
-    tx = Math.max(tx, p.pos === 'D' ? 0.085 + (p.role === 'FB' || p.role === 'WB' ? 0.02 : 0) : p.pos === 'M' ? 0.15 : 0.25);
+    tx = Math.max(tx, p.pos === 'D' ? 0.095 : p.pos === 'M' ? 0.15 : 0.25);
     const width = t.m === 'Defender' ? 0.6 : t.m === 'Atacar' ? 0.8 : 0.72;
-    ty = 0.5 + (p.sy - 0.5) * (wing ? width * 0.92 : width) + (ballFY - 0.5) * 0.38;
+    // V17: the whole block slides towards the ball (horizontal shift) and the defender on the far
+    // side tucks in to cover the centre-backs (balance) instead of marking empty space on his wing.
+    const farSide = (p.sy - 0.5) * (ballFY - 0.5) < 0 && Math.abs(ballFY - 0.5) > 0.12;
+    const tuck = farSide && (p.pos === 'D' || p.role === 'WM' || wing) ? 0.72 : 1;
+    ty = 0.5 + (p.sy - 0.5) * (wing ? width * 0.92 : width) * tuck + (ballFY - 0.5) * (p.pos === 'A' ? 0.38 : 0.46);
   }
   return { x: wx(e, p.s, clamp(tx, 0.03, 0.96)), y: wy(e, p.s, clamp(ty, 0.04, 0.96)) };
 }
 
 function keeperTarget(e, p) {
   const gx = ownGoalX(e, p.s), b = e.ball;
+  // V17: the keeper stands on the bisector of the angle between the ball and the two posts (the line
+  // that halves the shooting angle), not on the line to the centre of the goal.
+  const a1 = Math.atan2(CY - GOAL_HALF - b.y, gx - b.x), a2 = Math.atan2(CY + GOAL_HALF - b.y, gx - b.x);
+  let am = (a1 + a2) / 2; if (Math.abs(a1 - a2) > Math.PI) am += Math.PI;
+  const ux = Math.cos(am), uy = Math.sin(am);                    // from the ball towards the goal
   const dx = b.x - gx, dy = b.y - CY, d = hyp(dx, dy) || 1;
-  const off = clamp(d * 0.11, 0.8, 5.5);
-  let x = gx + dx / d * off, y = CY + dy / d * off;
+  let off = clamp(d * 0.11, 0.8, 5.5);
+  // V17: sweeper-keeper: with the ball far away (> 35 m) he leaves his line to stay within ~18 m of
+  // his last outfield man, up to the edge of the box, so balls played in behind a high line are his.
+  if (d > 35) {
+    let last = W;
+    for (const q of e.players) if (q.s === p.s && !q.off && q.pos !== 'G') last = Math.min(last, Math.abs(q.x - gx));
+    off = clamp(Math.max(off, last - 18), off, Math.min(BOX_D - 2, off + (d - 35) * 0.5));
+  }
+  // the point on the bisector 'off' metres out from the goal line (never beyond the ball)
+  const x = gx + Math.sign(dx || 1) * Math.min(off, Math.abs(dx));
+  let y = b.y + (x - b.x) * (Math.abs(ux) > 0.05 ? uy / ux : 0);
   y = clamp(y, CY - GOAL_HALF - 1.2, CY + GOAL_HALF + 1.2);
   return { x, y };
 }
 
+// V17: how open the passing lane from the carrier to (x1, y1) is: distance (m, capped at 9) from the line
+// segment to the nearest opponent
+function laneClear(e, c, x1, y1) {
+  const lx = x1 - c.x, ly = y1 - c.y, L = lx * lx + ly * ly || 1;
+  let m = 9;
+  for (const o of e.players) {
+    if (o.s === c.s || o.off) continue;
+    const t = clamp(((o.x - c.x) * lx + (o.y - c.y) * ly) / L, 0, 1), d = hyp(o.x - c.x - t * lx, o.y - c.y - t * ly);
+    if (d < m) m = d;
+  }
+  return m;
+}
 function lerpN(a, b, t) { return a + (b - a) * t; }
 function maxSpeed(p) { return (5.4 + 2.8 * p.a.spd) * (0.55 + 0.45 * p.en) * (p.inj ? 0.45 : 1); }
 
-function moveTo(e, p, tx, ty, urgency) {
+function moveTo(e, p, tx, ty, urgency, acc = 8) {
   const dx = tx - p.x, dy = ty - p.y, d = hyp(dx, dy);
   const vmax = maxSpeed(p) * urgency;
   const sp = Math.min(vmax, d * 2.2);
   const dvx = (d > 0.01 ? dx / d * sp : 0) - p.vx, dvy = (d > 0.01 ? dy / d * sp : 0) - p.vy;
-  const dv = hyp(dvx, dvy), amax = 8 * DT;
+  const dv = hyp(dvx, dvy), amax = acc * DT;
   const k = dv > amax ? amax / dv : 1;
   p.vx += dvx * k; p.vy += dvy * k;
 }
@@ -1211,16 +1275,32 @@ const apexOf = (z0, vz) => z0 + (vz > 0 ? vz * vz / (2 * GRAV) : 0);
 // ---------------------------------------------------------------- ball actions
 function release(e, p) { e.ball.own = -1; p.cd = 0; }
 
-function kickBall(e, p, tx, ty, kind, receiver) {
-  const b = e.ball, d = hyp(tx - b.x, ty - b.y) || 0.1;
+// V17 (out of play): a kick may only leave the pitch for a reason. `forTouch` marks the one kick that is aimed out
+// on purpose (a clearance into touch under pressure); every other target is kept inside the pitch.
+function kickBall(e, p, tx, ty, kind, receiver, forTouch) {
+  const b = e.ball;
+  if (!forTouch) { tx = clamp(tx, 1.5, W - 1.5); ty = clamp(ty, 1.5, H - 1.5); } // nobody aims at the stands
+  const d = hyp(tx - b.x, ty - b.y) || 0.1;
   const pres = pressureOn(e, p);
   // execution error grows with distance, pressure and low passing ability
   const err = (0.025 + 0.11 * (1 - p.a.pas)) * (1 + pres * 0.9) * (kind === 'cross' ? 1.35 : 1) * (1.35 - 0.35 * p.en);
   const ang = Math.atan2(ty - b.y, tx - b.x) + gauss(e) * err;
-  // V15: now and then a pass is simply overhit (runs past everyone and often out of play)
-  const over = kind !== 'clear' && kind !== 'throw' && rnd(e) < err * 1.1 ? 1.5 + rnd(e) * 0.6 : 1;
-  const dd = d * (1 + gauss(e) * err * 0.8) * over;
-  const ex = b.x + Math.cos(ang) * dd, ey = b.y + Math.sin(ang) * dd;
+  // V15: now and then a pass is simply overhit (runs past everyone and often out of play).
+  // V17: the overrun is a few metres (more under pressure), not a multiple of the distance: a 50 m goal kick
+  // hit "1.8x" flew 90 m and out over the far line, and a corner cleared the far touchline.
+  const over = kind !== 'clear' && kind !== 'throw' && rnd(e) < err * 1.1 ? Math.min(d * (0.5 + rnd(e) * 0.6), 5 + rnd(e) * 6 + pres * 8) : 0;
+  const dd = d * (1 + gauss(e) * err * 0.8) + over;
+  let ex = b.x + Math.cos(ang) * dd, ey = b.y + Math.sin(ang) * dd;
+  // V17: without pressure a player does not miskick the ball out of play: only a weak or tired passer may still
+  // put an unhurried ball out (a realistic bad pass); otherwise the landing point stays a little inside the lines.
+  if (!forTouch && pres < 0.25) {
+    const outX = ex < 0 || ex > W, outY = ey < 0 || ey > H;
+    const sloppy = clamp((1 - p.a.pas) * 0.35 + (1 - p.en) * 0.5, 0, 0.4);
+    if ((outX || outY) && rnd(e) >= sloppy) {
+      const m = 2 + Math.min(6, dd * 0.06); // keep room for the bounce / roll of the ball
+      if (!(outX && Math.abs(ey - CY) < GOAL_HALF + 1)) { ex = clamp(ex, m, W - m); ey = clamp(ey, m, H - m); }
+    }
+  }
   const lofted = kind === 'cross' || kind === 'long' || kind === 'clear' || (kind === 'pass' && d > 30) || kind === 'throw-high';
   if (lofted) {
     const T = clamp(dd / (kind === 'clear' ? 22 : 19), 0.7, 2.3);
@@ -1365,10 +1445,15 @@ function execute(e, p, o) {
   if (!o || o.k === 'carry') { p.cd = Math.max(1, Math.round((3 + Math.floor(rnd(e) * 3)) * (TEMPO[e.tac[s].tempo] || 1))); return; }
   if (o.k === 'shoot') return shoot(e, p, false);
   if (o.k === 'clear') {
-    const d = dirOf(e, s);
-    // V15: about a third of clearances are hit for touch (the safe option), the rest up the pitch
-    const toTouch = rnd(e) < 0.45, ty = toTouch ? (p.y < CY ? -6 : H + 6) : clamp(p.y + (rnd(e) - 0.5) * 40, 3, H - 3);
-    return kickBall(e, p, clamp(p.x + d * (toTouch ? 15 + rnd(e) * 20 : 35 + rnd(e) * 20), 3, W - 3), ty, 'clear', null);
+    const d = dirOf(e, s), pres = pressureOn(e, p), wide = Math.abs(p.y - CY) > 14;
+    // V15: about a third of clearances are hit for touch (the safe option), the rest up the pitch.
+    // V17: only an outfield player who is really hurried puts it into touch: from a wide position under pressure,
+    // seldom from the middle (only with an opponent right on top of him, otherwise he hits it upfield). A keeper
+    // (who clears after holding the ball too long, nobody near him) never kicks it out: he hits it long, inside
+    // the pitch. Upfield clearances aim well inside the lines.
+    const toTouch = p.pos !== 'G' && (wide ? pres > 0.55 && rnd(e) < 0.55 : pres > 0.8 && rnd(e) < 0.3);
+    const ty = toTouch ? (p.y < CY ? -6 : H + 6) : clamp(p.y + (rnd(e) - 0.5) * 40, 8, H - 8);
+    return kickBall(e, p, clamp(p.x + d * (toTouch ? 15 + rnd(e) * 20 : 35 + rnd(e) * 20), 3, W - 3), ty, 'clear', null, toTouch);
   }
   if (o.offside && rnd(e) < 0.92) { // flag goes up when the ball is played
     return offsideCall(e, p, o.q);
@@ -1396,6 +1481,9 @@ function execute(e, p, o) {
 /** The cross arrives: keeper claim, defensive header or attacking header. */
 function aerialDuel(e) {
   const f = e.flight, b = e.ball, s = f.side;
+  // FIX (goal not given): a cross already over the goal line is out of play (checkOut decides: goal, goal kick or
+  // corner); the keeper must not claim it behind his line
+  if (b.x < 0 || b.x > W) return;
   const gx = goalX(e, s), lx = b.x, ly = b.y;
   const near = (side, r) => e.players.filter(p => p.s === side && !p.off && !p.inj && hyp(p.x - lx, p.y - ly) < r);
   const gk = e.players.find(p => p.s !== s && p.pos === 'G' && !p.off);
@@ -1429,7 +1517,8 @@ function aerialDuel(e) {
 }
 
 // ---------------------------------------------------------------- shooting
-const GOAL_K = 1.45, HOME_K = [1.12, 0.92], STR_EXP = 0.45;
+const GOAL_K = 1.58,   // V17: raised from 1.45 — tighter defending (V17 movement) and fewer cheap restarts lowered the goal rate
+      HOME_K = [1.12, 0.92], STR_EXP = 0.45;
 function homeK(e, s) { return e.neutral ? 1 : HOME_K[s]; }
 function strK(e, s) { const a = e.str?.[s] || 20, b = e.str?.[other(s)] || 20; return clamp(Math.pow(a / b, STR_EXP), 0.55, 1.8); }
 function shoot(e, p, penalty, freeKick) {
@@ -1474,16 +1563,24 @@ function shoot(e, p, penalty, freeKick) {
   if (outcome === 'goal' || outcome === 'saved') e.m.shotsOnTarget[side]++;
   // ball trajectory toward a target consistent with the outcome
   const kSide = keeper ? (keeper.y > CY ? -1 : 1) : (rnd(e) < 0.5 ? -1 : 1);
-  let ty, tz = 0;
-  if (outcome === 'goal') { ty = CY + kSide * (1.2 + rnd(e) * 2.2); tz = rnd(e) < 0.3 ? 1 + rnd(e) * 1.2 : 0; }
+  // FIX (goal not given): goal / wide / over are decided where the ball CROSSES THE GOAL LINE (yl, tz), not at the
+  // aim point 1.5 m behind it. Before, ty/tz were set at that aim point, so an angled shot from the far side could
+  // pass through the goal mouth on its way to a "wide" target (and a "goal" from a tight angle could cross the line
+  // beside the post), and a lob "over" could still be under the bar at the line.
+  let ty, tz = 0, yl = null;
+  if (outcome === 'goal') { yl = CY + kSide * (1.2 + rnd(e) * 2.2); tz = rnd(e) < 0.3 ? 1 + rnd(e) * 1.2 : 0; }
   else if (outcome === 'saved') { ty = keeper ? keeper.y + (rnd(e) - 0.5) * 2.2 : CY; tz = rnd(e) < 0.3 ? 1.2 : 0; }
-  else if (outcome === 'off') { const over = rnd(e) < 0.45; ty = over ? CY + (rnd(e) - 0.5) * 6 : CY + (rnd(e) < 0.5 ? -1 : 1) * (GOAL_HALF + 0.5 + rnd(e) * 4); tz = over ? 3.4 + rnd(e) * 1.8 : 0.4; e._over = over; }
+  else if (outcome === 'off') { const over = rnd(e) < 0.45; yl = over ? CY + (rnd(e) - 0.5) * 6 : CY + (rnd(e) < 0.5 ? -1 : 1) * (GOAL_HALF + 0.5 + rnd(e) * 4); tz = over ? 3.4 + rnd(e) * 1.8 : 0.4; e._over = over; }
   else { ty = blocked.y; }
   const tx = outcome === 'blocked' ? blocked.x : gx + (gx > W / 2 ? 1.5 : -1.5);
+  // carry the line point on to the aim point behind the line (straight path from the ball)
+  if (yl !== null) { const k = Math.abs(gx - b.x) > 0.3 ? (tx - b.x) / (gx - b.x) : 1; ty = b.y + (yl - b.y) * k; }
   const v = penalty ? 24 : 21 + 9 * p.a.sho;
   const d = hyp(tx - b.x, ty - b.y) || 1;
+  // height tz is reached at the goal line (for goal / off), at the aim point otherwise
+  const dz = yl !== null ? Math.max(0.5, Math.min(d, d * Math.abs(gx - b.x) / (Math.abs(tx - b.x) || 1))) : d;
   b.vx = (tx - b.x) / d * v; b.vy = (ty - b.y) / d * v; b.z = 0.15;
-  b.vz = tz > 0 ? (tz + GRAV * (d / v) * (d / v) / 2) / (d / v) : 0.6;
+  b.vz = tz > 0 ? (tz + GRAV * (dz / v) * (dz / v) / 2) / (dz / v) : 0.6;
   b.own = -1; b.last = s; b.lastP = e.players.indexOf(p); e.touch = 'site5';
   e.flight = null;
   // distance along the path at which the outcome happens (block point, save point or goal line)
@@ -1571,18 +1668,44 @@ function startGhost(e) {
   const b = e.ball;
   if (b.own >= 0) return;
   e.ghost = { x: b.x, y: b.y, z: b.z, vx: b.vx, vy: b.vy, vz: b.vz, t: 14 };
+  e.ghost.inNet = inNetBox(b.x, b.y, b.z); // a goal: the ball is already in the net
+}
+// inside the volume of either net (behind the goal line, between the posts, under the bar, up to the back net)
+function inNetBox(x, y, z) {
+  const beyond = x < W / 2 ? -x : x - W;
+  return beyond > 0 && beyond <= NET_D + 0.2 && Math.abs(y - CY) < GOAL_HALF && z < GOAL_H;
 }
 function stepGhost(e) {
   const g = e.ghost; if (!g) return;
   if (!e.restart || --g.t <= 0) { e.ghost = null; return; }
+  const ox = g.x, oy = g.y, oz = g.z;
   g.x += g.vx * DT; g.y += g.vy * DT;
   if (g.z > 0 || g.vz > 0) { g.vz -= GRAV * DT; g.z += g.vz * DT; if (g.z <= 0) { g.z = 0; g.vz = Math.abs(g.vz) > 2.5 ? -g.vz * 0.4 : 0; g.vx *= 0.7; g.vy *= 0.7; } }
   else { const v = hyp(g.vx, g.vy); if (v > 0) { const nv = Math.max(0, v - ROLL * 2 * DT); g.vx *= nv / v; g.vy *= nv / v; } }
   // inside the goal: the net stops the ball
+  // FIX (goal not given): this used to catch ANY ball behind the line between the posts, so a shot wide of the post
+  // or over the bar (and a parry or block going out for a corner) was pulled into the net on screen with no goal.
+  // Only a ball that went in through the goal mouth (a goal) is held by the net; any other ball hitting the net
+  // from outside drops onto the roof or bounces off the side netting.
+  if (!g.inNet) {
+    // test the step in short pieces: a fast ball moves 1–3 m per tick and could skip through a corner of the net
+    const n = Math.max(1, Math.ceil(hyp(g.x - ox, g.y - oy) / 0.25));
+    for (let k = 1; k <= n; k++) {
+      const t = k / n;
+      if (!inNetBox(ox + (g.x - ox) * t, oy + (g.y - oy) * t, oz + (g.z - oz) * t)) continue;
+      // stop at the last point outside the net and react to the face it hit
+      const t0 = (k - 1) / n, px = ox + (g.x - ox) * t0, py = oy + (g.y - oy) * t0, pz = oz + (g.z - oz) * t0;
+      g.x = px; g.y = py;
+      if (pz >= GOAL_H - 0.05) { g.z = GOAL_H + 0.11; g.vz = 0; g.vx *= 0.8; g.vy *= 0.8; }                    // onto the roof
+      else if (Math.abs(py - CY) >= GOAL_HALF) { g.y = CY + Math.sign(py - CY) * (GOAL_HALF + 0.05); g.vy *= -0.25; g.vx *= 0.5; } // side netting
+      else { g.vx *= -0.3; g.vy *= 0.3; }                                                                  // the frame / back of the net
+      break;
+    }
+  }
   for (const line of [0, W]) {
     const beyond = line === 0 ? -g.x : g.x - W;
-    if (beyond > 0 && Math.abs(g.y - CY) < GOAL_HALF && g.z < GOAL_H) {
-      if (beyond > 1.8) { g.x = line === 0 ? -1.8 : W + 1.8; g.vx *= -0.15; g.vy *= 0.3; g.vz = Math.min(g.vz, 0); }
+    if (g.inNet && beyond > 0 && Math.abs(g.y - CY) < GOAL_HALF && g.z < GOAL_H) {
+      if (beyond > NET_D - 0.2) { g.x = line === 0 ? -(NET_D - 0.2) : W + NET_D - 0.2; g.vx *= -0.15; g.vy *= 0.3; g.vz = Math.min(g.vz, 0); }
     }
   }
   // past the advertising boards the ball stops
@@ -1597,6 +1720,14 @@ function cornerOff(e, side, goalLineX, nearY) {
   b.vx = (goalLineX > W / 2 ? 1 : -1) * (7 + rnd(e) * 4);
   b.vy = (cy === 0 ? -1 : 1) * (2 + rnd(e) * 4);
   b.vz = 2.5 + rnd(e) * 2;
+  // FIX (goal not given): a parry / block / header in front of the goal used to fly straight back over the goal
+  // line between the posts (into the net on screen) before the corner. Send it out past the post on the corner's side.
+  if (Math.abs(b.y - CY) < GOAL_HALF + 1.5) {
+    const out = goalLineX > W / 2 ? 1 : -1, sp = hyp(b.vx, b.vy);
+    const tx = goalLineX + out * 1.0, ty = CY + (cy === 0 ? -1 : 1) * (GOAL_HALF + 0.8 + rnd(e) * 2);
+    const dl = hyp(tx - b.x, ty - b.y) || 1;
+    b.vx = (tx - b.x) / dl * sp; b.vy = (ty - b.y) / dl * sp;
+  }
   setRestart(e, 'corner', side, goalLineX, cy);
 }
 function setRestart(e, type, side, x, y) {
@@ -1849,7 +1980,12 @@ function tick(e, m) {
     if (carrier.pos === 'G' && inOwnBox(e, carrier)) n = 0; // a keeper holding the ball is not challenged
     const cand = e.players.map((p, i) => ({ p, i })).filter(o => o.p.s === ds && !o.p.off && o.p.pos !== 'G')
       .sort((a, c) => hyp(a.p.x - carrier.x, a.p.y - carrier.y) - hyp(c.p.x - carrier.x, c.p.y - carrier.y));
+    // V17: hysteresis: a player already pressing keeps the job unless a team-mate is clearly (2 m)
+    // closer, so the pressing player does not flip between two team-mates every tick (jitter).
+    const dC = o => hyp(o.p.x - carrier.x, o.p.y - carrier.y) - (e.pressPrev?.[ds]?.includes(o.i) ? 2 : 0);
+    cand.sort((a, c) => dC(a) - dC(c));
     cand.slice(0, n).forEach(o => pressers.add(o.i));
+    (e.pressPrev || (e.pressPrev = [[], []]))[ds] = cand.slice(0, n).map(o => o.i);
   }
   // marking assignments for the defending team
   const marks = new Map();
@@ -1864,14 +2000,40 @@ function tick(e, m) {
       if (tgt) { taken.add(tgt); marks.set(i, tgt); p.manMark = true; } else p.manMark = false;
     });
     const defenders = e.players.map((p, i) => ({ p, i })).filter(o => o.p.s === ds && !o.p.off && o.p.pos !== 'G' && !pressers.has(o.i) && !marks.has(o.i));
-    for (const o of defenders) {
-      const st = shapeTarget(e, o.p, ballF[ds], ballFY[ds], false, offL[ds]);
-      let best = null, bd = 9.5;
-      for (const a of attackers) { if (taken.has(a)) continue; const d = hyp(a.x - st.x, a.y - st.y); if (d < bd) { bd = d; best = a; } }
-      if (best) { taken.add(best); marks.set(o.i, best); }
+    // V17: zonal marking, most dangerous attacker first. Attackers are taken in order of how close they
+    // are to our goal and each one is picked up by the free defender whose zone (shape spot) is nearest.
+    // A defender keeps the man he already had while that man stays in reach (hysteresis: no swapping of
+    // marks every tick, which made defenders zig-zag). Before, each defender grabbed the nearest attacker
+    // in list order, so the forward in the box was often left free while a defender marked a midfielder.
+    const spot = new Map(defenders.map(o => [o.i, shapeTarget(e, o.p, ballF[ds], ballFY[ds], false, offL[ds])]));
+    const og = ownGoalX(e, ds), free = new Set(defenders.map(o => o.i));
+    const danger = attackers.filter(a => !taken.has(a)).sort((a, c) => hyp(a.x - og, a.y - CY) - hyp(c.x - og, c.y - CY));
+    for (const a of danger) {
+      const deep = fx(e, ds, a.x) < 0.36; // in our defensive third every runner is picked up
+      let best = -1, bd = deep ? 12.5 : 9.5;
+      const aF = fx(e, ds, a.x);
+      for (const i of free) {
+        const p = e.players[i], st = spot.get(i);
+        // distance from the defender's zone, measured half from his spot and half from where he is now
+        let d = hyp(a.x - (st.x + p.x) / 2, a.y - (st.y + p.y) / 2);
+        // a man in our third is picked up by a defender who is goal-side of him, not by a midfielder
+        // he has already run past (that one could only chase him from behind)
+        const behind = fx(e, ds, p.x) > aF + 0.02;
+        if (deep && behind) d += 5;
+        if (p.mk === a.id && !(deep && behind)) d -= 3;
+        if (d < bd) { bd = d; best = i; }
+      }
+      if (best >= 0) { free.delete(best); taken.add(a); marks.set(best, a); }
     }
+    for (const o of defenders) o.p.mk = marks.get(o.i)?.id ?? null;
   }
 
+  const carrierPres = carrier && !e.restart ? pressureOn(e, carrier) : 1;
+  // V17: the two midfielders closest to the carrier are his supporting options (see the off-ball code)
+  const supporters = new Set();
+  if (carrier && !e.restart) e.players.map((p, i) => ({ p, i, d: hyp(p.x - carrier.x, p.y - carrier.y) }))
+    .filter(o => o.p.s === carrier.s && !o.p.off && o.p !== carrier && o.p.pos === 'M' && o.p.role !== 'WB' && o.d < 36)
+    .sort((a, c) => a.d - c.d).slice(0, 2).forEach(o => supporters.add(o.i));
   e.players.forEach((p, i) => {
     if (p.off) { p.vx = p.vy = 0; return; }
     if (p.cd > 0) p.cd--; if (p.tk > 0) p.tk--; if (p.run > 0) p.run--;
@@ -1906,38 +2068,119 @@ function tick(e, m) {
       let urg = 0.62 + (tt.i === 'Alta' ? 0.08 : tt.i === 'Baixa' ? -0.07 : 0);
       // transition: after losing the ball, players caught upfield recover at different speeds
       if (!inPoss && fx(e, p.s, p.x) > ballF[p.s]) urg += tt.m === 'Defender' ? 0.25 : tt.m === 'Atacar' ? -0.08 : 0.1;
+      let deepMark = false; // V17: marking a man in our defensive third: never slowed to a jog below
       if (!inPoss && marks.has(i)) {
         const a = marks.get(i), gx = ownGoalX(e, p.s), dx = gx - a.x, dy = CY - a.y, d = hyp(dx, dy) || 1;
-        const mx = a.x + dx / d * 2.1, my = a.y + dy / d * 2.1;
-        const tight = p.manMark ? 0.84 : clamp(1 - Math.abs(fx(e, p.s, a.x) - fx(e, p.s, b.x)) * 1.6 + (tt.m === 'Defender' ? 0.15 : 0), 0.25, 0.92);
+        // V17: inside our defensive third a runner near the ball is marked tightly (goal-side, ~1.3 m);
+        // further up the pitch the marking stays loose/zonal as before.
+        // (with the ball more than 30 m away the man is only shadowed, ~60%, at a jog)
+        const near = hyp(b.x - a.x, b.y - a.y) < 30, deep = !p.manMark && fx(e, p.s, a.x) < 0.33, gs = deep ? (near ? 1.3 : 1.6) : 2.1;
+        let mx = a.x + dx / d * gs, my = a.y + dy / d * gs;
+        let tight = p.manMark ? 0.84 : clamp(1 - Math.abs(fx(e, p.s, a.x) - fx(e, p.s, b.x)) * 1.6 + (tt.m === 'Defender' ? 0.15 : 0), 0.25, 0.92);
+        if (deep) { tight = Math.max(tight, near ? 0.93 : 0.6); deepMark = near; }
+        // V17: a zonal defender does not follow a man deep into midfield and break the back line: he
+        // steps out at most ~6 m in front of the line (the midfield screen picks the man up there).
+        // With the ball far away (> 25 m) he does not drop off either: the line holds (within ~2-3 m) and
+        // the man behind it is left offside / to the keeper.
+        if (p.pos === 'D' && !p.manMark) {
+          const lf = fx(e, p.s, st.x), far = hyp(b.x - p.x, b.y - p.y) > 25;
+          mx = wx(e, p.s, clamp(fx(e, p.s, mx), far ? lf - 0.02 : 0, lf + (far ? 0.03 : 0.055)));
+        }
         st = { x: st.x * (1 - tight) + mx * tight, y: st.y * (1 - tight) + my * tight }; urg = Math.max(urg, 0.85);
       }
+      let overlap = false; // V17: an overlapping full-back (or a forward retaking the last line) is not slowed to a jog below
       if (inPoss && carrier) {
+        const cF = fx(e, p.s, carrier.x);
         // forward runs in behind
         const runP = (tt.m === 'Atacar' ? 0.022 : tt.m === 'Defender' ? 0.007 : 0.014) * (p.ins?.run > 0 ? 2.2 : p.ins?.run < 0 ? 0 : 1) * (tt.pass === 'Direto' ? 1.25 : 1);
         const runner = !p.ins?.stay && (p.ins?.run > 0 || p.pos === 'A' || (tt.m !== 'Defender' && (p.role === 'W' || p.role === 'AM')) || (tt.m === 'Atacar' && (p.role === 'WB' || p.role === 'FB' || p.role === 'CM')));
-        if (p.run === 0 && runner && ballF[p.s] > 0.4 && rnd(e) < runP) {
+        // V17: runs are timed on the last defender: the runner starts from an onside position, and only
+        // when the carrier is facing play with a moment on the ball (not under heavy pressure) and is not
+        // the keeper, so the run can actually be found instead of drifting offside.
+        if (p.run === 0 && runner && ballF[p.s] > 0.4 && carrier.pos !== 'G' && fx(e, p.s, p.x) <= offL[p.s] + 0.005 && carrierPres < 0.75 && rnd(e) < runP) {
           p.run = 14 + Math.floor(rnd(e) * 8);
           p.rx = wx(e, p.s, clamp(offL[p.s] + 0.07, 0, 0.93)); p.ry = clamp(p.y + (CY - p.y) * 0.25 + (rnd(e) - 0.5) * 8, 4, H - 4);
         }
         if (p.run > 0) { st = { x: p.rx, y: p.ry }; urg = 1; }
+        else {
+          // V17: a centre-forward more than 6 m short of the last defender gets back up onto his shoulder
+          // at a steady run (not a walk) to stretch the opposing line again.
+          if (p.role === 'ST' && !p.ins?.stay && cF > 0.3 && offL[p.s] - fx(e, p.s, p.x) > 0.06) overlap = true;
+          // V17: full-back overlap: when the wide player on his side has the ball in the opponents' half,
+          // the full-back / wing-back goes round the outside of him (unless told to stay or the team is
+          // defending). The full-back on the far side stays back and tucks in to keep the balance.
+          const wide = carrier.role === 'W' || carrier.role === 'WM' || carrier.role === 'WB' || Math.abs(carrier.y - CY) > 20;
+          const sameSide = (p.y - CY) * (carrier.y - CY) > 0;
+          if ((p.role === 'FB' || p.role === 'WB') && wide && carrier.pos !== 'D' && !p.ins?.stay && tt.m !== 'Defender' && cF > 0.5 && p.en > 0.55) {
+            if (sameSide) {
+              const tF = Math.min(cF + 0.06, offL[p.s] - 0.01), edge = carrier.y < CY ? 3.5 : H - 3.5;
+              st = { x: wx(e, p.s, Math.max(tF, fx(e, p.s, st.x))), y: Math.abs(carrier.y - CY) > 27 ? lerpN(carrier.y, CY, 0.25) : edge };
+              urg = Math.max(urg, 0.85); overlap = true;
+            } else st = { x: st.x, y: lerpN(st.y, CY, 0.3) };
+          }
+          // V17: the ball-side full-back pushing up to support (target well ahead of him) runs near the play
+          if ((p.role === 'FB' || p.role === 'WB') && !overlap && fx(e, p.s, st.x) - fx(e, p.s, p.x) > 0.1 && cF > 0.55 && (p.y - CY) * (carrier.y - CY) > 0) urg = Math.max(urg, 0.62);
+          // V17: support play: the two midfielders nearest the ball come to ~12-14 m of the carrier
+          // (instead of ~20 m), keeping their side of the pitch, so the carrier always has a short option.
+          const dc0 = hyp(st.x - carrier.x, st.y - carrier.y);
+          if (supporters.has(i) && dc0 > 13 && dc0 < 36) {
+            const k = 0.7, tgt = 12 / dc0;
+            st = { x: lerpN(st.x, carrier.x + (st.x - carrier.x) * tgt, k), y: lerpN(st.y, carrier.y + (st.y - carrier.y) * tgt, k) };
+          }
+          // V17: passing angles: a team-mate within passing range whose line to the carrier is blocked by
+          // an opponent slides 3.5 m sideways to the side that opens the lane (and keeps that side for a
+          // while instead of flipping every tick).
+          const dl = hyp(st.x - carrier.x, st.y - carrier.y);
+          if (dl > 5 && dl < 30) {
+            const ux = (st.x - carrier.x) / dl, uy = (st.y - carrier.y) / dl;
+            const c0 = laneClear(e, carrier, st.x, st.y);
+            if (c0 < 2 || p.ls) {
+              // the two candidate spots, 3.5 m either side of the line to the carrier
+              const xa = st.x + uy * 3.5, ya = clamp(st.y - ux * 3.5, 1, H - 1), xb = st.x - uy * 3.5, yb = clamp(st.y + ux * 3.5, 1, H - 1);
+              const va = laneClear(e, carrier, xa, ya) + (p.ls === -1 ? 0.8 : 0), vb = laneClear(e, carrier, xb, yb) + (p.ls === 1 ? 0.8 : 0);
+              const sg = va > vb ? -1 : 1, bv = Math.max(va, vb);
+              if (bv > c0 + 0.5 || (p.ls && sg === p.ls && c0 < 3)) { st = sg < 0 ? { x: xa, y: ya } : { x: xb, y: yb }; p.ls = sg; } else p.ls = 0;
+            }
+          } else p.ls = 0;
+        }
         // make space: avoid standing on top of the carrier
         const dc = hyp(p.x - carrier.x, p.y - carrier.y);
         if (dc < 7) { st = { x: st.x + (p.x - carrier.x) * 0.8, y: st.y + (p.y - carrier.y) * 0.8 }; }
       }
-      if (!inPoss && hyp(p.x - b.x, p.y - b.y) < 12) urg = 0.95;
+      // V17: near the ball only the men marking someone go flat out; the others close the space at a
+      // run (before, every defender within 12 m sprinted: 38% of near-ball time was spent sprinting).
+      if (!inPoss && hyp(p.x - b.x, p.y - b.y) < 12) urg = marks.has(i) ? 0.92 : Math.max(urg, 0.78);
       // V16: far from the ball (and not on a run, not in a transition) players jog or walk into position instead of running
+      // (V17: an overlapping full-back, a forward retaking the line or a man marking in our third keeps a steady run)
       if (!transition && p.run === 0 && !(p.manMark && !inPoss)) {
         const db = hyp(p.x - b.x, p.y - b.y);
-        if (db > 18) urg = Math.min(urg, lerpN(0.62, 0.4, Math.min(1, (db - 18) / 14)));
+        // V17: the back line moves as one unit: a defender far from the ball is slowed less than other
+        // players (that made the far full-back lag a few metres behind when the line stepped up).
+        // (only with the ball in our half: with the ball far upfield the defenders may still jog back)
+        const lineMan = p.pos === 'D' && !inPoss && !marks.has(i) && ballF[p.s] < 0.5;
+        // A defender more than 4 m off the line (e.g. a full-back back from an attack) runs to rejoin it.
+        const awayFromLine = lineMan && hyp(st.x - p.x, st.y - p.y) > 4;
+        if (db > 18) urg = Math.min(urg, overlap || deepMark ? 0.58 : awayFromLine ? 0.58 : lerpN(0.62, lineMan ? 0.5 : 0.4, Math.min(1, (db - 18) / 14)));
       }
+      // V17: after losing the ball the players far from it recover at a strong run, not a flat sprint
+      // (only those near the ball or behind it need to sprint back).
+      if (transition && !inPoss && p.run === 0 && hyp(p.x - b.x, p.y - b.y) > 30) urg = Math.min(urg, p.pos === 'A' ? 0.62 : 0.74);
       // the opposing keeper has the ball: get out of his box and let him play it
       if (!inPoss && carrier && carrier.pos === 'G' && inOwnBox(e, carrier)) {
         const gx = ownGoalX(e, carrier.s), out = gx > W / 2 ? -1 : 1;
         if (Math.abs(st.x - gx) < BOX_D + 3 && Math.abs(st.y - CY) < BOX_HALF + 2) st = { x: gx + out * (BOX_D + 3), y: st.y };
         urg = Math.max(urg, 0.7);
       }
-      moveTo(e, p, st.x, st.y, urg);
+      // V17: smooth movement. The positional target is low-pass filtered (~0.4 s near the ball, ~1 s far
+      // from it) so that small target changes (ball rolling, marks/lane updates) do not make a player
+      // zig-zag or stop-start. Runs in behind, marking a moving man (no lag allowed there) and big target
+      // jumps (> 12 m, e.g. a new phase of play) are followed directly.
+      if (!inPoss) p.ls = 0;
+      if (p.run > 0 || (!inPoss && marks.has(i)) || p.gt !== e.tick - 1 || hyp(st.x - p.gx, st.y - p.gy) > 12) { p.gx = st.x; p.gy = st.y; }
+      else { const db = hyp(p.x - b.x, p.y - b.y), k = transition || db < 15 || (p.pos === 'D' && !inPoss) ? 0.25 : db > 28 ? 0.1 : 0.17; p.gx += (st.x - p.gx) * k; p.gy += (st.y - p.gy) * k; }
+      p.gt = e.tick;
+      // far from the play there is no need for explosive starts/stops: gentler acceleration (5 m/s²)
+      moveTo(e, p, p.gx, p.gy, urg, !transition && p.run === 0 && !overlap && !(p.pos === 'D' && !inPoss) && hyp(p.x - b.x, p.y - b.y) > 25 ? 5 : 8);
     }
   });
 
@@ -1988,7 +2231,13 @@ function tick(e, m) {
   // ---------- ball physics
   if (b.own >= 0) {
     const p = e.players[b.own], sp = hyp(p.vx, p.vy) || 1;
+    // FIX (goal not given): a player on the ball (mostly a keeper backing off after a catch) could carry it over a
+    // goal line between the posts, into the net on screen, with nothing happening. Keep a carrier in front of the line there.
+    if (Math.abs(p.y - CY) < GOAL_HALF + 1) p.x = clamp(p.x, 0.6, W - 0.6);
     b.x = p.x + p.vx / sp * 0.55; b.y = p.y + p.vy / sp * 0.55; b.z = 0; b.vx = p.vx; b.vy = p.vy;
+    // FIX: the "carried over a line" check below only ran on the tick the ball was won, so a player could keep
+    // dribbling behind the goal line (and shoot from there along the net). Check it on every carrying tick too.
+    if (!e.restart && !e.shot) carriedOut(e);
   } else if (!e.restart) {
     const bx0 = b.x, by0 = b.y;
     b.x += b.vx * DT; b.y += b.vy * DT;
@@ -2002,11 +2251,15 @@ function tick(e, m) {
     if (e.flight) e.flight.t++;
     if (e.flight && e.flight.kind === 'cross' && e.flight.t >= e.flight.T - 2) aerialDuel(e);
     if (e.shot) resolveShot(e);
-    else {
+    else if (!e.restart) { // V17: the aerial duel may already have put the ball out (corner): then nobody plays it
       // control / interception
       let best = -1, bd = 1e9;
+      // FIX (goal not given): a ball that has already crossed a goal line is out of play (a goal between the posts):
+      // nobody may control it any more, else a keeper within reach "caught" it behind his line and no goal was given.
+      // V17: the same for a ball over a touchline — it is dead and nobody should be blamed for the restart
+      const overLine = b.x < 0 || b.x > W || b.y < 0 || b.y > H;
       e.players.forEach((p, i) => {
-        if (p.off || (e.flight && e.flight.from === i && e.flight.t < 4)) return;
+        if (overLine || p.off || (e.flight && e.flight.from === i && e.flight.t < 4)) return;
         const d = hyp(p.x - b.x, p.y - b.y), reach = p.pos === 'G' && inOwnBox(e, p) ? 1.6 : 1.05;
         const headH = b.z > 1.0 && b.z < 2.6;
         if (d > reach || b.z > (p.pos === 'G' && inOwnBox(e, p) ? 2.7 : 2.6)) return;
@@ -2044,11 +2297,7 @@ function tick(e, m) {
     // out of play
     if (!e.restart && !e.shot && e.ball.own < 0) checkOut(e);
     else if (!e.restart && !e.shot && e.ball.own >= 0) {
-      // V15: a player running with the ball over a line has taken it out of play
-      const b = e.ball;
-      if (b.y < -0.4 || b.y > H + 0.4 || ((b.x < -0.4 || b.x > W + 0.4) && Math.abs(b.y - CY) > GOAL_HALF)) {
-        const p = e.players[b.own]; b.last = p.s; b.lastP = b.own; b.own = -1; checkOut(e);
-      }
+      carriedOut(e);
     }
   }
 
@@ -2066,6 +2315,13 @@ function tick(e, m) {
   if (tot) { m.possession.home = Math.round(e.ticksPoss[0] / tot * 100); m.possession.away = 100 - m.possession.home; }
 }
 
+// V15: a player running with the ball over a line has taken it out of play
+function carriedOut(e) {
+  const b = e.ball;
+  if (b.y < -0.4 || b.y > H + 0.4 || ((b.x < -0.4 || b.x > W + 0.4) && Math.abs(b.y - CY) > GOAL_HALF)) {
+    const p = e.players[b.own]; b.last = p.s; b.lastP = b.own; b.own = -1; checkOut(e);
+  }
+}
 function inOwnBox(e, p) { return Math.abs(p.x - ownGoalX(e, p.s)) < BOX_D && Math.abs(p.y - CY) < BOX_HALF; }
 
 function checkOut(e) {
@@ -2586,21 +2842,37 @@ const PORT = Number(process.env.PORT || 3210);
 const HOST = process.env.HOST || '127.0.0.1';
 const DATA_FILE = path.resolve(process.env.DATA_FILE || path.join(__dirname, '../data/state.json'));
 const ROOT = path.resolve(__dirname, '../public');
+let ROOT_REAL = ROOT; try { ROOT_REAL = fs.realpathSync ? fs.realpathSync(ROOT) : ROOT; } catch { /* the browser build has no public/ folder */ }
 const empty = () => ({ accounts: [], sessions: [], worlds: [] });
 
 // V15: a save broken by a crash or power cut no longer stops the game: fall back to the backup (or the last temp file)
 const BACKUP = DATA_FILE.replace(/\.json$/, '') + '.bak.json';
+// Security/robustness: a save that is valid JSON but not a game save (null, "x", worlds without clubs...) is treated
+// like a broken file instead of crashing the server at start.
+const isObj = v => !!v && typeof v === 'object' && !Array.isArray(v);
+function validDB(v) {
+  if (!isObj(v)) return false;
+  for (const k of ['accounts', 'sessions', 'worlds']) if (v[k] !== undefined && !Array.isArray(v[k])) return false;
+  return (v.worlds || []).every(w => isObj(w) && Array.isArray(w.members) && Array.isArray(w.clubs) && w.clubs.every(c => isObj(c) && Array.isArray(c.players)));
+}
+let brokenMain = false;   // the main save was unreadable: do not copy it over the good backup on the next save
 function loadDB() {
   let firstErr = null;
   for (const f of [DATA_FILE, BACKUP, DATA_FILE + '.tmp']) {
-    try { const v = JSON.parse(fs.readFileSync(f, 'utf8')); if (f !== DATA_FILE) console.warn(`Gravação principal ilegível: recuperada a partir de ${path.basename(f)}.`); return v; }
-    catch (e) { if (f === DATA_FILE) { if (e.code === 'ENOENT') { if (!fs.existsSync(BACKUP)) return empty(); } else firstErr = e; } }
+    try {
+      const v = JSON.parse(fs.readFileSync(f, 'utf8'));
+      if (!validDB(v)) throw Object.assign(new Error('A gravação não tem o formato esperado.'), { code: 'EBADSHAPE' });
+      if (f !== DATA_FILE) console.warn(`Gravação principal ilegível: recuperada a partir de ${path.basename(f)}.`);
+      return v;
+    } catch (e) {
+      if (f !== DATA_FILE) continue;
+      if (e.code === 'ENOENT') { if (!fs.existsSync(BACKUP)) return empty(); continue; }
+      firstErr = e; brokenMain = true;
+      // keep the broken file aside (never overwrite it) before trying the backup
+      try { fs.copyFileSync(DATA_FILE, DATA_FILE.replace(/\.json$/, '') + '.estragado-' + Date.now() + '.json'); } catch { /* ignore */ }
+    }
   }
-  if (firstErr) {
-    // nothing readable: keep the broken file aside (never overwrite it) and start clean
-    try { fs.copyFileSync(DATA_FILE, DATA_FILE.replace(/\.json$/, '') + '.estragado-' + Date.now() + '.json'); } catch { /* ignore */ }
-    console.error('Não foi possível ler a gravação; foi guardada uma cópia e o jogo começa vazio.', firstErr.message);
-  }
+  if (firstErr) console.error('Não foi possível ler a gravação; foi guardada uma cópia e o jogo começa vazio.', firstErr.message);
   return empty();
 }
 let db = loadDB();
@@ -2628,51 +2900,86 @@ function save() {
   fs.mkdirSync(path.dirname(DATA_FILE), { recursive: true });
   const temp = DATA_FILE + '.tmp', text = JSON.stringify(db);
   // write the whole file and flush it to the disk before it replaces the old one
-  if (fs.openSync && fs.fsyncSync) { const fd = fs.openSync(temp, 'w'); try { fs.writeSync(fd, text, null, 'utf8'); fs.fsyncSync(fd); } finally { fs.closeSync(fd); } }
+  if (fs.openSync && fs.fsyncSync) { const fd = fs.openSync(temp, 'w', 0o600); try { fs.writeSync(fd, text, null, 'utf8'); fs.fsyncSync(fd); } finally { fs.closeSync(fd); } }
   else fs.writeFileSync(temp, text, 'utf8');
   // a backup copy every few minutes (the previous good save)
-  if (Date.now() - lastBackup > 180000 && fs.existsSync(DATA_FILE)) { try { fs.copyFileSync(DATA_FILE, BACKUP); lastBackup = Date.now(); } catch { /* ignore */ } }
+  if (!brokenMain && Date.now() - lastBackup > 180000 && fs.existsSync(DATA_FILE)) { try { fs.copyFileSync(DATA_FILE, BACKUP); lastBackup = Date.now(); } catch { /* ignore */ } }
   // Windows: an antivirus holding the file makes the rename fail for a moment; try again
   for (let k = 0; ; k++) {
-    try { fs.renameSync(temp, DATA_FILE); break; }
+    try { fs.renameSync(temp, DATA_FILE); brokenMain = false; break; }
     catch (e) { if (k >= 4 || !['EPERM', 'EBUSY', 'EACCES'].includes(e.code)) throw e; const until = Date.now() + 40 * (k + 1); while (Date.now() < until) { /* short wait */ } }
   }
 }
 function send(res, code, data, headers = {}) { if (res.writableEnded) return; res.writeHead(code, { 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store', 'X-Content-Type-Options': 'nosniff', ...headers }); res.end(JSON.stringify(data)); }
 const fail = (code, message) => { const e = new Error(message); e.code = code; throw e; };
-const cookieToken = req => (req.headers.cookie || '').split(';').map(x => x.trim()).find(x => x.startsWith('sid='))?.slice(4);
+const cookieToken = req => { const v = String(req.headers.cookie || '').split(';').map(x => x.trim()).find(x => x.startsWith('sid='))?.slice(4); return v && /^[A-Za-z0-9_-]{1,128}$/.test(v) ? v : undefined; };
+// Security: the save file keeps only a SHA-256 of each session token, so a leaked state.json / backup does not hand
+// out live sessions. (The in-browser build has no createHash: there the token never leaves the page anyway.)
+// Sessions written by older versions (plain token) still work until they expire.
+const tokenKey = t => crypto.createHash ? 'h:' + crypto.createHash('sha256').update(String(t)).digest('hex') : String(t);
+const SESSION_MS = 30 * 86400 * 1000;
+function findSession(token) {
+  if (!token) return null;
+  const key = tokenKey(token), now = Date.now();
+  return db.sessions.find(s => s.expires > now && (s.token === key || (s.token === token && !String(s.token).startsWith('h:')))) || null;
+}
 function requireUser(req) {
-  const token = cookieToken(req);
-  const session = db.sessions.find(s => s.token === token && s.expires > Date.now());
+  const session = findSession(cookieToken(req));
   if (!session) fail(401, 'Inicia sessão para continuar.');
   const user = db.accounts.find(u => u.id === session.userId);
   if (!user) fail(401, 'Sessão inválida.');
   return user;
 }
 const pubAccount = user => ({ id: user.id, name: user.name, local: !!user.local });
-function createSession(user, res) {
-  const token = crypto.randomBytes(32).toString('hex');
-  db.sessions.push({ token, userId: user.id, expires: Date.now() + 30 * 86400 * 1000 });
-  db.sessions = db.sessions.filter(s => s.expires > Date.now()).slice(-10000);
-  const secure = process.env.SECURE_COOKIE === '1' ? '; Secure' : '';
-  res.setHeader('Set-Cookie', `sid=${token}; HttpOnly; SameSite=Lax; Path=/; Max-Age=2592000${secure}`);
+// Secure cookies when the page is served over HTTPS: SECURE_COOKIE=1, or a local tunnel/proxy (Cloudflare) saying so.
+const viaHttps = req => process.env.SECURE_COOKIE === '1' || (isLoopback(req) && (/^https$/i.test(String(req.headers['x-forwarded-proto'] || '')) || /"scheme":"https"/.test(String(req.headers['cf-visitor'] || ''))));
+const cookieFlags = req => `HttpOnly; SameSite=Lax; Path=/${viaHttps(req) ? '; Secure' : ''}`;
+function createSession(user, res, req) {
+  const token = crypto.randomBytes(32).toString('hex'), now = Date.now();
+  // a fresh token on every login (no session fixation); at most 10 open sessions per account
+  const mine = db.sessions.filter(s => s.userId === user.id && s.expires > now);
+  const drop = new Set(mine.slice(0, Math.max(0, mine.length - 9)));
+  db.sessions = db.sessions.filter(s => s.expires > now && !drop.has(s));
+  db.sessions.push({ token: tokenKey(token), userId: user.id, expires: now + SESSION_MS });
+  db.sessions = db.sessions.slice(-10000);
+  res.setHeader('Set-Cookie', `sid=${token}; ${cookieFlags(req)}; Max-Age=${SESSION_MS / 1000}`);
 }
+// Security: JSON bodies — 64 KB at most (413 before reading when Content-Length says so), UTF-8 safe, objects only,
+// and keys that could reach an object's prototype (__proto__, constructor, prototype) are dropped at any depth.
+const MAX_BODY = 65536;
+const BAD_KEYS = new Set(['__proto__', 'constructor', 'prototype']);
 function readJSON(req) {
   return new Promise((resolve, reject) => {
-    let buf = '', size = 0;
-    req.on('data', x => { size += x.length; if (size > 65536) { reject(Object.assign(new Error('Pedido demasiado grande.'), { code: 413 })); req.destroy(); return; } buf += x; });
-    req.on('end', () => { let v; try { v = JSON.parse(buf || '{}'); } catch { return reject(Object.assign(new Error('JSON inválido.'), { code: 400 })); } if (!v || typeof v !== 'object' || Array.isArray(v)) return reject(Object.assign(new Error('Pedido inválido.'), { code: 400 })); resolve(v); });
-    req.on('error', reject);
+    const tooBig = () => Object.assign(new Error('Pedido demasiado grande.'), { code: 413 });
+    if (Number(req.headers['content-length'] || 0) > MAX_BODY) { reject(tooBig()); return; }
+    const chunks = []; let size = 0, done = false;
+    req.on('data', x => { if (done) return; size += x.length; if (size > MAX_BODY) { done = true; reject(tooBig()); return; } chunks.push(x); });
+    req.on('end', () => {
+      if (done) return; done = true;
+      const text = chunks.every(c => typeof c === 'string') ? chunks.join('') : Buffer.concat(chunks.map(c => typeof c === 'string' ? Buffer.from(c) : c)).toString('utf8');
+      let v; try { v = JSON.parse(text || '{}', (k, val) => BAD_KEYS.has(k) ? undefined : val); } catch { return reject(Object.assign(new Error('JSON inválido.'), { code: 400 })); }
+      if (!v || typeof v !== 'object' || Array.isArray(v)) return reject(Object.assign(new Error('Pedido inválido.'), { code: 400 }));
+      resolve(v);
+    });
+    req.on('error', e => { if (!done) { done = true; reject(e); } });
   });
 }
 function clientEvent(wid, revision) { const set = streams.get(wid); if (!set) return; for (const res of [...set]) { if (res.destroyed) { set.delete(res); continue; } res.write(`event: update\ndata: ${JSON.stringify({ revision, when: Date.now() })}\n\n`); } }
 function lobbyEvent() { for (const res of [...lobbyStreams]) { if (res.destroyed) { lobbyStreams.delete(res); continue; } res.write(`event: update\ndata: ${JSON.stringify({ when: Date.now() })}\n\n`); } }
+// Security: live-update streams are capped (per session and in total) so nobody can hold thousands of sockets open.
+const streamCount = new Map(); let streamTotal = 0;
+const MAX_STREAMS_PER_SESSION = 6, MAX_STREAMS = 2000;
 function attachStream(req, res, set, rev) {
+  const owner = 's:' + (cookieToken(req) || clientIp(req));
+  if (streamTotal >= MAX_STREAMS || (streamCount.get(owner) || 0) >= MAX_STREAMS_PER_SESSION) fail(429, 'Demasiadas ligações abertas. Fecha outros separadores do jogo.');
+  streamCount.set(owner, (streamCount.get(owner) || 0) + 1); streamTotal++;
+  let closed = false;
+  const release = () => { if (closed) return; closed = true; streamTotal--; const n = (streamCount.get(owner) || 1) - 1; if (n > 0) streamCount.set(owner, n); else streamCount.delete(owner); };
   res.writeHead(200, { 'Content-Type': 'text/event-stream', 'Cache-Control': 'no-store, no-transform', Connection: 'keep-alive', 'X-Accel-Buffering': 'no' });
   res.write(`retry: 2500\nevent: connected\ndata: ${JSON.stringify({ revision: rev ?? null })}\n\n`);
   set.add(res);
   const heartbeat = setInterval(() => { if (!res.destroyed) res.write(': heartbeat\n\n'); }, 15000);
-  req.on('close', () => { clearInterval(heartbeat); set.delete(res); });
+  req.on('close', () => { clearInterval(heartbeat); set.delete(res); release(); });
 }
 function commit(w) { if (w) w.revision = (Number(w.revision) || 0) + 1; save(); if (w) clientEvent(w.id, w.revision); lobbyEvent(); }
 const capacityOf = w => w.type === 'local' ? 8 : w.startingDivision === '4' ? 8 : 32;
@@ -2681,13 +2988,26 @@ function worldSummary(w, user) {
   if (!mine && w.type !== 'public') return null;
   return { id: w.id, name: w.name, country: w.country, type: w.type, season: w.season, round: w.round, startingDivision: w.startingDivision, mode: w.mode, players: w.members.length, ready: w.members.filter(x => x.ready).length, capacity: capacityOf(w), mine, quick: !!w.quick, stage: w.stage, host: w.hostId === user.id, createdAt: w.createdAt };
 }
-const sameOrigin = req => { const o = req.headers.origin; if (!o) return true; try { return new URL(o).host === req.headers.host; } catch { return false; } };
+// Security (CSRF): state-changing requests must come from this site. Origin (or, without it, Referer) must match the
+// Host; browsers that send Sec-Fetch-Site must not say cross-site; and a body must be JSON (a cross-site HTML form
+// can only send form/text bodies). The session cookie is also SameSite=Lax.
+const sameHost = (v, req) => { try { return new URL(v).host === req.headers.host; } catch { return false; } };
+function sameOrigin(req) {
+  const site = req.headers['sec-fetch-site'];
+  if (site && !['same-origin', 'none'].includes(site)) return false;
+  if (req.headers.origin) return sameHost(req.headers.origin, req);
+  if (req.headers.referer) return sameHost(req.headers.referer, req);
+  return true;
+}
+const jsonBody = req => { const ct = req.headers['content-type']; return !ct || /^application\/json\s*(;|$)/i.test(String(ct)); };
 
 // "Um jogador" sem conta: só para quem abre o jogo no próprio PC (http://localhost). Pedidos que chegam por um
 // túnel (Cloudflare) ou proxy trazem cabeçalhos de reencaminhamento e outro Host, e nunca entram como convidado.
+function isLoopback(req) { const addr = req.socket?.remoteAddress || ''; return addr === '127.0.0.1' || addr === '::1' || addr === '::ffff:127.0.0.1'; }
+// behind the Cloudflare tunnel every visitor arrives from 127.0.0.1: use the visitor address the tunnel passes on
+const clientIp = req => isLoopback(req) && req.headers['cf-connecting-ip'] ? String(req.headers['cf-connecting-ip']).slice(0, 64) : String(req.socket?.remoteAddress || '?');
 function isLocalRequest(req) {
-  const addr = req.socket.remoteAddress || '';
-  const loop = addr === '127.0.0.1' || addr === '::1' || addr === '::ffff:127.0.0.1';
+  const loop = isLoopback(req);
   const host = String(req.headers.host || '').replace(/:\d+$/, '');
   const forwarded = ['x-forwarded-for', 'cf-connecting-ip', 'x-real-ip', 'forwarded', 'cf-ray'].some(h => req.headers[h]);
   return loop && ['localhost', '127.0.0.1', '[::1]'].includes(host) && !forwarded && process.env.NO_LOCAL_GUEST !== '1';
@@ -2698,24 +3018,34 @@ function isLocalRequest(req) {
 const TOKEN_FILE = path.join(path.dirname(DATA_FILE), 'local-token.txt');
 let LOCAL_TOKEN;
 try { LOCAL_TOKEN = fs.readFileSync(TOKEN_FILE, 'utf8').trim(); } catch { /* first run */ }
-if (!LOCAL_TOKEN || LOCAL_TOKEN.length < 20) { LOCAL_TOKEN = crypto.randomBytes(18).toString('hex'); fs.mkdirSync(path.dirname(TOKEN_FILE), { recursive: true }); fs.writeFileSync(TOKEN_FILE, LOCAL_TOKEN); }
+if (!LOCAL_TOKEN || LOCAL_TOKEN.length < 20) { LOCAL_TOKEN = crypto.randomBytes(18).toString('hex'); fs.mkdirSync(path.dirname(TOKEN_FILE), { recursive: true }); fs.writeFileSync(TOKEN_FILE, LOCAL_TOKEN, { mode: 0o600 }); }
 const WEB_MODE = process.env.WEB_MODE === '1'; // the browser-only build (GitHub Pages): the "server" runs inside the page
 const tokenOk = t => WEB_MODE || typeof t === 'string' && t.length === LOCAL_TOKEN.length && crypto.timingSafeEqual(Buffer.from(t), Buffer.from(LOCAL_TOKEN));
 
 // Each logged-in browser has its own limit: a Cloudflare tunnel proxies every friend via the same local IP.
 const rates = new Map();
-function rateLimit(req) {
-  const auth = req.url?.startsWith('/api/login') || req.url?.startsWith('/api/register');
-  const token = cookieToken(req);
-  // behind the Cloudflare tunnel every visitor arrives from 127.0.0.1: use the visitor address the tunnel passes on
-  const ip = (req.socket.remoteAddress === '127.0.0.1' || req.socket.remoteAddress === '::1') && req.headers['cf-connecting-ip'] ? String(req.headers['cf-connecting-ip']).slice(0, 64) : req.socket.remoteAddress;
-  const key = auth ? 'auth:' + ip : token ? 'session:' + token : 'guest:' + ip;
-  const now = Date.now(), v = rates.get(key) || { at: now, n: 0 };
-  if (now - v.at > 60000) { v.at = now; v.n = 0; }
-  v.n++; rates.set(key, v);
-  if (v.n > (auth ? 12 : 1500)) fail(429, 'Demasiados pedidos. Aguarda um pouco.');
-  if (rates.size > 5000) for (const [k, x] of rates) if (now - x.at > 120000) rates.delete(k);
+/** Fixed-window counter: true while `key` has made at most `max` hits in the last `windowMs`. */
+function hit(key, max, windowMs, count = true) {
+  const now = Date.now(); let v = rates.get(key);
+  if (!v || now - v.at > windowMs) { v = { at: now, n: 0, win: windowMs }; rates.set(key, v); }
+  if (count) v.n++;
+  if (rates.size > 20000) for (const [k, x] of rates) if (now - x.at > (x.win || 60000)) rates.delete(k);
+  return v.n <= max;
 }
+function rateLimit(req) {
+  const p = String(req.url || '');
+  const auth = p.startsWith('/api/login') || p.startsWith('/api/register') || p.startsWith('/api/guest');
+  const ip = clientIp(req), token = cookieToken(req);
+  // Security: only a real session gets its own budget; random cookies fall back to the address (no bypass, no memory flood)
+  const key = auth ? 'auth:' + ip : token && findSession(token) ? 'session:' + tokenKey(token) : 'guest:' + ip;
+  if (!hit(key, auth ? 12 : 1500, 60000)) fail(429, 'Demasiados pedidos. Aguarda um pouco.');
+  if (!auth && !hit('ip:' + ip, 20000, 60000)) fail(429, 'Demasiados pedidos. Aguarda um pouco.');
+}
+// Security: brute force on one account from many addresses — after 10 wrong passwords the name is locked for 15 min.
+const LOGIN_FAILS = 10, LOGIN_LOCK_MS = 15 * 60000;
+const loginKey = name => 'login:' + String(name).normalize('NFKC').toLowerCase().slice(0, 64);
+// a hash computed for unknown names too, so the answer time does not reveal which names exist
+const DUMMY_SALT = crypto.randomBytes(16).toString('hex');
 
 // ---------------------------------------------------------------- acting coach (local worlds: several coaches on one PC)
 /** Devolve o "utilizador" que age neste mundo: a própria conta ou um dos treinadores locais desta conta. */
@@ -2769,13 +3099,16 @@ function drawCareerClubs(w) {
     game.log(w, `Sorteio: ${mm.localName || 'o treinador'} vai treinar o ${t.name}.`);
   }
 }
-const cleanName = (raw, min = 3, max = 24) => { const name = String(raw || '').trim().replace(/\s+/g, ' '); if (name.length < min || name.length > max || !/^[-\p{L}\p{N}_ .']+$/u.test(name)) fail(400, `Nome: ${min} a ${max} letras, números ou espaços.`); return name; };
+const cleanName = (raw, min = 3, max = 24) => { const name = String(raw || '').normalize('NFKC').trim().replace(/\s+/g, ' '); if (name.length < min || name.length > max || !/^[-\p{L}\p{N}_ .']+$/u.test(name)) fail(400, `Nome: ${min} a ${max} letras, números ou espaços.`); return name; };
 
 const WORLD_ROUTES = 'stream|revision|live-frames|live-frame|club|tactics|ready|staff|training|offers|respond|loan-buy|live-continue|live-sub|live-tactics|live-skip|captain|physio|listing|career|auction|clause|academy|youth|scout|stadium|sponsor|contract|chat|highlights|quick|options|coach-add|coach-remove|delete|free-agent|release|rename-club';
 
 async function api(req, res, url) {
   rateLimit(req);
-  if (req.method !== 'GET' && !sameOrigin(req)) fail(403, 'Origem não permitida.');
+  if (req.method !== 'GET' && req.method !== 'HEAD') {
+    if (!sameOrigin(req)) fail(403, 'Origem não permitida.');
+    if (!jsonBody(req)) fail(415, 'Os pedidos têm de ser enviados em JSON.');
+  }
   const p = url.pathname;
   if (p === '/api/config' && req.method === 'GET') return send(res, 200, { version: VERSION, localGuest: isLocalRequest(req), web: WEB_MODE, speedRange: [0.5, 6] });
   if (p === '/api/me' && req.method === 'GET') { let me = null; try { me = pubAccount(requireUser(req)); } catch { /* not signed in */ } return send(res, 200, { user: me }); }
@@ -2785,27 +3118,36 @@ async function api(req, res, url) {
     if (!tokenOk(gb?.token)) fail(403, 'Para jogar sem conta abre o jogo pelo INICIAR_WINDOWS.bat (ou pelo endereço que aparece na janela do servidor).');
     let u = db.accounts.find(x => x.local);
     if (!u) { u = { id: game.id(), name: 'Jogador local', local: true, salt: '', hash: '' }; db.accounts.push(u); }
-    createSession(u, res); commit(); return send(res, 200, { user: pubAccount(u) });
+    createSession(u, res, req); commit(); return send(res, 200, { user: pubAccount(u) });
   }
   if (p === '/api/register' && req.method === 'POST') {
     const body = await readJSON(req), name = cleanName(body.name);
-    const password = String(body.password || '');
+    const password = typeof body.password === 'string' ? body.password : '';
     if (password.length < 8 || password.length > 128) fail(400, 'Palavra-passe: pelo menos 8 caracteres (máximo 128).');
-    if (db.accounts.some(x => x.name.toLowerCase() === name.toLowerCase())) fail(409, 'Nome já registado.');
+    if (db.accounts.some(x => x.name.normalize('NFKC').toLowerCase() === name.toLowerCase())) fail(409, 'Nome já registado.');
+    // Security: account creation is limited per address (20 a day) and in total
+    if (!hit('register:' + clientIp(req), 20, 86400000)) fail(429, 'Demasiadas contas criadas a partir deste endereço. Tenta amanhã.');
+    if (db.accounts.length >= 20000) fail(409, 'Limite de contas atingido nesta instalação.');
     const salt = crypto.randomBytes(16).toString('hex'), hash = crypto.scryptSync(password, salt, 64).toString('hex'), u = { id: game.id(), name, salt, hash };
-    db.accounts.push(u); createSession(u, res); commit(); return send(res, 201, { user: pubAccount(u) });
+    db.accounts.push(u); createSession(u, res, req); commit(); return send(res, 201, { user: pubAccount(u) });
   }
   if (p === '/api/login' && req.method === 'POST') {
-    const body = await readJSON(req), name = String(body.name || ''), password = String(body.password || '');
-    const u = db.accounts.find(x => !x.local && x.name.toLowerCase() === name.toLowerCase());
-    if (!u) fail(401, 'Credenciais incorretas.');
-    const attempt = crypto.scryptSync(password, u.salt, 64);
-    if (!crypto.timingSafeEqual(attempt, Buffer.from(u.hash, 'hex'))) fail(401, 'Credenciais incorretas.');
-    createSession(u, res); commit(); return send(res, 200, { user: pubAccount(u) });
+    const body = await readJSON(req);
+    const name = typeof body.name === 'string' ? body.name.normalize('NFKC').trim().replace(/\s+/g, ' ').slice(0, 64) : '';
+    const password = typeof body.password === 'string' ? body.password.slice(0, 1024) : '';
+    const lock = loginKey(name);
+    if (!hit(lock, LOGIN_FAILS - 1, LOGIN_LOCK_MS, false)) fail(429, 'Demasiadas tentativas falhadas para esta conta. Tenta daqui a 15 minutos.');
+    const u = db.accounts.find(x => !x.local && x.salt && x.name.normalize('NFKC').toLowerCase() === name.toLowerCase());
+    const stored = u ? Buffer.from(u.hash, 'hex') : null;
+    const attempt = crypto.scryptSync(password, u ? u.salt : DUMMY_SALT, 64);
+    const good = !!u && password.length <= 128 && stored.length === attempt.length && crypto.timingSafeEqual(attempt, stored);
+    if (!good) { hit(lock, LOGIN_FAILS, LOGIN_LOCK_MS); fail(401, 'Credenciais incorretas.'); }
+    rates.delete(lock);
+    createSession(u, res, req); commit(); return send(res, 200, { user: pubAccount(u) });
   }
   if (p === '/api/logout' && req.method === 'POST') {
-    const token = cookieToken(req); db.sessions = db.sessions.filter(s => s.token !== token);
-    res.setHeader('Set-Cookie', 'sid=; HttpOnly; SameSite=Lax; Path=/; Max-Age=0'); commit(); return send(res, 200, { ok: true });
+    const s = findSession(cookieToken(req)); if (s) db.sessions = db.sessions.filter(x => x !== s);
+    res.setHeader('Set-Cookie', `sid=; ${cookieFlags(req)}; Max-Age=0`); commit(); return send(res, 200, { ok: true });
   }
   const account = requireUser(req);
   if (p === '/api/worlds' && req.method === 'GET') return send(res, 200, { worlds: db.worlds.map(w => worldSummary(w, account)).filter(Boolean) });
@@ -2815,6 +3157,8 @@ async function api(req, res, url) {
     const b = await readJSON(req);
     if (!b || typeof b !== 'object') fail(400, 'Pedido inválido.');
     if (db.worlds.length >= 150) fail(409, 'Limite de mundos atingido nesta instalação.');
+    // Security: creating a world builds 32 squads and the fixtures: at most 20 per account per hour
+    if (!hit('create-world:' + account.id, 20, 3600000)) fail(429, 'Criaste demasiados mundos seguidos. Aguarda um pouco.');
     if (!account.local && db.worlds.filter(x => x.hostId === account.id).length >= 6) fail(409, 'Já tens 6 mundos criados. Apaga um antes de criar outro.');
     const type = ['public', 'private', 'local'].includes(b.type) ? b.type : 'private';
     if (account.local && type !== 'local') fail(403, 'Para jogar online cria uma conta (o jogador local só joga no modo um jogador).');
@@ -2894,7 +3238,7 @@ async function api(req, res, url) {
     if (!isHost) fail(403, 'Só o criador do mundo pode mudar os nomes dos clubes.');
     if (w.stage === 'live') fail(409, 'Espera pelo fim da jornada.');
     const t = game.club(w, String(b.clubId || '')); if (!t) fail(404, 'Clube inválido.');
-    const name = String(b.name ?? '').replace(/[<>]/g, '').replace(/\s+/g, ' ').trim();
+    const name = game.cleanText(b.name, 60).replace(/[<>]/g, '').trim();
     if (!name) { t.name = t.baseName || t.name; return ok(); }   // empty: back to the original made-up name
     if (name.length < 2 || name.length > 26) fail(400, 'O nome tem de ter entre 2 e 26 letras.');
     if (w.clubs.some(c => c !== t && c.name.toLowerCase() === name.toLowerCase())) fail(409, 'Já há um clube com esse nome.');
@@ -2973,7 +3317,7 @@ async function api(req, res, url) {
   if (act === 'tactics') {
     const { team } = requirePlanning(w, u);
     const form = String(b.formation || team.formation);
-    if (!game.FORMATIONS[form]) fail(400, 'Formação inválida.');
+    if (!game.own(game.FORMATIONS, form)) fail(400, 'Formação inválida.');
     if (!['Defender', 'Normal', 'Atacar'].includes(b.mentality)) fail(400, 'Comportamento inválido.');
     if (!['Baixa', 'Normal', 'Alta'].includes(b.intensity)) fail(400, 'Intensidade inválida.');
     const previous = team.formation; team.formation = form;
@@ -3051,7 +3395,7 @@ async function api(req, res, url) {
   if (act === 'free-agent') { const { team } = requirePlanning(w, u); const r = guard(() => transfers.signFree(w, team, String(b.playerId || ''), b.wage)); return ok({ result: r }); }
   if (act === 'loan-buy') {
     const { team } = requirePlanning(w, u);
-    const l = w.loans.find(x => x.id === b.loanId && x.borrowerId === team.id);
+    const l = w.loans.find(x => x.id === String(b.loanId || '') && x.borrowerId === team.id);
     if (!l || !l.option) fail(404, 'Opção de compra inexistente.');
     const seller = game.club(w, l.ownerId), pl = team.players.find(x => x.id === l.playerId);
     if (!pl) fail(404, 'Jogador indisponível.');
@@ -3092,35 +3436,62 @@ const CSP = "default-src 'self'; img-src 'self' data: blob:; style-src 'self' 'u
 function serveFile(req, res, url) {
   let rel; try { rel = decodeURIComponent(url.pathname); } catch { rel = '/__invalid__'; }
   if (rel === '/' || rel === '/index.html') rel = '/index.html';
-  if (!/^\/[a-zA-Z0-9_\-./]+$/.test(rel) || rel.includes('..')) { res.writeHead(404); res.end('Not found'); return; }
+  // Security: only plain names (no "..", no hidden ".files", no NUL or backslashes) under public/, and the real path
+  // (after symlinks) must still be inside public/
+  if (!/^\/[a-zA-Z0-9_\-./]+$/.test(rel) || rel.includes('..') || rel.includes('//') || /\/\./.test(rel)) { res.writeHead(404, { 'Content-Type': 'text/plain; charset=utf-8' }); res.end('Not found'); return; }
   const file = path.join(ROOT, rel);
   const ext = path.extname(file).toLowerCase();
-  if (!file.startsWith(ROOT + path.sep) || !MIME[ext] || !fs.existsSync(file) || !fs.statSync(file).isFile()) {
+  const inside = f => { try { const real = fs.realpathSync(f); return real === ROOT_REAL || real.startsWith(ROOT_REAL + path.sep); } catch { return false; } };
+  if (!file.startsWith(ROOT + path.sep) || !Object.hasOwn(MIME, ext) || !fs.existsSync(file) || !fs.statSync(file).isFile() || !inside(file)) {
     // a single-page app: unknown screens open the game
     if (!ext) { res.writeHead(302, { Location: '/' }); res.end(); return; }
-    res.writeHead(404); res.end('Not found'); return;
+    res.writeHead(404, { 'Content-Type': 'text/plain; charset=utf-8' }); res.end('Not found'); return;
   }
   const immutable = rel.startsWith('/vendor/') || rel.startsWith('/assets/');
   const headers = { 'Content-Type': MIME[ext], 'X-Content-Type-Options': 'nosniff', 'Cache-Control': immutable ? 'public, max-age=604800' : 'no-cache' };
   if (ext === '.html') headers['Content-Security-Policy'] = CSP;
+  headers.Vary = 'Accept-Encoding';
   const gz = file + '.gz';
   // the compressed copy is only used while it is at least as new as the file itself (an old .gz once served an old player model)
-  if ((ext === '.glb' || (ext === '.json' && rel.startsWith('/assets/'))) && fs.existsSync(gz) && fs.statSync(gz).mtimeMs >= fs.statSync(file).mtimeMs && /\bgzip\b/.test(req.headers['accept-encoding'] || '')) { headers['Content-Encoding'] = 'gzip'; res.writeHead(200, headers); fs.createReadStream(gz).pipe(res); return; }
+  if ((ext === '.glb' || (ext === '.json' && rel.startsWith('/assets/'))) && fs.existsSync(gz) && inside(gz) && fs.statSync(gz).mtimeMs >= fs.statSync(file).mtimeMs && /\bgzip\b/.test(req.headers['accept-encoding'] || '')) { headers['Content-Encoding'] = 'gzip'; res.writeHead(200, headers); fs.createReadStream(gz).pipe(res); return; }
   res.writeHead(200, headers); fs.createReadStream(file).pipe(res);
 }
 
+// Security headers on every response (the page's own CSP is added to HTML files in serveFile).
+const API_CSP = "default-src 'none'; frame-ancestors 'none'; base-uri 'none'";
+function securityHeaders(req, res, isApi) {
+  res.setHeader('X-Content-Type-Options', 'nosniff');
+  res.setHeader('X-Frame-Options', 'DENY');
+  res.setHeader('Referrer-Policy', 'same-origin');
+  res.setHeader('Permissions-Policy', 'camera=(), microphone=(), geolocation=(), payment=(), usb=(), interest-cohort=()');
+  res.setHeader('Cross-Origin-Opener-Policy', 'same-origin');
+  res.setHeader('Cross-Origin-Resource-Policy', 'same-origin');
+  if (isApi) res.setHeader('Content-Security-Policy', API_CSP);
+  if (viaHttps(req)) res.setHeader('Strict-Transport-Security', 'max-age=15552000');
+}
 const server = http.createServer(async (req, res) => {
   try {
-    const url = new URL(req.url, `http://${req.headers.host || 'localhost'}`);
-    if (url.pathname.startsWith('/api/')) await api(req, res, url);
+    // a fixed base: the Host header is never used to build URLs
+    const url = new URL(String(req.url || '/'), 'http://localhost');
+    const isApi = url.pathname.startsWith('/api/');
+    securityHeaders(req, res, isApi);
+    if (isApi) await api(req, res, url);
     else if (req.method === 'GET' || req.method === 'HEAD') serveFile(req, res, url);
     else fail(405, 'Método não permitido.');
   } catch (err) {
-    if (!res.headersSent) send(res, err.code && Number.isInteger(err.code) ? err.code : 500, { error: err.message || 'Erro interno.' });
+    const known = Number.isInteger(err.code) && err.code >= 400 && err.code < 600;
+    // Security: unexpected errors never send their message (paths, stack details) to the client
+    if (!res.headersSent) send(res, known ? err.code : 500, { error: known ? err.message : 'Erro interno.' }, known && err.code === 413 ? { Connection: 'close' } : {});
     else if (!res.writableEnded) res.end();
-    if (!Number.isInteger(err.code)) console.error(err);
+    if (!known) console.error(err);
   }
 });
+// Security: slow clients (slowloris) cannot keep a request half-sent forever. Open live streams are responses and
+// are not affected. (In the browser build `server` is a plain object and these lines do nothing.)
+server.headersTimeout = 20000;
+server.requestTimeout = 30000;
+server.keepAliveTimeout = 5000;
+server.maxHeadersCount = 100;
 
 let lastSave = 0;
 // The match engine advances every 100 ms (each match moves according to the wall clock and the world speed).
@@ -3630,7 +4001,7 @@ function clauseOf(w, c, p) {
 }
 function setClause(w, t, playerId, level) {
   const p = t.players.find(x => x.id === playerId); if (!p) throw Error('Jogador inválido.');
-  if (!CLAUSE[level]) throw Error('Nível de cláusula inválido.');
+  if (!core.own(CLAUSE, level)) throw Error('Nível de cláusula inválido.');
   // work from the wage the player earns now (it may have grown since signing), not an old base
   const base = p.wage / (CLAUSE[p.clauseLevel || 'Normal']?.wage || 1);
   p.baseWage = Math.round(base);
@@ -4004,7 +4375,7 @@ function afterRound(w, results) {
 
 // ---------------------------------------------------------------- chat
 function chat(w, user, text) {
-  const t = String(text || '').replace(/\s+/g, ' ').trim().slice(0, 300);
+  const t = core.cleanText(text, 300);
   if (!t) throw Error('Escreve uma mensagem.');
   w.chat ||= [];
   const last = w.chat.find(x => x.userId === user.id);
@@ -4070,10 +4441,11 @@ const OPTIONS = {
   when: ['losing', 'drawing', 'winning']
 };
 const pick = (v, list, def) => list.includes(v) ? v : def;
+const plain = v => v && typeof v === 'object' && !Array.isArray(v) ? v : {};
 
 /** Validates and stores team instructions, player instructions, set-piece takers and plan B. */
 function setAdvanced(t, body) {
-  const x = body.tactics || {};
+  const x = plain(body.tactics);
   const ids = new Set(t.players.map(p => p.id));
   const setp = {};
   for (const k of ['corner', 'fk', 'pen']) if (x.setp?.[k]) { if (!ids.has(x.setp[k])) throw Error('Marcador de bolas paradas inválido.'); setp[k] = x.setp[k]; }
@@ -4131,8 +4503,8 @@ function setSlots(t, slots, formations) {
     const tmp = { players: t.players };
     setAdvanced(tmp, { tactics: sl.tactics || {}, instructions: sl.instructions || {}, planB: sl.planB || null });
     return {
-      name: String(sl.name || `Tática ${i + 1}`).slice(0, 20),
-      formation: formations[sl.formation] ? sl.formation : t.formation,
+      name: require('./core').cleanText(sl.name, 20) || `Tática ${i + 1}`,
+      formation: typeof sl.formation === 'string' && Object.hasOwn(formations, sl.formation) ? sl.formation : t.formation,
       mentality: pick(sl.mentality, OPTIONS.mentality, 'Normal'), intensity: pick(sl.intensity, OPTIONS.intensity, 'Normal'),
       tactics: tmp.tactics, instructions: tmp.instructions, planB: tmp.planB
     };

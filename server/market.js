@@ -14,7 +14,7 @@ function clauseOf(w, c, p) {
 }
 function setClause(w, t, playerId, level) {
   const p = t.players.find(x => x.id === playerId); if (!p) throw Error('Jogador inválido.');
-  if (!CLAUSE[level]) throw Error('Nível de cláusula inválido.');
+  if (!core.own(CLAUSE, level)) throw Error('Nível de cláusula inválido.');
   // work from the wage the player earns now (it may have grown since signing), not an old base
   const base = p.wage / (CLAUSE[p.clauseLevel || 'Normal']?.wage || 1);
   p.baseWage = Math.round(base);
