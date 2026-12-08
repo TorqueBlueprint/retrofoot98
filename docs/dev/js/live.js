@@ -269,7 +269,8 @@ function squadBarHTML(m) {
     const g = ev.filter(e => e.type === 'goal' && e.scorerId === p.id).length, a = ev.filter(e => e.type === 'goal' && e.assistId === p.id).length;
     const yc = ev.some(e => e.type === 'card' && e.playerId === p.id), red = off.has(p.id) || ev.some(e => e.type === 'red' && e.playerId === p.id);
     const icons = `${'<i class="sb-goal" title="Golo"></i>'.repeat(g)}${a ? `<i class="sb-ast" title="Assistência">A${a > 1 ? a : ''}</i>` : ''}${yc && !red ? '<i class="card-y" title="Amarelo"></i>' : ''}${red ? '<i class="card-r" title="Vermelho"></i>' : ''}`;
-    const nm = p.name.split(' ').slice(-1)[0], n = numOf(p.id);
+    const sur = p.name.split(' ').at(-1), clash = t.players.some(q => q.id !== p.id && q.name.split(' ').at(-1) === sur);
+    const nm = clash ? `${p.name[0]}. ${sur}` : sur, n = numOf(p.id);
     const cls = r >= 80 ? 'top' : r >= 70 ? 'good' : r < 60 ? 'bad' : '';
     const tag = canSub && !red ? `button type="button" data-act="sb-pick" data-id="${p.id}"` : 'div';
     return `<${tag} class="sb-p ${red ? 'gone' : ''} ${pick?.id === p.id ? 'sel' : ''}" title="${esc(p.name)} · condição ${cond}% · nota ${(r / 10).toFixed(1)}${canSub ? ' · toca para substituir' : ''}">${posChip(p)}<span class="sb-nm">${n ? `<b>${n}</b> ` : ''}${esc(nm)}</span><span class="sb-ic">${icons}</span><span class="cbar ${lvl}"><i style="width:${Math.max(0, Math.min(100, cond))}%"></i></span><span class="sb-rt ${cls}">${(r / 10).toFixed(1)}</span></${tag.split(' ')[0]}>`;

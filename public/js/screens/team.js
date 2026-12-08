@@ -28,6 +28,13 @@ function lineupIssue(t, d) {
   for (const [i, pos] of ['G', 'D', 'M', 'A'].entries()) { const n = ps.filter(p => p?.pos === pos).length; if (n !== counts[i]) return `A formação ${d.formation} pede ${counts[i]} ${POS[pos].toLowerCase()}${counts[i] === 1 ? '' : 's'} e tens ${n}.`; }
   return null;
 }
+// V16: short name for boards and chips — the surname, plus the first initial when another player of the club has the same surname
+// (two "Coelho" on the pitch looked like the same player twice)
+function shortNm(p) {
+  const t = myClub(), parts = p.name.split(' '), sur = parts.at(-1);
+  const clash = t && t.players.some(q => q.id !== p.id && q.name.split(' ').at(-1) === sur);
+  return clash && parts.length > 1 ? `${parts[0][0]}. ${sur}` : sur;
+}
 // V16: the tactic grid — players only stand on these spots (no free movement), like in the FM tactic screen
 const GRID_X = [14, 32, 50, 68, 86], GRID_Y = [72, 60, 49, 38, 22];
 const GRID = GRID_Y.flatMap(y => GRID_X.map(x => ({ x, y })));
@@ -177,7 +184,7 @@ function arrowBoardHTML(t, d, lock) {
     const [ax, ay] = arrowOf(ins[p.id]); if (!ax && !ay) return '';
     return `<line x1="${x}" y1="${y}" x2="${x + ax}" y2="${y + ay}" class="${selId === p.id ? 'sel' : ''}" marker-end="url(#arrHead)"/>`;
   }).join('');
-  const dots = spots.map(({ p, x, y, moved }) => `<button class="dot ${p.pos} ${selId === p.id ? 'sel' : ''} ${moved ? 'moved' : ''}" style="left:${x}%;top:${y}%" ${p.pos === 'G' || lock ? 'disabled' : ''} data-arrow-id="${p.id}" data-x="${x}" data-y="${y}" title="${esc(p.name)} · ${zoneName(p, x, y)}"><i>${p.skill}</i><span>${esc(p.name.split(' ').slice(-1)[0])}</span></button>`).join('');
+  const dots = spots.map(({ p, x, y, moved }) => `<button class="dot ${p.pos} ${selId === p.id ? 'sel' : ''} ${moved ? 'moved' : ''}" style="left:${x}%;top:${y}%" ${p.pos === 'G' || lock ? 'disabled' : ''} data-arrow-id="${p.id}" data-x="${x}" data-y="${y}" title="${esc(p.name)} · ${zoneName(p, x, y)}"><i>${p.skill}</i><span>${esc(shortNm(p))}</span></button>`).join('');
   const sp = spots.find(q => q.p.id === selId);
   const taken = g => spots.some(q => q.p.pos !== 'G' && Math.abs(q.x - g.x) < 3 && Math.abs(q.y - g.y) < 3);
   const balls = sp && sp.p.pos !== 'G' && !lock ? GRID.filter(g => !taken(g)).map(g => `<button class="slot-ball" data-slot-x="${g.x}" data-slot-y="${g.y}" style="left:${g.x}%;top:${g.y}%" title="Pôr ${esc(sp.p.name)} aqui"></button>`).join('') : '';
@@ -375,7 +382,7 @@ function elevenListHTML(t, sq, lock) {
     return `<div class="xi-row ${sq.sel === p.id ? 'sel' : ''}"><span class="xi-slot pos-${p.pos}">${slotLabel(p, x, y)}</span><select class="xi-pick" data-change="xi-pick" data-id="${p.id}" aria-label="Jogador para ${slotLabel(p, x, y)}" ${lock ? 'disabled' : ''}>${opts}</select><button class="xi-role" data-act="role-open" data-id="${p.id}" ${lock ? 'disabled' : ''} title="Escolher a função">${role.n} ▾</button>${starsHTML(roleStars(t, p, role, p.pos))}<span class="cbar ${lvl}" title="Condição ${cond}%"><i style="width:${Math.max(0, Math.min(100, cond))}%"></i></span><b class="xi-sk" title="Força">${p.skill}</b>${tag}</div>`;
   }).join('');
   const bench = sortSquad(t.players.filter(p => !sq.lineup.includes(p.id) && !p.loanOut));
-  const chips = bench.map(p => `<button class="bench-chip ${sq.sel === p.id ? 'sel' : ''}" data-act="pick" data-id="${p.id}" ${lock ? 'disabled' : ''} title="${esc(p.name)} · força ${p.skill} · condição ${p.fitness ?? 100}%">${posChip(p)}<span>${esc(p.name.split(' ').slice(-1)[0])}</span><b>${p.skill}</b>${p.injury > 0 ? '<i class="inj">+</i>' : ''}</button>`).join('');
+  const chips = bench.map(p => `<button class="bench-chip ${sq.sel === p.id ? 'sel' : ''}" data-act="pick" data-id="${p.id}" ${lock ? 'disabled' : ''} title="${esc(p.name)} · força ${p.skill} · condição ${p.fitness ?? 100}%">${posChip(p)}<span>${esc(shortNm(p))}</span><b>${p.skill}</b>${p.injury > 0 ? '<i class="inj">+</i>' : ''}</button>`).join('');
   return `<div class="xi-list">${rows}</div><h4 class="xi-h">Suplentes e restantes <span class="muted">· toca num e depois num titular para trocar</span></h4><div class="bench-chips">${chips}</div>`;
 }
 changes['xi-pick'] = el => {
@@ -398,7 +405,7 @@ function phaseBoardHTML(t, sq, d) {
     const att = { x: clampP(sp.x + ax, 5, 95), y: clampP(sp.y + ay, 5, 90) };
     return { ...sp, def, att, moves: Math.hypot(att.x - def.x, att.y - def.y) > 2 };
   });
-  const dot = (p, pos, ghost) => `<button class="dot ${p.pos} ${ghost ? 'ghost' : ''} ${sq.sel === p.id ? 'sel' : ''} ${(p.fitness ?? 100) < 80 ? 'tired' : ''}" style="left:${pos.x}%;top:${pos.y}%" ${ghost ? 'tabindex="-1" aria-hidden="true"' : `data-act="pick" data-id="${p.id}"`} title="${esc(p.name)} · força ${p.skill}"><i>${p.skill}</i><span>${esc(p.name.split(' ').slice(-1)[0])}</span></button>`;
+  const dot = (p, pos, ghost) => `<button class="dot ${p.pos} ${ghost ? 'ghost' : ''} ${sq.sel === p.id ? 'sel' : ''} ${(p.fitness ?? 100) < 80 ? 'tired' : ''}" style="left:${pos.x}%;top:${pos.y}%" ${ghost ? 'tabindex="-1" aria-hidden="true"' : `data-act="pick" data-id="${p.id}"`} title="${esc(p.name)} · força ${p.skill}"><i>${p.skill}</i><span>${esc(shortNm(p))}</span></button>`;
   let lines = '', dots = '';
   if (phase === 'ambos') {
     lines = pts.filter(q => q.moves).map(q => `<line x1="${q.def.x}" y1="${q.def.y}" x2="${q.att.x}" y2="${q.att.y}" marker-end="url(#phHead)"/>`).join('');
