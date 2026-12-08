@@ -19,7 +19,9 @@ function setAdvanced(t, body) {
   for (const k of ['corner', 'fk', 'pen']) if (x.setp?.[k]) { if (!ids.has(x.setp[k])) throw Error('Marcador de bolas paradas inválido.'); setp[k] = x.setp[k]; }
   t.tactics = {
     line: pick(x.line, OPTIONS.line, 'Normal'), trap: !!x.trap, tempo: pick(x.tempo, OPTIONS.tempo, 'Normal'),
-    width: pick(x.width, OPTIONS.width, 'Normal'), pass: pick(x.pass, OPTIONS.pass, 'Misto'), cornerCB: !!x.cornerCB, setp
+    width: pick(x.width, OPTIONS.width, 'Normal'), pass: pick(x.pass, OPTIONS.pass, 'Misto'), cornerCB: !!x.cornerCB, setp,
+    // V16: which ready-made tactic was picked on the board (only a label for the screen)
+    preset: pick(x.preset, ['base', 'laterais', 'alas', 'pressao', 'contra', 'meio', 'custom'], undefined)
   };
   if (body.instructions && typeof body.instructions === 'object') {
     const ins = {};

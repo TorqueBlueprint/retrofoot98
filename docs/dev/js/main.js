@@ -398,7 +398,11 @@ changes.speedx = el => {
 };
 document.addEventListener('change', e => { const el = e.target.closest('[data-change]'); if (el) changes[el.dataset.change]?.(el, e); });
 document.getElementById('modalClose').addEventListener('click', () => closeModal());
-document.getElementById('modal').addEventListener('click', e => { if (e.target.id === 'modal') closeModal(); });
+// a click on the dark background closes the window, but only if the press also started there:
+// selecting text inside a field and releasing the mouse outside must not close it (V16)
+let modalDownOnBackdrop = false;
+document.getElementById('modal').addEventListener('pointerdown', e => { modalDownOnBackdrop = e.target.id === 'modal'; });
+document.getElementById('modal').addEventListener('click', e => { if (e.target.id === 'modal' && modalDownOnBackdrop) closeModal(); modalDownOnBackdrop = false; });
 document.addEventListener('keydown', e => {
   if (e.key === 'Escape') closeModal();
   // keep Tab inside an open window

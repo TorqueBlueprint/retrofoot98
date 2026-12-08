@@ -190,7 +190,7 @@ function arrowBoardHTML(t, d, lock) {
       <p class="muted">${has ? arrowText(ax, ay) : 'Toca numa bola verde para o mudar de sítio. Arrasta a bolinha amarela para onde ele vai quando a equipa tem a bola (fica sempre presa a um ponto da grelha).'}</p>
       ${lock ? '' : `<div class="row">${has ? '<button class="btn small ghost" data-act="arrow-clear">Apagar seta</button>' : ''}${sp.moved ? '<button class="btn small ghost" data-act="board-reset-one">Voltar à posição da formação</button>' : ''}</div>`}`;
   }
-  const presets = `<label class="field"><span>Táticas prontas</span><select data-change="board-preset" ${lock ? 'disabled' : ''}><option value="">Escolher…</option>${PRESETS.map(([k, l]) => `<option value="${k}">${l}</option>`).join('')}</select></label>`;
+  const presets = `<label class="field"><span>Táticas prontas</span><select data-change="board-preset" ${lock ? 'disabled' : ''}><option value="">${d.tactics?.preset ? 'Personalizada' : 'Escolher…'}</option>${PRESETS.map(([k, l]) => `<option value="${k}" ${d.tactics?.preset === k ? 'selected' : ''}>${l}</option>`).join('')}</select></label>`;
   return `<div class="arrow-wrap"><div class="pitch-board arrow-board" id="arrowBoard" role="group" aria-label="Posições e movimentos dos jogadores"><div class="box top"></div><div class="box bottom"></div><div class="circle"></div>
     <svg class="arrows" viewBox="0 0 100 100" preserveAspectRatio="none" aria-hidden="true"><defs><marker id="arrHead" viewBox="0 0 10 10" refX="7" refY="5" markerWidth="5" markerHeight="5" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z"/></marker></defs>${lines}<line id="arrowPreview" x1="0" y1="0" x2="0" y2="0" marker-end="url(#arrHead)" style="display:none"/></svg>
     ${balls}${dots}${knob}</div><div class="arrow-pad">${presets}${info}${spots.some(q => q.moved) && !lock ? '<button class="btn small ghost" data-act="board-reset-all">Repor todas as posições e setas</button>' : ''}</div></div>`;
@@ -200,12 +200,12 @@ function arrowText(ax, ay) {
   const l = ax > 4 ? (ax > 20 ? 'abre muito para a direita' : 'vai para a direita') : ax < -4 ? (ax < -20 ? 'abre muito para a esquerda' : 'vai para a esquerda') : '';
   return 'Com bola: ' + ([f, l].filter(Boolean).join(' e ') || 'fica quase no mesmo sítio') + '.';
 }
-function redrawArrows() {
-  tacDraft().dirty = true; dirtyTag();
+function redrawArrows(keepPreset) {
+  const d0 = tacDraft(); d0.dirty = true; if (!keepPreset && d0.tactics?.preset) d0.tactics.preset = 'custom'; dirtyTag();
   const box = document.getElementById('arrowBoard')?.parentElement; if (!box) return;
   const t = myClub(); box.outerHTML = arrowBoardHTML(t, tacDraft(), locked());
 }
-changes['board-preset'] = el => { if (!el.value) return; applyPreset(el.value); const l = PRESETS.find(x => x[0] === el.value)?.[1]; redrawArrows(); toast(`${l}: aplicada. Ajusta à vontade e carrega em Guardar tática.`); };
+changes['board-preset'] = el => { if (!el.value) return; applyPreset(el.value); (tacDraft().tactics ||= {}).preset = el.value; const l = PRESETS.find(x => x[0] === el.value)?.[1]; redrawArrows(true); toast(`${l}: aplicada. Ajusta à vontade e carrega em Guardar tática.`); };
 actions['arrow-clear'] = () => { const d = tacDraft(), v = d.instructions[d.arrowSel]; if (v) { delete v.adx; delete v.ady; delete v.mx; delete v.my; } redrawArrows(); };
 actions['board-reset-one'] = () => { const d = tacDraft(), v = d.instructions[d.arrowSel]; if (v) { delete v.px; delete v.py; } redrawArrows(); };
 actions['board-reset-all'] = () => { applyPreset('base'); redrawArrows(); };
@@ -254,6 +254,7 @@ document.addEventListener('pointerup', () => {
   if (a.kind === 'arrow') { if (a.px !== undefined) setArrow(a.id, a.px, a.py); }
   else {
     d.arrowSel = a.id;
+    if (!a.moved) return redrawArrows(true);   // just picking a player changes nothing
     if (a.moved) {
       const t = myClub(), spots = boardPlayers(t, d).filter(q => q.p.pos !== 'G');
       const g = nearestSlot(a.nx, a.ny), other = g && spots.find(q => q.p.id !== a.id && Math.abs(q.x - g.x) < 3 && Math.abs(q.y - g.y) < 3);
