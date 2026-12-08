@@ -1,8 +1,8 @@
 /* RetroFoot '98 V14 · jogo ao vivo.
  * O servidor simula; aqui mostra-se o jogo em 3D (ou 2D), o relato sincronizado com a imagem, as estatísticas,
  * os comandos do treinador (tática, substituições, intervalo) e os resultados dos outros jogos. */
-import { S, esc, num, speedSlider, actions, changes, on, emit, myClub, club, clubName, crest, matchKits, shortName, run, post, toast, isLocal, standingsOf, ext, posChip } from './core.js?v=mxe11yit';
-import { register, panel, empty } from './screens/registry.js?v=mxe11yit';
+import { S, esc, num, speedSlider, actions, changes, on, emit, myClub, club, clubName, crest, matchKits, shortName, run, post, toast, isLocal, standingsOf, ext, posChip, safeColor } from './core.js?v=mxe2vuds';
+import { register, panel, empty } from './screens/registry.js?v=mxe2vuds';
 
 const L = window.__rfLive = { view: null, kind: null, matchId: null, since: 0, timer: null, inflight: false, shownTick: 0, shownClock: 0, shownScore: null, struct: '', evKey: '', pick: null, seen: {}, lastFetch: 0 };
 const ICON = { goal: '⚽', penalty: '⚽', 'penalty-award': '🎯', 'penalty-miss': '✖', card: '🟨', red: '🟥', injury: '✚', sub: '⇄', subwait: '⏳', tactics: '♟', shot: '◎', whistle: '📣', offside: '⚑', play: '·', pass: '·' };
@@ -44,7 +44,7 @@ register('jogo', {
     return `<div class="live">
       <div>
         <div class="stage" id="stage">
-          <div class="scorebug"><span class="kit" style="background:${kits.home[0]}"></span><span>${esc(shortName(home))}</span><span class="score" id="sbScore">${m.hg} – ${m.ag}</span><span>${esc(shortName(away))}</span><span class="kit" style="background:${kits.away[0]}"></span><span class="clock" id="sbClock">${phaseLabel(m)}</span></div>
+          <div class="scorebug"><span class="kit" style="background:${safeColor(kits.home[0])}"></span><span>${esc(shortName(home))}</span><span class="score" id="sbScore">${m.hg} – ${m.ag}</span><span>${esc(shortName(away))}</span><span class="kit" style="background:${safeColor(kits.away[0])}"></span><span class="clock" id="sbClock">${phaseLabel(m)}</span></div>
           <div class="owner-label" id="ownerLabel" hidden></div>
           <div class="caption" id="caption" hidden></div>
           <div class="p-marks" id="pMarks"></div>
@@ -158,7 +158,7 @@ function patchScores(box, withWatch) {
   }
 }
 function statsHTML(m) {
-  const row = (label, a, b, fmt = v => v) => { const t = (+a || 0) + (+b || 0), lp = t ? Math.max(4, Math.round(a / t * 100)) : 50; const k = matchKits(club(m.home), club(m.away)); return `<div class="statrow"><span>${fmt(a || 0)}</span><span class="lbl">${label}</span><span>${fmt(b || 0)}</span><div class="bars"><i style="width:${lp}%;background:${k.home[0]}"></i><i style="width:${100 - lp}%;background:${k.away[0]}"></i></div></div>`; };
+  const row = (label, a, b, fmt = v => v) => { const t = (+a || 0) + (+b || 0), lp = t ? Math.max(4, Math.round(a / t * 100)) : 50; const k = matchKits(club(m.home), club(m.away)); return `<div class="statrow"><span>${fmt(a || 0)}</span><span class="lbl">${label}</span><span>${fmt(b || 0)}</span><div class="bars"><i style="width:${lp}%;background:${safeColor(k.home[0])}"></i><i style="width:${100 - lp}%;background:${safeColor(k.away[0])}"></i></div></div>`; };
   const p = m.possession || {};
   return row('Posse de bola', p.home, p.away, v => v + '%') + row('Remates', m.shots?.home, m.shots?.away) + row('À baliza', m.shotsOnTarget?.home, m.shotsOnTarget?.away) + row('Golos esperados', m.xg?.home, m.xg?.away, v => Number(v).toFixed(2)) + row('Passes certos', m.accuratePasses?.home, m.accuratePasses?.away) + row('Cantos', m.corners?.home, m.corners?.away) + row('Faltas', m.fouls?.home, m.fouls?.away) + row('Foras de jogo', m.offsides?.home, m.offsides?.away);
 }
@@ -337,7 +337,7 @@ async function mount() {
   let made = false;
   if (want === '3d') {
     try {
-      const mod = await import('./stadium3d.js?v=mxe11yit');
+      const mod = await import('./stadium3d.js?v=mxe2vuds');
       if (seq !== mountSeq || document.getElementById('stage') !== stage) return;
       if (mod.webglAvailable()) {
         // V15: the home club's stadium (its level) and a crowd that fits its size and the division

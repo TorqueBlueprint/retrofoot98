@@ -1,7 +1,7 @@
 /* Ecrãs da equipa: plantel e onze (quadro tático), tática fina e treino. */
-import { S, esc, num, money, POS, actions, forms, changes, emit, myClub, ext, locked, posChip, valueOf, run, post, toast, modal, closeModal } from '../core.js?v=mxe11yit';
-import { register, panel, head, tabs, empty } from './registry.js?v=mxe11yit';
-import { playerCell } from './club.js?v=mxe11yit';
+import { S, esc, num, money, POS, actions, forms, changes, emit, myClub, ext, locked, posChip, valueOf, run, post, toast, modal, closeModal } from '../core.js?v=mxe2vuds';
+import { register, panel, head, tabs, empty } from './registry.js?v=mxe2vuds';
+import { playerCell } from './club.js?v=mxe2vuds';
 
 const ORDER = 'GDMA';
 const sortSquad = list => [...list].sort((a, b) => ORDER.indexOf(a.pos) - ORDER.indexOf(b.pos) || b.skill - a.skill);
@@ -574,7 +574,8 @@ register('tatica', {
 });
 actions['tac-undo'] = () => { S.drafts.squad = null; S.drafts.tac = null; S.drafts.slot = null; emit('rerender'); toast('Voltaste à tática guardada.'); };
 changes.tac = el => {
-  const d = tacDraft(); d.dirty = true; const path = el.dataset.key.split('.');
+  const d = tacDraft(); d.dirty = true; const path = String(el.dataset.key || '').split('.');
+  if (path.some(k => k === '__proto__' || k === 'constructor' || k === 'prototype')) return;   // no prototype pollution through data-key
   let o = d; for (const k of path.slice(0, -1)) o = (o[k] ||= {});
   const k = path.at(-1);
   o[k] = el.type === 'checkbox' ? el.checked : el.type === 'number' ? Number(el.value) : el.value;
@@ -582,6 +583,7 @@ changes.tac = el => {
   dirtyTag();
 };
 changes.ins = el => {
+  const BAD = new Set(['__proto__', 'constructor', 'prototype']); if (BAD.has(el.dataset.id) || BAD.has(el.dataset.key)) return;
   const d = tacDraft(); d.dirty = true; const v = (d.instructions[el.dataset.id] ||= {}); const k = el.dataset.key; delete v.role;
   if (k === 'mark' && el.checked && Object.values(d.instructions).filter(x => x.mark).length >= 2) { el.checked = false; return toast('Máximo de 2 marcações homem a homem.'); }
   v[k] = el.type === 'checkbox' ? el.checked : Number(el.value);
