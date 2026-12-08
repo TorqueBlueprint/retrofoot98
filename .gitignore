@@ -1,6 +1,40 @@
-data/state.json
-data/state.json.tmp
-data/state.*.json
-data/highlights/
+# Online/local server state: accounts (password hashes), sessions, saves, backups and the local token.
+# NEVER commit these (the repo is public). Only the two seed files in data/ are part of the game.
+data/*
+!data/seed.json
+!data/nomes-reservados.json
+state*.json
+*.json.tmp
+*.bak.json
+*.estragado-*.json
+local-token.txt
+
+# Dependencies and tool output
 node_modules/
-data/local-token.txt
+npm-debug.log*
+*.log
+coverage/
+
+# Secrets and credentials
+.env
+.env.*
+!.env.example
+*.pem
+*.key
+*.p12
+*.pfx
+id_rsa*
+id_ed25519*
+client_secret*.json
+credentials*.json
+*service-account*.json
+*.secret
+cookies.txt
+
+# Editor / OS / assistant local files
+.DS_Store
+Thumbs.db
+.vscode/
+.idea/
+.claude/settings.local.json
+*.swp
