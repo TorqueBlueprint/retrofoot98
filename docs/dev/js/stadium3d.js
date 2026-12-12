@@ -13,8 +13,8 @@ import { ShaderPass } from '../vendor/three/jsm/postprocessing/ShaderPass.js';
 import { UnrealBloomPass } from '../vendor/three/jsm/postprocessing/UnrealBloomPass.js';
 import { GTAOPass } from '../vendor/three/jsm/postprocessing/GTAOPass.js';
 import { OutputPass } from '../vendor/three/jsm/postprocessing/OutputPass.js';
-import { ROLE_ANIM } from './anim3d/index.js?v=mxkz4cjp';
-import { STADIUMS, levelOf, standFrame, tiers, tierTop, tierZ, isAisle, standTop, standDepth, tvCamera, PITCH } from './stadiums.js?v=mxkz4cjp';
+import { ROLE_ANIM } from './anim3d/index.js?v=mxkzttrk';
+import { STADIUMS, levelOf, standFrame, tiers, tierTop, tierZ, isAisle, standTop, standDepth, tvCamera, PITCH } from './stadiums.js?v=mxkzttrk';
 
 const W = 105, H = 68, IDX0 = 8;
 const GOAL_W = 7.32, GOAL_H = 2.44;
@@ -1397,6 +1397,17 @@ export function createStadium3D(container, opts = {}) {
       act.timeScale = clamp((y.contact - act.time) / remain, 0.45, 3);
     }
   }
+  // V20: a throw-in flies — the engine rolls a short throw along the grass, here it leaves the hands above the head
+  // and drops to the receiver's feet (picture only; the engine's ball is the same on the ground)
+  function throwArc(t, owner) {
+    if (owner >= 0) return null;
+    const a = actAt(t); if (!a || a[A_KIND] !== 'throw' || (a[A_APEX] || 0) >= 5) return null;
+    const dt = (t - actTime(a)) * ENGINE_DT; if (dt < 0) return null;
+    const d = Math.hypot(a[A_X1] - a[A_X0], a[A_Y1] - a[A_Y0]) / 10, v = Math.max(7, (a[10] || 0) / 10);
+    const T = clamp(d / v * 1.1, 0.45, 0.9), h0 = 1.6, vz = (GRAVITY / 2 * T * T - h0) / T;
+    if (dt > T) return null;
+    return Math.max(0, h0 + vz * dt - GRAVITY / 2 * dt * dt);
+  }
   function throwHold(dt) {
     if (!st.hasActs || st.free || st.rp || st.playhead == null) { dropThrow(); return; }
     const rate = Math.max(1, st.hz * (st.slow || 1));
@@ -1538,7 +1549,7 @@ export function createStadium3D(container, opts = {}) {
     const bx = L(2), by = L(3);
     let bz = L(4);
     // V16: a lofted ball follows its parabola between frames (straight lines between 10 Hz samples looked kinked)
-    if (st.hasActs) { const z = arcHeight(st.playhead, bz, owner); if (z != null) bz = z; }
+    if (st.hasActs) { const z = arcHeight(st.playhead, bz, owner) ?? throwArc(st.playhead, owner); if (z != null) bz = z; }
     // ball
     const newPos = tmp.set(toX(bx), 0.11 + Math.max(0, bz), toZ(by));
     if (st.prevBall) { ballV.copy(newPos).sub(st.prevBall).divideScalar(Math.max(dt, 0.001)); }
