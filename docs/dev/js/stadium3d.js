@@ -13,18 +13,18 @@ import { ShaderPass } from '../vendor/three/jsm/postprocessing/ShaderPass.js';
 import { UnrealBloomPass } from '../vendor/three/jsm/postprocessing/UnrealBloomPass.js';
 import { GTAOPass } from '../vendor/three/jsm/postprocessing/GTAOPass.js';
 import { OutputPass } from '../vendor/three/jsm/postprocessing/OutputPass.js';
-import { ROLE_ANIM } from './anim3d/index.js?v=mxl0g0jo';
-import { STADIUMS, levelOf, standFrame, tiers, tierTop, tierZ, isAisle, standTop, standDepth, tvCamera, PITCH } from './stadiums.js?v=mxl0g0jo';
+import { ROLE_ANIM } from './anim3d/index.js?v=mxl18o0y';
+import { STADIUMS, levelOf, standFrame, tiers, tierTop, tierZ, isAisle, standTop, standDepth, tvCamera, PITCH } from './stadiums.js?v=mxl18o0y';
 
 const W = 105, H = 68, IDX0 = 8;
 const GOAL_W = 7.32, GOAL_H = 2.44;
 const clamp = (x, a, b) => Math.max(a, Math.min(b, x));
 const lerp = (a, b, t) => a + (b - a) * t;
 const toX = x => x - W / 2, toZ = y => y - H / 2;
-const ONE_SHOTS = ['Scissor_Kick', 'KneeSlide', 'Penalty_B', 'Receive_Ball', 'Trap_C', 'Header_A', 'Spin', 'GK_Catch4', 'GK_Catch3', 'GK_Catch1', 'GK_Scoop2', 'GK_BodyBlock', 'GK_DropKick2', 'GK_Overhand', 'Cheer', 'FistPump', 'Excited', 'Clapping', 'Defeated', 'Angry', 'Surprised', 'SweepFall', 'Stumble', 'KnockedDown', 'Trip', 'GetUp', 'GK_Dive_Right', 'GK_Dive_Left', 'GK_Block', 'GK_Catch_Stand', 'GK_Catch_Run', 'GK_Scoop', 'Ref_Card', 'Ref_Point', 'Header_Stand', 'Header_Jump', 'Injured_Down', 'Penalty_Kick', 'Slide_Tackle', 'Arguing', 'Tripping', 'Kick_Soccerball', 'Soccer_Header', 'Soccer_Tackle', 'Goalkeeper_Diving_Save', 'Goalkeeper_Catch', 'Victory', 'Disappointed', 'Throw_In', 'Soccer_Pass', 'Strike', 'Fall_Flat', 'GK_Drop_Kick', 'GK_Throw', 'Celebrate_Victory', 'Celebrate_Fist_Pump', 'Strike_Run', 'Run_Turn_180', 'Turn_L90', 'Turn_R90', 'Run_Stop', 'Idle_Sprint', 'Stand_Up', 'Sprint_Turn', 'Walk_Turn_180', 'Walk_Start'];
+const ONE_SHOTS = ['Pass_Run', 'Scissor_Kick', 'KneeSlide', 'Penalty_B', 'Receive_Ball', 'Trap_C', 'Header_A', 'Spin', 'GK_Catch4', 'GK_Catch3', 'GK_Catch1', 'GK_Scoop2', 'GK_BodyBlock', 'GK_DropKick2', 'GK_Overhand', 'Cheer', 'FistPump', 'Excited', 'Clapping', 'Defeated', 'Angry', 'Surprised', 'SweepFall', 'Stumble', 'KnockedDown', 'Trip', 'GetUp', 'GK_Dive_Right', 'GK_Dive_Left', 'GK_Block', 'GK_Catch_Stand', 'GK_Catch_Run', 'GK_Scoop', 'Ref_Card', 'Ref_Point', 'Header_Stand', 'Header_Jump', 'Injured_Down', 'Penalty_Kick', 'Slide_Tackle', 'Arguing', 'Tripping', 'Kick_Soccerball', 'Soccer_Header', 'Soccer_Tackle', 'Goalkeeper_Diving_Save', 'Goalkeeper_Catch', 'Victory', 'Disappointed', 'Throw_In', 'Soccer_Pass', 'Strike', 'Fall_Flat', 'GK_Drop_Kick', 'GK_Throw', 'Celebrate_Victory', 'Celebrate_Fist_Pump', 'Strike_Run', 'Run_Turn_180', 'Turn_L90', 'Turn_R90', 'Run_Stop', 'Idle_Sprint', 'Stand_Up', 'Sprint_Turn', 'Walk_Turn_180', 'Walk_Start'];
 // where the foot (or hand) meets the ball in each clip: the clip starts just before that moment
 // V16: contact moments measured on the animations (fastest foot / highest head / hands furthest out)
-const CONTACT = { Scissor_Kick: 0.8, Soccer_Pass: 0.43, Strike: 0.47, Strike_Run: 0.5, Kick_Soccerball: 0.43, GK_Drop_Kick: 2.1, GK_Throw: 1.6, Penalty_Kick: 0.77, Header_Jump: 1.13, Soccer_Header: 1.13, Header_Stand: 0.5,
+const CONTACT = { Pass_Run: 0.5, Scissor_Kick: 0.8, Soccer_Pass: 0.43, Strike: 0.47, Strike_Run: 0.5, Kick_Soccerball: 0.43, GK_Drop_Kick: 2.1, GK_Throw: 1.6, Penalty_Kick: 0.77, Header_Jump: 1.13, Soccer_Header: 1.13, Header_Stand: 0.5,
   GK_Dive_Right: 0.97, GK_Dive_Left: 0.97, Goalkeeper_Diving_Save: 0.97, GK_Catch_Stand: 0.83, GK_Catch_Run: 1.6, GK_Scoop: 0.87, GK_Block: 1.2, Goalkeeper_Catch: 1.2, Throw_In: 1.5,
   Soccer_Tackle: 0.45, Slide_Tackle: 0.45,
   // new library (anims_v5)
@@ -43,7 +43,7 @@ const FLIGHT_KINDS = new Set(['long', 'cross', 'clear', 'shot', 'header', 'volle
 // contact moments not in CONTACT (estimated, used only when an action schedules the clip)
 const ACT_CONTACT = { Throw_In: 1.25, Soccer_Header: 0.9, Header_Stand: 0.45, Soccer_Tackle: 0.45, Slide_Tackle: 0.4, GK_Catch_Stand: 0.55, GK_Catch_Run: 0.6, GK_Scoop: 0.6, GK_Block: 0.35, Goalkeeper_Catch: 0.6, Goalkeeper_Diving_Save: 0.6 };
 const ENGINE_DT = 0.1, GRAVITY = 9.8;
-const ACTION_CLIPS = new Set(['Scissor_Kick', 'Receive_Ball', 'Trap_C', 'Header_A', 'Spin', 'GK_Catch4', 'GK_Catch3', 'GK_Catch1', 'GK_Scoop2', 'GK_BodyBlock', 'GK_DropKick2', 'GK_Overhand', 'Penalty_B', 'Soccer_Pass', 'Strike', 'Strike_Run', 'Kick_Soccerball', 'Penalty_Kick', 'Throw_In', 'GK_Throw', 'GK_Drop_Kick', 'Header_Jump', 'Header_Stand', 'Soccer_Header',
+const ACTION_CLIPS = new Set(['Pass_Run', 'Scissor_Kick', 'Receive_Ball', 'Trap_C', 'Header_A', 'Spin', 'GK_Catch4', 'GK_Catch3', 'GK_Catch1', 'GK_Scoop2', 'GK_BodyBlock', 'GK_DropKick2', 'GK_Overhand', 'Penalty_B', 'Soccer_Pass', 'Strike', 'Strike_Run', 'Kick_Soccerball', 'Penalty_Kick', 'Throw_In', 'GK_Throw', 'GK_Drop_Kick', 'Header_Jump', 'Header_Stand', 'Soccer_Header',
   'Soccer_Tackle', 'Slide_Tackle', 'GK_Dive_Left', 'GK_Dive_Right', 'Goalkeeper_Diving_Save', 'GK_Block', 'GK_Catch_Stand', 'GK_Catch_Run', 'GK_Scoop', 'Goalkeeper_Catch']);
 
 export function webglAvailable() {
@@ -81,6 +81,8 @@ function loadPlayer() {
       o.geometry.setAttribute('aX', new THREE.BufferAttribute(ax, 1));
     });
     const box = new THREE.Box3().setFromObject(body);
+    // V20: the pass on the run — the running kick, played softer over the run (see oneShot)
+    if (clips.Strike_Run) { const c = clips.Strike_Run.clone(); c.name = 'Pass_Run'; c.uuid = THREE.MathUtils.generateUUID(); clips.Pass_Run = c; }
     return { scene: g.scene, clips, base, scale: 1.8 / (box.max.y - box.min.y) };
   });
   return playerAsset;
@@ -912,13 +914,18 @@ export function createStadium3D(container, opts = {}) {
       fade = Math.min(fade, 0.18);
     }
     const old = p.A[p.cur];
+    if (p.under) { if (p.under !== next && p.under !== old) p.under.fadeOut(fade); p.under = null; }
     if (old) old.crossFadeTo(next, fade, false); else next.fadeIn(fade);
     p.cur = name;
   }
   function oneShot(p, name, dur) {
     if (!p || !p.A[name]) return false;
     if (p.cur === name) { const c = p.A[name]; c.reset(); c.paused = false; c.enabled = true; c.setEffectiveWeight(1); c.play(); }   // V18: same move again (e.g. two kicks in a row)
-    else play(p, name, 0.1);
+    else {
+      const prev = p.A[p.cur], gait = !!GAIT[p.cur];
+      play(p, name, 0.1);
+      if (name === 'Pass_Run' && prev && gait) { prev.stopFading(); prev.setEffectiveWeight(0.42); p.A[name].stopFading(); p.A[name].setEffectiveWeight(0.58); p.under = prev; }   // the run stays underneath: a short swing, not a shot
+    }
     const a = p.A[name]; a.time = Math.max(0, (CONTACT[name] || 0) - 0.1); p.lock = null;
     // quicker moves when the game runs fast (never slower than real time)
     a.timeScale = clamp((st.hz / 10) * (st.slow || 1) * 0.55, 1, 2);
@@ -1190,7 +1197,7 @@ export function createStadium3D(container, opts = {}) {
     const w = t.getEffectiveWeight(); t.setEffectiveWeight(w + (target - w) * Math.min(1, dt * 20));
   }
   // test helper (window.__rfSlide = {}): counts frames where the legs do not match how fast the player moves
-  const OWN_FEET = new Set(['KneeSlide', 'Strike_Run', 'Run_Turn_180', 'Turn_L90', 'Turn_R90', 'Slide_Tackle', 'Run_Stop', 'Idle_Sprint', 'Soccer_Tackle', 'Header_Jump']);
+  const OWN_FEET = new Set(['Pass_Run', 'KneeSlide', 'Strike_Run', 'Run_Turn_180', 'Turn_L90', 'Turn_R90', 'Slide_Tackle', 'Run_Stop', 'Idle_Sprint', 'Soccer_Tackle', 'Header_Jump']);
   function slideCheck(p, speed) {
     const S = window.__rfSlide; S.n = (S.n || 0) + 1; (S.use ||= {})[p.cur] = (S.use[p.cur] || 0) + 1;
     const tb = p.A.Trot_Base ? p.A.Trot_Base.getEffectiveWeight() : 0;
@@ -1330,12 +1337,17 @@ export function createStadium3D(container, opts = {}) {
   // position. The big kicking style (Strike / Strike_Run) stays for shots, crosses, clearances and long balls / switches.
   const STRIKES = new Set(['Strike', 'Strike_Run', 'Kick_Soccerball', 'Scissor_Kick']);
   function passStyle(p, a, clip) {
-    if (!clip || p.gk || !STRIKES.has(clip[0])) return clip;
+    if (!clip || p.gk) return clip;
     const kind = a[A_KIND], rs = a[A_RS] || '';
     if (kind !== 'pass' && kind !== 'through') return clip;
-    if (rs === 'corner' || rs === 'pen') return clip;
+    if (rs === 'corner' || rs === 'pen' || rs === 'throw') return clip;
+    if (!STRIKES.has(clip[0]) && clip[0] !== 'Soccer_Pass') return clip;
     const len = Math.hypot(a[A_X1] - a[A_X0], a[A_Y1] - a[A_Y0]) / 10;
-    if (len > 30) return clip;
+    // V20: on the run the standing side-foot cannot play (it was cancelled at once and the ball left a sprinting player
+    // with no kick at all) — a soft kick in stride instead
+    const running = p.vel.length() / Math.max(0.3, (st.hz / 10) * (st.slow || 1)) > 1.0 && !!p.A.Pass_Run;
+    if (running && len <= 30) return ['Pass_Run', 0.62, 'Strike_Run', 0.6];
+    if (!STRIKES.has(clip[0]) || len > 30) return clip;
     return ['Soccer_Pass', 0.6, 'Kick_Soccerball', 0.45];
   }
   function clipForAct(p, a) { return passStyle(p, a, clipForActRaw(p, a)); }
@@ -1391,7 +1403,13 @@ export function createStadium3D(container, opts = {}) {
     for (const p of st.players) {
       const y = p.sync; if (!y) continue;
       const r = roleOf(p);
-      if (p.cur !== y.name || r === 'G' || r === 'D') { p.sync = null; continue; }     // keeper and defenders time their own
+      if (p.cur !== y.name || r === 'G' || (r === 'D' && y.name !== 'Pass_Run')) { p.sync = null; continue; }     // keeper and defenders time their own
+      // V20: the pass in stride — the body opens towards the pass (up to 70° off the run), it does not stay square to the run
+      if (y.name === 'Pass_Run' && y.dir != null) {
+        const sp = p.vel.length(), run = sp > 0.5 ? Math.atan2(p.vel.x, p.vel.z) : p.yaw;
+        const off = clamp(Math.atan2(Math.sin(y.dir - run), Math.cos(y.dir - run)), -1.22, 1.22), want = run + off;
+        p.yaw += Math.atan2(Math.sin(want - p.yaw), Math.cos(want - p.yaw)) * Math.min(1, 0.2); p.lastYaw = p.yaw; p.holder.rotation.y = p.yaw;
+      }
       const act = p.A[y.name], remain = (y.t - st.playhead) / rate;
       if (remain <= 0.03 || act.time >= y.contact) { if (window.__rfSync) window.__rfSync.push([y.name, +(act.time - y.contact).toFixed(2), +remain.toFixed(2)]); act.timeScale = base; p.sync = null; continue; }
       act.timeScale = clamp((y.contact - act.time) / remain, 0.45, 3);
@@ -1485,7 +1503,7 @@ export function createStadium3D(container, opts = {}) {
       p.A[name].time = Math.max(0, contact - Math.max(0, until) * ts);
       p.busy += Math.max(0, until);
       if (KICK_KINDS.has(a[A_KIND])) p.kickPlanned = a[A_TICK];
-      p.sync = { name, contact, t: actTime(a) };
+      p.sync = { name, contact, t: actTime(a), dir: KICK_KINDS.has(a[A_KIND]) && (a[A_X1] !== a[A_X0] || a[A_Y1] !== a[A_Y0]) ? Math.atan2(a[A_X1] - a[A_X0], a[A_Y1] - a[A_Y0]) : null };
       if (a[A_KIND] === 'save') st.dived.add(a[A_TICK]);                // the moment's own keeper reaction is not needed
       if (window.__rfActs) (window.__rfActs[a[A_KIND] + '>' + name] = (window.__rfActs[a[A_KIND] + '>' + name] || 0) + 1);
     }
