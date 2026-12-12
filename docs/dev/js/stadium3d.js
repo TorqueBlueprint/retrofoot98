@@ -13,8 +13,8 @@ import { ShaderPass } from '../vendor/three/jsm/postprocessing/ShaderPass.js';
 import { UnrealBloomPass } from '../vendor/three/jsm/postprocessing/UnrealBloomPass.js';
 import { GTAOPass } from '../vendor/three/jsm/postprocessing/GTAOPass.js';
 import { OutputPass } from '../vendor/three/jsm/postprocessing/OutputPass.js';
-import { ROLE_ANIM } from './anim3d/index.js?v=mxetmqw8';
-import { STADIUMS, levelOf, standFrame, tiers, tierTop, tierZ, isAisle, standTop, standDepth, tvCamera, PITCH } from './stadiums.js?v=mxetmqw8';
+import { ROLE_ANIM } from './anim3d/index.js?v=mxkyfiq6';
+import { STADIUMS, levelOf, standFrame, tiers, tierTop, tierZ, isAisle, standTop, standDepth, tvCamera, PITCH } from './stadiums.js?v=mxkyfiq6';
 
 const W = 105, H = 68, IDX0 = 8;
 const GOAL_W = 7.32, GOAL_H = 2.44;
@@ -1373,6 +1373,40 @@ export function createStadium3D(container, opts = {}) {
   }
   // starts each action's clip early enough that the contact frame (foot on the ball, gloves on the ball) lands on the
   // action's exact moment; replaces the guesses from possession changes when the server sends actions
+  // V20: throw-in — the ball is in the taker's hands while he winds up (it used to sit at his feet), leaves them at the
+  // release and blends onto the engine's flight in the first moments
+  const _hA = new THREE.Vector3(), _hB = new THREE.Vector3();
+  function handsMid(p) {
+    const Hn = p.hands ||= [p.model.getObjectByName('mixamorig5LeftHand'), p.model.getObjectByName('mixamorig5RightHand')];
+    if (!Hn[0] || !Hn[1]) return null;
+    p.holder.updateMatrixWorld(true);
+    Hn[0].getWorldPosition(_hA); Hn[1].getWorldPosition(_hB);
+    return _hA.add(_hB).multiplyScalar(0.5);
+  }
+  function throwHold(dt) {
+    if (!st.hasActs || st.free || st.playhead == null) { st.thr = null; return; }
+    const rate = Math.max(1, st.hz * (st.slow || 1));
+    let h = st.thr;
+    if (h && (h.t - st.playhead > rate * 4 || !h.p.holder.visible)) h = st.thr = null;   // a jump in the picture
+    if (!h) for (const a of actsBetween(st.playhead, st.playhead + rate * 2.4)) {
+      if (a[A_KIND] !== 'throw' && a[A_RS] !== 'throw') continue;
+      const p = st.players[a[A_P]];
+      if (p && !p.gk && p.holder.visible && (p.cur || '').startsWith('Throw_In') && p.pos.distanceTo(ball.position) < 4) h = st.thr = { p, t: actTime(a), k: 0, off: null };
+      break;
+    }
+    if (!h) return;
+    const hp = handsMid(h.p); if (!hp) { st.thr = null; return; }
+    const until = h.t - st.playhead;
+    if (until > 0) { h.k = Math.min(1, h.k + dt * 5); const k = h.k * h.k * (3 - 2 * h.k); ball.position.lerp(hp, k); }
+    else {
+      h.off ||= hp.clone().sub(ball.position);
+      const k = 1 + until / (rate * 0.3);                                 // 0.3 s to join the flight
+      if (k <= 0) { st.thr = null; return; }
+      ball.position.addScaledVector(h.off, k * k);
+    }
+    blob.position.set(ball.position.x, 0.012, ball.position.z);
+    if (window.__rfThr) window.__rfThr.push([+(until / rate).toFixed(2), +ball.position.y.toFixed(2), h.p.cur, +h.p.A[h.p.cur].time.toFixed(2)]);
+  }
   function planActions() {
     const rate = Math.max(1, st.hz * (st.slow || 1));                 // match ticks per real second right now
     const ts = clamp((st.hz / 10) * (st.slow || 1) * 0.55, 1, 2);
@@ -1550,6 +1584,7 @@ export function createStadium3D(container, opts = {}) {
       opts.onMoment?.(mo);
     }
     for (const p of st.players) p.mixer.update(dt);
+    throwHold(dt);
     stepOfficials(dt);
     // goal celebration
     const hg = a[6], ag = a[7];
