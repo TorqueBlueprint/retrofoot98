@@ -1,7 +1,7 @@
 /* Ecrãs do mercado: procurar jogadores e fazer propostas, negociações, agentes livres, leilões e cláusulas, vender. */
-import { S, esc, num, money, POS, actions, forms, changes, emit, myClub, club, clubName, ext, locked, posChip, skillText, knowDots, stars, valueOf, findPlayer, modal, closeModal, run, post, toast, confirmBox, promptBox, DIV_CAP } from '../core.js?v=mxkzttrk';
-import { register, panel, head, tabs, empty } from './registry.js?v=mxkzttrk';
-import { playerCell } from './club.js?v=mxkzttrk';
+import { S, esc, num, money, POS, actions, forms, changes, emit, myClub, club, clubName, ext, locked, posChip, skillText, knowDots, stars, valueOf, findPlayer, modal, closeModal, run, post, toast, confirmBox, promptBox, DIV_CAP } from '../core.js?v=mxl0g0jo';
+import { register, panel, head, tabs, empty } from './registry.js?v=mxl0g0jo';
+import { playerCell } from './club.js?v=mxl0g0jo';
 
 const F = S.drafts.marketFilter = { q: '', pos: '', min: '', max: '', div: '', sort: 'skill', page: 0, onlyListed: false, fit: true };
 const windowNote = () => { const w = ext().market?.window; return w ? `<div class="notice ${w.open ? 'turf' : 'red'}">${esc(w.text)}</div>` : ''; };

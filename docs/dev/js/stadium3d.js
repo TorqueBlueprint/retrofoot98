@@ -13,8 +13,8 @@ import { ShaderPass } from '../vendor/three/jsm/postprocessing/ShaderPass.js';
 import { UnrealBloomPass } from '../vendor/three/jsm/postprocessing/UnrealBloomPass.js';
 import { GTAOPass } from '../vendor/three/jsm/postprocessing/GTAOPass.js';
 import { OutputPass } from '../vendor/three/jsm/postprocessing/OutputPass.js';
-import { ROLE_ANIM } from './anim3d/index.js?v=mxkzttrk';
-import { STADIUMS, levelOf, standFrame, tiers, tierTop, tierZ, isAisle, standTop, standDepth, tvCamera, PITCH } from './stadiums.js?v=mxkzttrk';
+import { ROLE_ANIM } from './anim3d/index.js?v=mxl0g0jo';
+import { STADIUMS, levelOf, standFrame, tiers, tierTop, tierZ, isAisle, standTop, standDepth, tvCamera, PITCH } from './stadiums.js?v=mxl0g0jo';
 
 const W = 105, H = 68, IDX0 = 8;
 const GOAL_W = 7.32, GOAL_H = 2.44;
@@ -1419,7 +1419,7 @@ export function createStadium3D(container, opts = {}) {
       const p = st.players[a[A_P]];
       if (p && !p.gk && p.holder.visible && (p.cur || '').startsWith('Throw_In') && p.pos.distanceTo(st.prevBall) < 4) {
         if (h && h.p !== p) dropThrow();
-        h = st.thr = { p, t: actTime(a), k: h && h.p === p ? h.k : 0, off: null };
+        h = st.thr = { p, t: actTime(a), k: h && h.p === p ? h.k : 0, off: null, tx: toX(a[A_X1] / 10), tz: toZ(a[A_Y1] / 10), yaw: p.yaw };
       }
       break;
     }
@@ -1441,6 +1441,10 @@ export function createStadium3D(container, opts = {}) {
       const want = eb.z > 0 ? Math.PI : 0, d = Math.atan2(Math.sin(want - p.yaw), Math.cos(want - p.yaw));
       p.yaw += d * Math.min(1, dt * 6); p.holder.rotation.y = p.yaw;
     }
+    if (h.t != null) {                                                   // the throw: he faces where he throws, all the way through
+      const want = Math.atan2(h.tx - h.p.pos.x, h.tz - h.p.pos.z), d = Math.atan2(Math.sin(want - h.yaw), Math.cos(want - h.yaw));
+      h.yaw += d * Math.min(1, dt * 9); h.p.yaw = h.yaw; h.p.lastYaw = h.yaw; h.p.holder.rotation.y = h.yaw;
+    }
     const hp = handsMid(h.p); if (!hp) { dropThrow(); return; }
     const until = h.t == null ? 1 : h.t - st.playhead;
     if (until > 0) { h.k = Math.min(1, h.k + dt * 4); const k = h.k * h.k * (3 - 2 * h.k); ball.position.lerp(hp, k); }
@@ -1451,7 +1455,7 @@ export function createStadium3D(container, opts = {}) {
       ball.position.addScaledVector(h.off, k * k);
     }
     blob.position.set(ball.position.x, 0.012, ball.position.z);
-    if (window.__rfThr) { window.__rfThrP = h.p.holder; window.__rfThr.push([h.t == null ? 'wait' : +(until / rate).toFixed(2), +ball.position.y.toFixed(2), h.p.cur, +h.p.A[h.p.cur].time.toFixed(2)]); }
+    if (window.__rfThr) { window.__rfThrP = h.p.holder; window.__rfThr.push([h.t == null ? 'wait' : +(until / rate).toFixed(2), +ball.position.y.toFixed(2), h.p.cur, +h.p.A[h.p.cur].time.toFixed(2), +(Math.cos(h.p.holder.rotation.y) * -Math.sign(h.p.pos.z)).toFixed(2), +h.p.pos.z.toFixed(1), h.tz != null ? +h.tz.toFixed(1) : 0]); }
   }
   function dropThrow() {
     const h = st.thr; st.thr = null; if (!h) return;
@@ -1470,6 +1474,7 @@ export function createStadium3D(container, opts = {}) {
       if (!name) { st.actDone.add(key); why('semanim:' + clip[0]); continue; }
       const contact = (name === clip[0] && clip[4] != null ? clip[4] : null) ?? CONTACT[name] ?? ACT_CONTACT[name] ?? 0.2, until = (actTime(a) - st.playhead) / rate;   // V18: clip[4] = contact from the position module
       if (until * ts > contact) continue;                                // not yet: the wind-up starts later
+      if ((a[A_KIND] === 'throw' || a[A_RS] === 'throw') && until > 0.3 && st.prevBall && Math.hypot(p.pos.x - st.prevBall.x, p.pos.z - st.prevBall.z) > 1.5) continue;   // V20: still running to the line — no throwing pose on the move
       st.actDone.add(key);
       if (until < -0.25) { why('passou'); continue; }                     // already past (a jump in the picture)
       const urgent = a[A_KIND] === 'save' || a[A_KIND] === 'tackle';
