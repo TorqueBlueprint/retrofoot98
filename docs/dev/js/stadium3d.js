@@ -13,8 +13,8 @@ import { ShaderPass } from '../vendor/three/jsm/postprocessing/ShaderPass.js';
 import { UnrealBloomPass } from '../vendor/three/jsm/postprocessing/UnrealBloomPass.js';
 import { GTAOPass } from '../vendor/three/jsm/postprocessing/GTAOPass.js';
 import { OutputPass } from '../vendor/three/jsm/postprocessing/OutputPass.js';
-import { ROLE_ANIM } from './anim3d/index.js?v=mxkyl41o';
-import { STADIUMS, levelOf, standFrame, tiers, tierTop, tierZ, isAisle, standTop, standDepth, tvCamera, PITCH } from './stadiums.js?v=mxkyl41o';
+import { ROLE_ANIM } from './anim3d/index.js?v=mxkz4cjp';
+import { STADIUMS, levelOf, standFrame, tiers, tierTop, tierZ, isAisle, standTop, standDepth, tvCamera, PITCH } from './stadiums.js?v=mxkz4cjp';
 
 const W = 105, H = 68, IDX0 = 8;
 const GOAL_W = 7.32, GOAL_H = 2.44;
@@ -25,10 +25,10 @@ const ONE_SHOTS = ['Scissor_Kick', 'KneeSlide', 'Penalty_B', 'Receive_Ball', 'Tr
 // where the foot (or hand) meets the ball in each clip: the clip starts just before that moment
 // V16: contact moments measured on the animations (fastest foot / highest head / hands furthest out)
 const CONTACT = { Scissor_Kick: 0.8, Soccer_Pass: 0.43, Strike: 0.47, Strike_Run: 0.5, Kick_Soccerball: 0.43, GK_Drop_Kick: 2.1, GK_Throw: 1.6, Penalty_Kick: 0.77, Header_Jump: 1.13, Soccer_Header: 1.13, Header_Stand: 0.5,
-  GK_Dive_Right: 0.97, GK_Dive_Left: 0.97, Goalkeeper_Diving_Save: 0.97, GK_Catch_Stand: 0.83, GK_Catch_Run: 1.6, GK_Scoop: 0.87, GK_Block: 1.2, Goalkeeper_Catch: 1.2, Throw_In: 1.6,
+  GK_Dive_Right: 0.97, GK_Dive_Left: 0.97, Goalkeeper_Diving_Save: 0.97, GK_Catch_Stand: 0.83, GK_Catch_Run: 1.6, GK_Scoop: 0.87, GK_Block: 1.2, Goalkeeper_Catch: 1.2, Throw_In: 1.5,
   Soccer_Tackle: 0.45, Slide_Tackle: 0.45,
   // new library (anims_v5)
-  Receive_Ball: 0.8, Trap_C: 1.9, Header_A: 1.27, Spin: 0.23, GK_Catch4: 0.85, GK_Catch3: 1.5, GK_Catch1: 1.0, GK_Scoop2: 1.0, GK_BodyBlock: 1.0, GK_DropKick2: 2.13, GK_Overhand: 1.8, Penalty_B: 0.73, Kick_B: 0.43, Throw_In2: 1.6 };
+  Receive_Ball: 0.8, Trap_C: 1.9, Header_A: 1.27, Spin: 0.23, GK_Catch4: 0.85, GK_Catch3: 1.5, GK_Catch1: 1.0, GK_Scoop2: 1.0, GK_BodyBlock: 1.0, GK_DropKick2: 2.13, GK_Overhand: 1.8, Penalty_B: 0.73, Kick_B: 0.43, Throw_In2: 1.5 };
 const NOT_SHOT = new Set(['foul', 'offside', 'injury', 'card', 'red']); // moments that are not shots (no slow motion)
 const CELEBRATIONS = ['Victory', 'Celebrate_Victory', 'Celebrate_Fist_Pump', 'Cheer', 'FistPump', 'Excited', 'Clapping'];
 const DEJECTED = ['Disappointed', 'Defeated', 'Angry', 'Surprised'];
@@ -745,7 +745,7 @@ export function createStadium3D(container, opts = {}) {
   const camera = new THREE.PerspectiveCamera(32, 16 / 9, 0.5, 600);
   const colors = opts.colors || { home: ['#d93a2f', '#ffffff'], away: ['#2f6fd9', '#ffffff'] };
   const stadium = buildStadium(scene, renderer, { ...opts, lowSpec, homeKit: colors.home[0], awayKit: colors.away[0] });
-  window.__rf3dDebug = () => ({ composer, renderer, camera, scene, size: renderer.getSize(new THREE.Vector2()), pr: renderer.getPixelRatio(), rt: composer ? [composer.renderTarget1.width, composer.renderTarget1.height] : null, canvas: [renderer.domElement.width, renderer.domElement.height] });
+  window.__rf3dDebug = () => ({ st, ball, CONTACT, ACT_CONTACT, play, oneShot, composer, renderer, camera, scene, size: renderer.getSize(new THREE.Vector2()), pr: renderer.getPixelRatio(), rt: composer ? [composer.renderTarget1.width, composer.renderTarget1.height] : null, canvas: [renderer.domElement.width, renderer.domElement.height] });
   // post-processing: TV-style picture (contact shadows, floodlight glow, broadcast colour)
   let composer = null, gtao = null, aoCam = null;
   camera.layers.enable(2); camera.layers.enable(3);
@@ -1383,21 +1383,56 @@ export function createStadium3D(container, opts = {}) {
     Hn[0].getWorldPosition(_hA); Hn[1].getWorldPosition(_hB);
     return _hA.add(_hB).multiplyScalar(0.5);
   }
+  // V20: every ball move keeps aiming at its contact — the clip speeds up or slows down a little so the foot (or the
+  // hands) meet the ball exactly when the engine plays it, whatever the game speed or the frame rate
+  function syncContacts() {
+    if (!st.hasActs || st.free || st.paused) return;
+    const rate = Math.max(1, st.hz * (st.slow || 1)), base = clamp((st.hz / 10) * (st.slow || 1) * 0.55, 1, 2);
+    for (const p of st.players) {
+      const y = p.sync; if (!y) continue;
+      const r = roleOf(p);
+      if (p.cur !== y.name || r === 'G' || r === 'D') { p.sync = null; continue; }     // keeper and defenders time their own
+      const act = p.A[y.name], remain = (y.t - st.playhead) / rate;
+      if (remain <= 0.03 || act.time >= y.contact) { if (window.__rfSync) window.__rfSync.push([y.name, +(act.time - y.contact).toFixed(2), +remain.toFixed(2)]); act.timeScale = base; p.sync = null; continue; }
+      act.timeScale = clamp((y.contact - act.time) / remain, 0.45, 3);
+    }
+  }
   function throwHold(dt) {
-    if (!st.hasActs || st.free || st.playhead == null) { st.thr = null; return; }
+    if (!st.hasActs || st.free || st.rp || st.playhead == null) { dropThrow(); return; }
     const rate = Math.max(1, st.hz * (st.slow || 1));
     let h = st.thr;
-    if (h && (h.t - st.playhead > rate * 4 || !h.p.holder.visible)) h = st.thr = null;   // a jump in the picture
-    if (!h) for (const a of actsBetween(st.playhead, st.playhead + rate * 2.4)) {
+    if (h && (!h.p.holder.visible || (h.t != null && h.t - st.playhead > rate * 4))) { dropThrow(); h = null; }   // a jump in the picture
+    // the throw as soon as the engine's action is in sight
+    if (!h || h.t == null) for (const a of actsBetween(st.playhead, st.playhead + rate * 2.4)) {
       if (a[A_KIND] !== 'throw' && a[A_RS] !== 'throw') continue;
       const p = st.players[a[A_P]];
-      if (p && !p.gk && p.holder.visible && (p.cur || '').startsWith('Throw_In') && p.pos.distanceTo(ball.position) < 4) h = st.thr = { p, t: actTime(a), k: 0, off: null };
+      if (p && !p.gk && p.holder.visible && (p.cur || '').startsWith('Throw_In') && p.pos.distanceTo(st.prevBall) < 4) {
+        if (h && h.p !== p) dropThrow();
+        h = st.thr = { p, t: actTime(a), k: h && h.p === p ? h.k : 0, off: null };
+      }
       break;
     }
+    // before that: the ball lies still on the touchline and a player has come to stand over it — he picks it up and
+    // waits with it in his hands (the first pose of the throw), looking into the pitch
+    const eb = st.prevBall, onLine = eb && Math.abs(eb.z) > H / 2 - 0.9 && Math.abs(eb.x) < W / 2 - 2 && eb.y < 0.3 && ballV.length() < 0.4;
+    if (!h && onLine) {
+      let best = null, bd = 1.5;
+      for (const q of st.players) { if (q.gk || !q.holder.visible) continue; const d = Math.hypot(q.pos.x - eb.x, q.pos.z - eb.z); if (d < bd) { bd = d; best = q; } }
+      if (best && best.vel.length() < 0.7 && best.busy <= 0 && best.A.Throw_In) { st.thrWait = st.thrWho === best ? (st.thrWait || 0) + dt : 0; st.thrWho = best; if (st.thrWait > 0.25) { h = st.thr = { p: best, t: null, k: 0, off: null }; st.thrWait = 0; } }
+      else st.thrWait = 0;
+    }
     if (!h) return;
-    const hp = handsMid(h.p); if (!hp) { st.thr = null; return; }
-    const until = h.t - st.playhead;
-    if (until > 0) { h.k = Math.min(1, h.k + dt * 5); const k = h.k * h.k * (3 - 2 * h.k); ball.position.lerp(hp, k); }
+    if (h.t == null) {                                                   // waiting with the ball
+      if (!onLine || h.p.vel.length() > 1.5) { dropThrow(); return; }
+      const p = h.p, c = p.A.Throw_In;
+      if (p.cur !== 'Throw_In') { play(p, 'Throw_In', 0.2); p.lock = null; }
+      c.paused = true; c.time = 0; p.busy = 0.25;
+      const want = eb.z > 0 ? Math.PI : 0, d = Math.atan2(Math.sin(want - p.yaw), Math.cos(want - p.yaw));
+      p.yaw += d * Math.min(1, dt * 6); p.holder.rotation.y = p.yaw;
+    }
+    const hp = handsMid(h.p); if (!hp) { dropThrow(); return; }
+    const until = h.t == null ? 1 : h.t - st.playhead;
+    if (until > 0) { h.k = Math.min(1, h.k + dt * 4); const k = h.k * h.k * (3 - 2 * h.k); ball.position.lerp(hp, k); }
     else {
       h.off ||= hp.clone().sub(ball.position);
       const k = 1 + until / (rate * 0.3);                                 // 0.3 s to join the flight
@@ -1405,8 +1440,11 @@ export function createStadium3D(container, opts = {}) {
       ball.position.addScaledVector(h.off, k * k);
     }
     blob.position.set(ball.position.x, 0.012, ball.position.z);
-    if (window.__rfThr) window.__rfThrP = h.p.holder;
-    if (window.__rfThr) window.__rfThr.push([+(until / rate).toFixed(2), +ball.position.y.toFixed(2), h.p.cur, +h.p.A[h.p.cur].time.toFixed(2)]);
+    if (window.__rfThr) { window.__rfThrP = h.p.holder; window.__rfThr.push([h.t == null ? 'wait' : +(until / rate).toFixed(2), +ball.position.y.toFixed(2), h.p.cur, +h.p.A[h.p.cur].time.toFixed(2)]); }
+  }
+  function dropThrow() {
+    const h = st.thr; st.thr = null; if (!h) return;
+    if (h.t == null && h.p.cur === 'Throw_In') { h.p.A.Throw_In.paused = false; h.p.busy = 0; }
   }
   function planActions() {
     const rate = Math.max(1, st.hz * (st.slow || 1));                 // match ticks per real second right now
@@ -1431,6 +1469,7 @@ export function createStadium3D(container, opts = {}) {
       p.A[name].time = Math.max(0, contact - Math.max(0, until) * ts);
       p.busy += Math.max(0, until);
       if (KICK_KINDS.has(a[A_KIND])) p.kickPlanned = a[A_TICK];
+      p.sync = { name, contact, t: actTime(a) };
       if (a[A_KIND] === 'save') st.dived.add(a[A_TICK]);                // the moment's own keeper reaction is not needed
       if (window.__rfActs) (window.__rfActs[a[A_KIND] + '>' + name] = (window.__rfActs[a[A_KIND] + '>' + name] || 0) + 1);
     }
@@ -1584,6 +1623,7 @@ export function createStadium3D(container, opts = {}) {
       if (mo.res === 'injury' && who) { if (!oneShot(who, 'Fall_Flat', 4.0)) oneShot(who, 'Injured_Down', 3.8); } // V19: Injured_Down keeps the hips at standing height (he floated) — fall to the grass and stay down
       opts.onMoment?.(mo);
     }
+    syncContacts();
     for (const p of st.players) p.mixer.update(dt);
     throwHold(dt);
     stepOfficials(dt);
