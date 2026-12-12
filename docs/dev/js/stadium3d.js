@@ -13,8 +13,8 @@ import { ShaderPass } from '../vendor/three/jsm/postprocessing/ShaderPass.js';
 import { UnrealBloomPass } from '../vendor/three/jsm/postprocessing/UnrealBloomPass.js';
 import { GTAOPass } from '../vendor/three/jsm/postprocessing/GTAOPass.js';
 import { OutputPass } from '../vendor/three/jsm/postprocessing/OutputPass.js';
-import { ROLE_ANIM } from './anim3d/index.js?v=mxkyfiq6';
-import { STADIUMS, levelOf, standFrame, tiers, tierTop, tierZ, isAisle, standTop, standDepth, tvCamera, PITCH } from './stadiums.js?v=mxkyfiq6';
+import { ROLE_ANIM } from './anim3d/index.js?v=mxkyl41o';
+import { STADIUMS, levelOf, standFrame, tiers, tierTop, tierZ, isAisle, standTop, standDepth, tvCamera, PITCH } from './stadiums.js?v=mxkyl41o';
 
 const W = 105, H = 68, IDX0 = 8;
 const GOAL_W = 7.32, GOAL_H = 2.44;
@@ -1405,6 +1405,7 @@ export function createStadium3D(container, opts = {}) {
       ball.position.addScaledVector(h.off, k * k);
     }
     blob.position.set(ball.position.x, 0.012, ball.position.z);
+    if (window.__rfThr) window.__rfThrP = h.p.holder;
     if (window.__rfThr) window.__rfThr.push([+(until / rate).toFixed(2), +ball.position.y.toFixed(2), h.p.cur, +h.p.A[h.p.cur].time.toFixed(2)]);
   }
   function planActions() {
