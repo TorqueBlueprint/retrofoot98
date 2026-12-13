@@ -22,15 +22,17 @@
 // Test helpers: window.__rfAnim_att = {} collects counters (see note()); window.__rfAttBaseline = true makes the
 // hooks only measure (the shared defaults play), to compare before/after.
 
+import { ensureClips, awayFromBall, tackleClip, headerClip, touchClip, giveWay, reach, look, turnStep, steadyGait } from './outfield.js?v=mxmdgdd8';
+
 const F = 1;                                   // action field: fraction of the tick
 const actTime = a => a[0] - 1 + (a[F] || 0);
 const W = 105, CY = 34;
 const SHOT_KINDS = new Set(['shot', 'volley']);
 const KICK = new Set(['pass', 'long', 'through', 'cross', 'clear', 'throw', 'shot', 'header', 'volley', 'pen']);
 const SHOT_CLIPS = new Set(['Strike', 'Strike_Run', 'Scissor_Kick', 'Soccer_Pass', 'Kick_Soccerball', 'Kick_B']);
-const HEAD_CLIPS = new Set(['Header_Jump', 'Header_A', 'Header_Stand', 'Soccer_Header']);
+const HEAD_CLIPS = new Set(['Header_Jump', 'Header_A', 'Header_Stand', 'Soccer_Header', 'Volley']);
 const JUMP_HEAD = new Set(['Header_Jump', 'Soccer_Header']);
-const AIM_CLIPS = new Set(['Strike', 'Strike_Run', 'Soccer_Pass', 'Kick_Soccerball', 'Scissor_Kick', 'Header_Jump', 'Header_A', 'Header_Stand', 'Soccer_Header', 'Penalty_B', 'Penalty_Kick']);
+const AIM_CLIPS = new Set(['Strike', 'Strike_Run', 'Volley', 'Header_Nod', 'Soccer_Pass', 'Kick_Soccerball', 'Scissor_Kick', 'Header_Jump', 'Header_A', 'Header_Stand', 'Soccer_Header', 'Penalty_B', 'Penalty_Kick']);
 const BACKWARDS = new Set(['Jog_Backward', 'Strafe_Left', 'Strafe_Right', 'Strafe_Walk_L', 'Strafe_Walk_R', 'Jog_Diag_BL', 'Jog_Diag_BR']);
 const CORE_CELEB = new Set(['Victory', 'Celebrate_Victory', 'Celebrate_Fist_Pump', 'Cheer', 'FistPump', 'Excited', 'Clapping', 'Disappointed', 'Defeated', 'Angry', 'Surprised']);
 const REACT_CLIPS = new Set([...CORE_CELEB, 'KneeSlide', 'Arguing', 'Run_Stop']);
@@ -105,6 +107,8 @@ function lastKickBefore(ctx, a) {
 function clipForAct(p, a, ctx) {
   for (const k in NEW_CONTACT) if (ctx.CONTACT[k] == null) ctx.CONTACT[k] = NEW_CONTACT[k];   // shared table: timing of the new clips
   if (baseline()) return undefined;
+  ensureClips(p, ctx);
+  if (awayFromBall(p, a, ctx)) return null;                     // V21: the engine played it before he got there
   if (KICK.has(a[ctx.A.KIND])) p._attSync = actTime(a);
   const st = ctx.st, I = ctx.A, kind = a[I.KIND], o = String(a[I.OUT] || ''), rs = a[I.RS] || '';
   const real = speedAt(ctx, p.i, actTime(a)) ?? p.vel.length() / rateOf(st), running = real > 1.8;
@@ -129,12 +133,11 @@ function clipForAct(p, a, ctx) {
   }
   if (kind === 'header') {
     aim();
-    const bz = ballZAt(ctx, actTime(a));
-    if (o === 'knock' && bz < 1.75) return pick(['Header_Stand', 1.0, 'Soccer_Header', 1.1], 'knock');
-    // a real jump timed to the cross (head at its highest on the contact) when the ball comes in high
-    if (bz >= 1.6) return pick(['Header_Jump', 1.1, 'Soccer_Header', 1.1], 'jump');
-    return pick(['Header_A', 1.0, 'Header_Stand', 1.0], 'low');
+    // V21: by the height of the ball at the touch — a real jump for a high cross, a standing header at head height,
+    // a volley when the engine's "header" is too low for the head
+    return pick(headerClip(p, a, ctx), o);
   }
+  if (kind === 'tackle') return pick(tackleClip(p, a, ctx));   // V21: a forward pressing: poke, stab in stride, the odd slide
   if (kind === 'cross') { aim(); return pick(running && !rs ? ['Strike_Run', 0.8, 'Kick_Soccerball', 0.45] : ['Strike', 0.85, 'Kick_Soccerball', 0.45]); }
   if (kind === 'dribble') {
     // Spin only for a real beat-a-man (he rode a tackle) at a speed a spin can be done at; the Dribble run otherwise
@@ -142,8 +145,9 @@ function clipForAct(p, a, ctx) {
     if (o === 'beat' && real < 2.4 && dFoe < 3.5) return pick(['Spin', 0.7, null, 0], 'beat');
     pick(null, 'run'); return null;
   }
+  if (kind === 'int') return pick(touchClip(p, a, ctx));
   if (kind === 'ctrl') {
-    if (real > 2.2) return undefined;
+    if (real > 2.2) return pick(touchClip(p, a, ctx), 'run');
     // holding the ball up: a ball played up to him from behind, back to goal, a marker close
     const dir = attackDir(p, ctx), prev = lastKickBefore(ctx, a);
     const fromBehind = prev && (a[I.X0] - prev[I.X0]) / 10 * dir > 4;
@@ -152,6 +156,7 @@ function clipForAct(p, a, ctx) {
       p._attShield = actTime(a);
       return pick((a[I.APEX] || 0) / 10 > 1.1 ? ['Trap_C', 1.4, 'Receive_Ball', 1.2] : ['Receive_Ball', 1.3, 'Trap_C', 1.4], 'holdup');
     }
+    return pick(touchClip(p, a, ctx));                          // V21: a plain first touch by the height of the ball
   }
   return undefined;
 }
@@ -281,7 +286,7 @@ function firePending(p, ctx, m) {
 }
 
 // ---------------------------------------------------------------- locomotion
-function turn(p, yaw, k, dt) { p.yaw += wrap(yaw - p.yaw) * Math.min(1, dt * k); p.holder.rotation.y = p.yaw; }
+function turn(p, yaw, k, dt) { turnStep(p, yaw, k, dt, 9); p.holder.rotation.y = p.yaw; }   // V21: never a snap round in one frame
 function busyStep(p, ctx, m, yaw, k) {
   turn(p, yaw, k, m.dt);
   ctx.trotBlend(p, 0, m.dt * 3); p.busy -= m.dt; p.lastReal = m.real;
@@ -298,6 +303,7 @@ function runForward(p, ctx, m) {
   else if (real > 3.0 + up('Run') + (p.cur === 'Sprint' ? -0.3 : 0)) name = 'Run';
   else if (p.A.Walk2 && real < 1.9 - up('Walk2') + (p.cur === 'Jog_Forward' ? -0.3 : 0)) name = 'Walk2';
   else name = 'Jog_Forward';
+  name = steadyGait(p, name, real, dt);
   ctx.play(p, name);
   const w = name === 'Walk2' ? ctx.clamp(real / 1.2, 0.55, 1) : 1;
   p.A[name].timeScale = ctx.clamp(speed / (ctx.strideOf(p, name) * w), 0.3, 8);
@@ -320,6 +326,7 @@ function locomotion(p, m, ctx) {
   if (jumped && (p._attR || p._attPending)) { if (p._attR) { p._attR = null; p.model.position.z = 0; p.busy = 0; } p._attPending = null; }
   checkMoments(p, ctx, s);
   if (baseline()) return undefined;
+  giveWay(p, m.real, ctx); reach(p, ctx, m.dt); look(p, ctx, m.dt);   // V21: shared with the other outfield positions
   if (st.paused || st.free) { if (p._attR) { p._attR = null; p.model.position.z = 0; } return undefined; }
 
   if (st.rp && p._attR) { p._attR = null; p.model.position.z = 0; p.busy = 0; }
@@ -384,7 +391,7 @@ function locomotion(p, m, ctx) {
   if (m.real > 4.3 && m.prevReal < 2.4 && vAtt > 2.5 && p.A.Idle_Sprint && st.playhead - (p._attBurst ?? -1e9) > st.hz * 4) {
     const line = offsideLineX(p, ctx, dir);
     if (line != null && Math.abs(p.pos.x - line) < 5) {
-      p._attBurst = st.playhead; turn(p, angTo(p.vel.x, p.vel.z), 20, 1);
+      p._attBurst = st.playhead; turn(p, angTo(p.vel.x, p.vel.z), 12, m.dt);
       ctx.play(p, 'Idle_Sprint', 0.1); const ts = ctx.clamp(m.rate * 0.75, 1, 2.2); p.A.Idle_Sprint.timeScale = ts;
       p.busy = p.A.Idle_Sprint.getClip().duration / ts * 0.6; p.lastReal = m.real; note('burst');
       return true;

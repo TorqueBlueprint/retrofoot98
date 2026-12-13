@@ -22,6 +22,11 @@
 //    backpedals facing the ball;
 //  - reactions: frustration after conceding (Disappointed/Angry), a fist pump or applause when his team scores, and
 //    organising the defence (Arguing: pointing, shouting) before a corner against.
+// V21: with the ball in his hands he stands in a holding pose (GK_Hold, both gloves on the ball at his chest); the ball
+//  goes into the throwing hand for the wind-up and leaves it on a short arc (no jump from the hand to the grass);
+//  he gets up from a dive at the clip's own pace (no lying-to-standing pop) and stays down after a goal; the beaten
+//  dive is timed on the ball going past him, not on the goal line behind him; goal kicks have a set moment and a
+//  run-up; the side-step / backpedal choice no longer flickers.
 // Test hooks: window.__rfGkOff = true turns the module off (the stadium defaults play; the counters still run);
 //             window.__rfAnim_gk = {} collects counters (see measure()); window.__rfGkDbg = [] logs starts, contacts,
 //             pops and the beaten-keeper decisions.
@@ -42,7 +47,13 @@ const END = { GK_Dive_Left: 3.3, GK_Dive_Right: 3.3, Goalkeeper_Diving_Save: 3.3
 // [goes down, starts getting up] (clip seconds)
 const GROUND = { GK_Dive_Left: [1.35, 2.4], GK_Dive_Right: [1.35, 2.4], Goalkeeper_Diving_Save: [1.35, 2.45], GK_BodyBlock: [0.8, 1.9], GK_BodyBlock2: [0.75, 1.8] };
 // the ball leaves the gloves (throws) / is dropped onto the foot (drop kicks)
-const RELEASE = { GK_Overhand: 1.6, GK_Throw: 1.6, GK_Throw2: 1.62, GK_Pass: 1.2, GK_DropKick2: 1.8, GK_Drop_Kick: 1.8 };
+const RELEASE = { GK_Overhand: 1.5, GK_Throw: 1.5, GK_Throw2: 1.62, GK_Pass: 1.2, GK_DropKick2: 1.62, GK_Drop_Kick: 1.62 };
+// V21: the hand that throws (0 left, 1 right; the left hand drops the ball for a drop-kick) and the clip second from
+// which that hand alone has the ball (measured on the bones)
+const THROW_HAND = { GK_Pass: [1, 0.3], GK_Throw2: [1, 0.45], GK_Throw: [1, 0.45], GK_Overhand: [1, 0.35], GK_DropKick2: [0, 0.9], GK_Drop_Kick: [0, 0.9] };
+// V21: clip seconds at the start of each release that can be left out when there is little time after a catch (he
+// only stands with the ball there); a drop-kick was started the moment he caught the ball to fit its 2 s lead-in
+const SKIP = { GK_DropKick2: 1.0, GK_Drop_Kick: 1.0, GK_Throw2: 0.4, GK_Overhand: 0.3, GK_Throw: 0.3, GK_Pass: 0.25 };
 const DIST = new Set(['GK_Overhand', 'GK_Throw', 'GK_Throw2', 'GK_Pass', 'GK_DropKick2', 'GK_Drop_Kick']);
 const SAVES = new Set(['GK_Dive_Left', 'GK_Dive_Right', 'Goalkeeper_Diving_Save', 'GK_BodyBlock', 'GK_BodyBlock2', 'GK_Catch4', 'GK_Catch_Stand',
   'GK_Catch3', 'GK_Catch_Run', 'GK_Catch1', 'GK_Scoop2', 'GK_Scoop', 'GK_Block', 'Goalkeeper_Catch', 'GK_Miss']);
@@ -66,7 +77,7 @@ function contactFor(name, z) {
     case 'GK_Catch1': return 1.05;
     case 'GK_Block': case 'Goalkeeper_Catch': return 1.0;
     case 'GK_Miss': return 0.73;
-    case 'GK_Overhand': case 'GK_Throw': return 1.6;
+    case 'GK_Overhand': case 'GK_Throw': return 1.5;
     case 'GK_Throw2': return 1.62;
     case 'GK_Pass': return 1.2;
     case 'GK_DropKick2': return 2.13;
@@ -76,6 +87,13 @@ function contactFor(name, z) {
 }
 
 let C = null;           // ctx, kept from the calls
+/** V21: the holding pose, built from the first frames of the overarm throw (both gloves on the ball at chest height). */
+function ensureClips(p) {
+  if (p.gkClips) return; p.gkClips = true;
+  const src = p.A.GK_Overhand || p.A.GK_Pass, U = C.THREE.AnimationUtils;
+  if (!src || !U?.subclip || !p.mixer || p.A.GK_Hold) return;
+  p.A.GK_Hold = p.mixer.clipAction(U.subclip(src.getClip(), 'GK_Hold', 0, 4, 30));
+}
 // state per keeper, kept on the player object (a new stadium = new players = fresh state)
 const st = p => (p.gkS ||= { plans: {}, done: new Set(), head: null, score: null });
 const off = () => typeof window !== 'undefined' && window.__rfGkOff;
@@ -193,7 +211,8 @@ function clipForAct(p, a, ctx) {
 function locomotion(p, m, ctx) {
   C = ctx;
   const s = st(p), head = C.st.playhead ?? 0;
-  if (s.head != null && head < s.head - 5) { s.done.clear(); s.react = null; s.runup = null; s.glide = null; s.move = null; }   // a replay went back
+  ensureClips(p);
+  if (s.head != null && head < s.head - 5) { s.done.clear(); s.react = null; s.runup = null; s.glide = null; s.move = null; s.rel = null; s.heldAt = null; }   // a replay went back
   // the old moment-based keeper reaction (keeperReact) gives way to the action-based saves and beaten dives below
   if (!off() && C.st.hasActs) for (const mo of C.st.moments) if ((mo.res === 'save' || mo.res === 'goal') && mo.tick > head - 12 && mo.tick < head + 60) C.st.dived.add(mo.tick);
   let r;
@@ -206,6 +225,8 @@ function locomotion(p, m, ctx) {
 
 function drive(p, m, s, head) {
   const { dt, real, faceTo } = m, A = p.A, ts = tsNow();
+  s.dt = dt;
+  releaseArc(p, s, dt);
   if (p.lock) return undefined;
   scoreWatch(p, s, head);
   planBeaten(p, s, head);
@@ -225,7 +246,10 @@ function drive(p, m, s, head) {
       const mn = s.move?.name, g = GROUND[mn], tt = mn ? A[mn].time : 0, sc = s.move?.plan?.contact ?? 0;
       const saving = s.move && SAVES.has(mn) && p.cur === mn;
       // not before he has the ball (a catch, a gather still to come) nor while the catch is not over
-      const blocking = (!saving && !handsAt(p, head) && until > 0.15) || (saving && (tt < sc + 0.15 || (g && tt < g[1] + 0.75)) && until > 0.3);
+      // V21: ... and while there is time to spare the catch plays out before the wind-up starts (it was cut 0.15 s
+      // after the ball was in his gloves)
+      const spare = until * ts - (pd.contact - (SKIP[pd.name] ?? 0.2));
+      const blocking = (!saving && !handsAt(p, head) && until > 0.15) || (saving && until > 0.3 && (tt < sc + 0.15 || (g && tt < g[1] + 0.75) || (spare > 0 && tt < (END[mn] ?? 9) - 0.25)));
       if (blocking && g && tt > sc + 0.15 && tt < g[1]) { A[mn].time = g[1]; A[mn].timeScale = Math.max(A[mn].timeScale, ts * 2.2); }
       if (!blocking) {
         if (window.__rfGkDbg) window.__rfGkDbg.push(['pendGo', pd.name, +until.toFixed(2), p.cur, +tt.toFixed(2), head.toFixed(1), actTime(pd.a)]);
@@ -271,19 +295,30 @@ function drive(p, m, s, head) {
     const passed = due == null || due <= 0;
     // the engine wants him somewhere else (not the jump to the save point right after the touch): lying down he gets up
     // faster, a standing move ends once the ball has gone
-    const react = REACT.has(mv.name);
+    const react = REACT.has(mv.name), sad = mv.name === 'Disappointed' || mv.name === 'Angry';
+    // V21: dejected after a goal he stays where he is until it has played (the walk back for the kick-off cut it after
+    // 0.4 s), then jogs to where the engine has him
+    if (sad && mv.plan?.stay && !mv.stay) { mv.stay = true; s.glide = { endFrom: mv.plan.stay, k: 1, name: mv.name, hold: true }; }
     // (standing moves give way as soon as he walks; the dives only to a real run)
     const after = passed && (DIST.has(mv.name) ? t > (RELEASE[mv.name] ?? 1.5) + 0.15 : t > contact + 0.3);
-    mv.fast = (react ? real > 0.5 : after && real > (g || CARRY.has(mv.name) ? 1.3 : 0.8)) ? mv.fast + dt : 0;
+    // V21: beaten for a goal there is no hurry (he stays down, then gets up slowly); after a parry he is up 1.4x faster
+    const beaten = mv.plan?.at != null && !mv.plan.a;
+    mv.fast = beaten || sad ? 0 : (react ? real > 0.5 : after && real > (g || CARRY.has(mv.name) ? 1.3 : 0.8)) ? mv.fast + dt : 0;
     if (mv.fast > (react ? 0.08 : g ? 0.25 : 0.1)) {
-      if (g) { if (t < g[1]) act.time = g[1]; act.timeScale = Math.max(act.timeScale, ts * 1.8); }
+      if (g) { if (t < g[1]) act.time = g[1]; act.timeScale = Math.max(act.timeScale, ts * 1.4); }
       else { s.move = null; p.busy = 0; s.glide && (s.glide.name = null); return undefined; }
     }
     // the throw / kick that follows a catch: get up quicker, and leave the stage free for its wind-up (planActions
     // only starts it when the move before is nearly over)
     if (s.next != null && !DIST.has(mv.name) && !KICKS.has(mv.name)) {
-      if (g && passed && t > contact + 0.15 && t < g[1] + 0.1 && s.next < 2.2) { act.time = Math.max(t, g[1]); act.timeScale = Math.max(act.timeScale, ts * 2.2); }
-      mv.cap = Math.max(0.01, s.next * 0.45);
+      // V21: he lies on the ball no longer than he can afford, then gets up at the clip's own pace (a little quicker
+      // at most: no lying-to-standing pop); the throw gives up part of its wind-up before the get-up is cut
+      if (g && passed && t > contact + 0.3) {
+        const wind = (s.pend?.contact ?? 1.2) / ts, up = (end - g[1]) / ts;
+        if (t < g[1] && s.next < up + wind + 0.25) act.time = g[1];
+        if (act.time >= g[1]) act.timeScale = ts * C.clamp(((end - act.time) / ts) / Math.max(0.2, s.next - wind * 0.8), 1, 1.45);
+      }
+      mv.cap = g ? null : Math.max(0.01, s.next * 0.45);
     } else mv.cap = null;
     // a throw or a drop-kick is taken standing: the feet stay where the move began until the ball has gone
     if (DIST.has(mv.name)) {
@@ -306,11 +341,21 @@ function drive(p, m, s, head) {
   if (p.busy > 0) return undefined;                           // someone else's one-shot (a fall, a card): the default
   applyGlide(p, s, null);
   applyPlant(p, s, false);
-
   // ---- a reaction waiting for a free moment
-  if (s.react && now() >= s.react.at && real < 0.9 && !s.runup) {
+  const sadNext = s.react && (s.react.name === 'Disappointed' || s.react.name === 'Angry');
+  if (s.react && now() >= s.react.at && (real < 0.9 || sadNext) && !s.runup) {
     const n = s.react.name; s.react = null;
-    if (A[n] && C.oneShot(p, n, END[n])) { A[n].time = 0; A[n].timeScale = 1; s.plans[n] = { face: p.yaw }; p.lastReal = real; return true; }
+    if (A[n] && C.oneShot(p, n, END[n])) { A[n].time = 0; A[n].timeScale = 1; s.plans[n] = { face: p.yaw, stay: sadNext && Math.hypot(p.holder.position.x - p.pos.x, p.holder.position.z - p.pos.z) < 12 ? p.holder.position.clone() : null }; p.lastReal = real; return true; }
+  }
+
+  // V21: he jogs back from where a move left him (he slid there in a standing pose)
+  if (s.glide?.walk != null && real < 1.2) {
+    const n = A.Jog_Forward ? 'Jog_Forward' : 'Walk2';
+    p.yaw += wrap(s.glide.walk - p.yaw) * Math.min(1, dt * 8); p.holder.rotation.y = p.yaw;
+    C.play(p, n, 0.25); A[n].timeScale = C.clamp(BACK * gameRate() / C.strideOf(p, n), 0.3, 8); C.trotBlend(p, 0, dt);
+    holdBall(p, s, null);
+    p.lastReal = real;
+    return true;
   }
 
   // ---- goal kick / free kick: backs off the ball and runs up to it
@@ -318,19 +363,18 @@ function drive(p, m, s, head) {
 
   // ---- ball in his hands: no dribble; walks or jogs with it, bounces it when he stands
   if (p.owner && handsAt(p, head)) {
-    let name = real < 0.3 ? idleFor(p) : real < 1.9 ? 'Walk2' : real < 3.4 ? 'Jog_Forward' : 'Run';
+    let name = real < 0.3 ? (A.GK_Hold ? 'GK_Hold' : idleFor(p)) : real < 1.9 ? 'Walk2' : real < 3.4 ? 'Jog_Forward' : 'Run';
     if (!A[name]) name = 'Jog_Forward';
     const want = real > 0.25 ? Math.atan2(p.vel.x, p.vel.z) : yawTo(p.pos, { x: 0, z: p.pos.z * 0.5 });   // where he goes / up the pitch
     p.yaw += wrap(want - p.yaw) * Math.min(1, dt * (real > 0.25 ? 8 : 3)); p.holder.rotation.y = p.yaw;
     C.play(p, name, 0.25);
     if (STRIDE[name]) { const w = name === 'Walk2' ? C.clamp(real / 1.2, 0.55, 1) : 1; A[name].timeScale = C.clamp(m.speed / (C.strideOf(p, name) * w), 0.3, 8); C.trotBlend(p, (1 - w) / w, dt); }
     else C.trotBlend(p, 0, dt);
-    s.held = (s.held || 0) + dt;
-    holdBall(p, s, null, real < 0.3);
+    holdBall(p, s, null);
     p.lastReal = real;
     return true;
   }
-  s.held = 0;
+  if (p.cur === 'GK_Hold') C.play(p, idleFor(p), 0.3);
   if (p.owner || !faceTo) return undefined;                   // ball at his feet: the shared dribble and kicks
 
   // ---- set position: faces the ball, shuffles sideways, backpedals; ready stance or relaxed
@@ -349,16 +393,21 @@ function drive(p, m, s, head) {
   const lat = (p.vel.x * rx + p.vel.z * rz) / m.speed, fwd = (p.vel.x * fx + p.vel.z * fz) / m.speed;
   const prev = s.mode;
   let want = null;
-  if (Math.abs(lat) > (prev === 'side' ? 0.55 : 0.7)) want = 'side';
+  // (V21: side-steps are for shuffles: above ~3 m/s (10 ft/s) he turns and runs, e.g. to fetch a dead ball)
+  if (Math.abs(lat) > (prev === 'side' ? 0.55 : 0.7) && real < (prev === 'side' ? 3.2 : 2.8)) want = 'side';
   else if (fwd < (prev === 'back' ? -0.55 : -0.7)) want = 'back';
   else if (fwd < -0.25) want = 'diag';
+  // V21: a change of gait has to last 0.2 s before it is taken (on his way to a dead ball the choice flipped between
+  // side-step, backpedal and jog several times a second)
+  if (want !== prev) { s.modeT = (s.modeT || 0) + dt; if (s.modeT < 0.2) want = prev; else s.modeT = 0; } else s.modeT = 0;
   if (!want) { s.mode = null; return undefined; }             // forwards: the shared gaits (he faces where he goes = the ball)
   s.mode = want;
   const heading = Math.atan2(p.vel.x, p.vel.z);
   let name, faceYaw;
   if (want === 'side') {
-    const right = lat > 0;
-    const tier = real < (s.tier >= 1 ? 1.45 : 1.65) ? 0 : real < (s.tier === 2 ? 2.9 : 3.1) ? 1 : 2;
+    const right = Math.abs(lat) < 0.3 && s.right != null ? s.right : lat > 0; s.right = right;
+    let tier = real < (s.tier >= 1 ? 1.45 : 1.65) ? 0 : real < (s.tier === 2 ? 2.9 : 3.1) ? 1 : 2;
+    if (prev === 'side' && s.tier != null && tier !== s.tier) { s.tierT = (s.tierT || 0) + dt; if (s.tierT < 0.25) tier = s.tier; else s.tierT = 0; } else s.tierT = 0;
     s.tier = tier;
     name = tier === 0 ? (right ? 'GK_Side_B' : 'GK_Side_A') : tier === 1 ? (right ? 'GK_Step_Right' : 'GK_Step_Left') : (right ? 'Strafe_Right' : 'Strafe_Left');
     if (!A[name]) name = right ? 'Strafe_Right' : 'Strafe_Left';
@@ -381,27 +430,41 @@ function idleFor(p) {
   return Math.abs(C.ballPos().x - goalX) < 50 || !p.A.Breathing_Idle ? 'Goalkeeper_Idle' : 'Breathing_Idle';
 }
 
+const BACK = 2.4;        // m/s: the jog back from where a move left him to where the engine has him
 // holder position: glides to the save point during the take-off (dive) or the run (claim); after the move, the frames
 function applyGlide(p, s, t) {
   const g = s.glide; if (!g) return;
   const at = p.pos;
+  if (g.hold && t != null && p.cur === g.name) {
+    // V21: staying put for a reaction; off again if the engine takes him far away (a reset)
+    if (Math.hypot(g.endFrom.x - at.x, g.endFrom.z - at.z) > 12) { s.glide = null; return; }
+    p.holder.position.copy(g.endFrom); return;
+  }
   if (t == null || p.cur !== g.name) {
     // the move is over: back onto the frames' position, no faster than a jog
-    if (g.endFrom == null) { g.endFrom = p.holder.position.clone(); g.k = 1; if (window.__rfGkDbg) window.__rfGkDbg.push(['glideEnd', g.name, +Math.hypot(g.endFrom.x - at.x, g.endFrom.z - at.z).toFixed(2)]); }
-    const d = Math.hypot(g.endFrom.x - at.x, g.endFrom.z - at.z), step = 3 * gameRate() * (1 / 60);
-    g.k -= d > 0.01 ? Math.max(0.04, step / d) : 1; if (g.k <= 0) { s.glide = null; return; }
-    p.holder.position.set(at.x + (g.endFrom.x - at.x) * g.k, 0, at.z + (g.endFrom.z - at.z) * g.k); return;
+    if (g.endFrom == null) { g.endFrom = (g.last || p.holder.position).clone(); g.k = 1; if (window.__rfGkDbg) window.__rfGkDbg.push(['glideEnd', g.name, +Math.hypot(g.endFrom.x - at.x, g.endFrom.z - at.z).toFixed(2)]); }
+    const d = Math.hypot(g.endFrom.x - at.x, g.endFrom.z - at.z);
+    g.k -= d > 0.05 ? Math.max(0.02, BACK * gameRate() * (s.dt || 1 / 60) / d) : 1; if (g.k <= 0) { s.glide = null; return; }
+    p.holder.position.set(at.x + (g.endFrom.x - at.x) * g.k, 0, at.z + (g.endFrom.z - at.z) * g.k);
+    g.walk = d * g.k > 0.25 ? Math.atan2(at.x - g.endFrom.x, at.z - g.endFrom.z) : null; return;
   } else {
     const t0 = Math.min(g.start ?? 0, g.contact - 0.05);
     if (g.kind === 'dive') g.k = smooth((t - Math.max(t0, g.contact - 0.4)) / Math.max(0.15, g.contact + 0.25 - Math.max(t0, g.contact - 0.4)));
     else if (g.kind === 'run') g.k = smooth((t - t0) / Math.max(0.2, g.contact - t0));
     else g.k = smooth((t - Math.max(t0, g.contact - 0.3)) / Math.max(0.1, g.contact - Math.max(t0, g.contact - 0.3)));
-    // a beaten dive: back to where the frames have him while he gets up
-    const gr = GROUND[g.name]; if (g.off && gr && t > gr[1]) g.k *= 1 - smooth((t - gr[1]) / 0.8);
   }
-  if (g.off) { p.holder.position.set(at.x + g.off.x * g.k, 0, at.z + g.off.z * g.k); return; }
+  if (g.off) {
+    // V21: a beaten dive: once he is on the grass he stays where he landed (the frames already walk him back for the
+    // kick-off: he slid along the ground lying down); he walks from there when he is up
+    const gr = GROUND[g.name];
+    if (gr && t > gr[0]) g.fix ||= (g.last || p.holder.position).clone();
+    if (g.fix) p.holder.position.copy(g.fix); else p.holder.position.set(at.x + g.off.x * g.k, 0, at.z + g.off.z * g.k);
+    (g.last ||= p.holder.position.clone()).copy(p.holder.position);
+    return;
+  }
   if (Math.hypot(g.to.x - at.x, g.to.z - at.z) > 9) { s.glide = null; return; }   // a reset, not a save
   p.holder.position.set(at.x + (g.to.x - at.x) * g.k, 0, at.z + (g.to.z - at.z) * g.k);
+  (g.last ||= p.holder.position.clone()).copy(p.holder.position);
 }
 
 // planted feet for a throw: the holder stays put, then blends back onto the frames' position
@@ -413,31 +476,49 @@ function applyPlant(p, s, hold) {
 }
 
 // the ball in the gloves while he holds it, following the hands in a throw until it leaves them
-function holdBall(p, s, t, idle) {
+function holdBall(p, s, t) {
   if (!p.owner || !handsAt(p, C.st.playhead ?? 0)) return;
   const name = p.cur, rel = RELEASE[name];
   if (t != null && SAVES.has(name) && t < (s.move?.plan?.contact ?? 0)) return;   // before the gloves meet it
   if (t != null && rel != null && t > rel + 0.4) return;
-  const hands = handsPos(p); if (!hands) return;
-  const fx = Math.sin(p.yaw), fz = Math.cos(p.yaw);
-  let x = hands.x + fx * 0.1, y = Math.max(0.11, hands.y), z = hands.z + fz * 0.1;
-  if ((name === 'GK_DropKick2' || name === 'GK_Drop_Kick') && t != null && t > rel) {
-    const k = smooth((t - rel) / 0.33); y += (0.15 - y) * k;          // dropped from the hands onto the foot
-  }
-  if (idle && !s.move) {
-    // bounces the ball while he waits: down to the grass and back into the hands
-    const per = 1.7, u = (s.held || 0) % per;
-    if ((s.held || 0) > 0.9 && u < 0.5) { const v = u / 0.5; y = 0.11 + (y - 0.11) * (2 * v - 1) ** 2; x = p.holder.position.x + fx * 0.32; z = p.holder.position.z + fz * 0.32; }
-  }
-  C.ballPos().set(x, y, z);
-}
-function handsPos(p) {
-  const H = p.gkHands ||= [p.model.getObjectByName('mixamorig5LeftHand'), p.model.getObjectByName('mixamorig5RightHand')];
-  if (!H[0] || !H[1]) return null;
+  const B = handBones(p); if (!B) return;
   p.holder.updateMatrixWorld(true);
-  const a = new C.THREE.Vector3(), b = new C.THREE.Vector3();
-  H[0].getWorldPosition(a); H[1].getWorldPosition(b);
-  return a.add(b).multiplyScalar(0.5);
+  const fx = Math.sin(p.yaw), fz = Math.cos(p.yaw), V = C.THREE.Vector3;
+  const L = B[0].getWorldPosition(new V()), R = B[1].getWorldPosition(new V());
+  const pos = L.clone().add(R).multiplyScalar(0.5); pos.x += fx * 0.1; pos.z += fz * 0.1;
+  // V21: one hand takes the ball for the wind-up of a throw (it floated between the hands as the arm went back)
+  const th = THROW_HAND[name];
+  if (t != null && th) {
+    const k = smooth((t - th[1]) / 0.25);
+    if (k > 0) { const H = th[0] ? R : L, F = B[th[0] ? 3 : 2]; if (F) H.add(F.getWorldPosition(new V()).sub(H).setLength(0.13)); pos.lerp(H, k); }
+  }
+  if ((name === 'GK_DropKick2' || name === 'GK_Drop_Kick') && t != null && t > rel) {
+    // dropped from the hand onto the foot that kicks it
+    const ct = contactFor(name, 0), k = C.clamp((t - rel) / Math.max(0.1, ct - rel), 0, 1), from = s.dropFrom ||= pos.clone();
+    // where the right foot meets it (measured on the bones): 0.28 m to his right, 0.74 m in front, 0.33 m up
+    const [rx, rz] = rightOf(p.yaw), hp = p.holder.position, tx = hp.x + rx * 0.28 + fx * 0.74, tz = hp.z + rz * 0.28 + fz * 0.74;
+    pos.set(from.x + (tx - from.x) * k, from.y + (0.33 - from.y) * k * k, from.z + (tz - from.z) * k);
+  } else s.dropFrom = null;
+  pos.y = Math.max(0.11, pos.y);
+  C.ballPos().copy(pos);
+  (s.heldAt ||= new V()).copy(pos); s.heldNow = true;
+}
+function handBones(p) {
+  const g = n => p.model.getObjectByName('mixamorig5' + n);
+  const H = p.gkHands ||= [g('LeftHand'), g('RightHand'), g('LeftHandMiddle1'), g('RightHandMiddle1')];
+  return H[0] && H[1] ? H : null;
+}
+// V21: when the ball leaves his hands the engine's flight starts at his feet: it joins that flight on a short arc
+// (0.3 s) instead of jumping from the hand to the grass
+function releaseArc(p, s, dt) {
+  if (s.heldAt && !s.heldNow) {
+    const ball = C.ballPos(), off = s.heldAt.clone().sub(ball);
+    s.rel = off.length() < 3 && p.holder.visible ? { off, k: 1 } : null; s.heldAt = null;
+  }
+  s.heldNow = false;
+  if (!s.rel) return;
+  s.rel.k -= dt / 0.3; if (s.rel.k <= 0) { s.rel = null; return; }
+  C.ballPos().addScaledVector(s.rel.off, s.rel.k * s.rel.k);
 }
 
 // ---- beaten by a shot: dive / jump / stay rooted, timed on the ball crossing his line
@@ -452,8 +533,18 @@ function planBeaten(p, s, head) {
     for (let i = fs.length - 1; i > 0 && fs[i][0] >= a[0]; i--) { const f = fs[i]; if (f[2] <= 0 || f[2] >= 1050) { cross = f; before = fs[i - 1]; } }
     if (!cross) continue;
     // (the frame on the line is already the goal's reset: the height and the side come from the frame before)
-    const ballAt = world(before[2], before[3]), z = before[4] / 10;
+    let ballAt = world(before[2], before[3]), z = before[4] / 10, at = cross[0] - 1;
     if (Math.abs(ballAt.x - p.pos.x) > 25) { s.done.add(key); continue; }            // not his goal
+    // V21: he stands a few metres off his line: the dive is timed on the ball going past him, not on it crossing the
+    // line behind him (he dived when the ball was already in the net, most of all in the slow motion of a goal)
+    for (let i = fs.length - 1; i > 0 && fs[i][0] > a[0]; i--) {
+      if (fs[i][0] > cross[0]) continue;
+      const b0 = world(fs[i - 1][2], fs[i - 1][3]), b1 = world(fs[i][2], fs[i][3]), g = Math.sign(p.pos.x) || 1;
+      if ((b0.x - p.pos.x) * g < 0 && (b1.x - p.pos.x) * g >= 0) {
+        const u = (p.pos.x - b0.x) / ((b1.x - b0.x) || 1e-6);
+        ballAt = b0.lerp(b1, u); z = (fs[i - 1][4] + (fs[i][4] - fs[i - 1][4]) * u) / 10; at = fs[i - 1][0] - 1 + u * (fs[i][0] - fs[i - 1][0]);
+      }
+    }
     const from = world(a[5], a[6]), yaw = yawTo(p.pos, from), [rx, rz] = rightOf(yaw);
     let lat = (ballAt.x - p.pos.x) * rx + (ballAt.z - p.pos.z) * rz;
     if (a[2] === 'pen' && a[0] % 3 === 0) lat = -Math.sign(lat || 1) * 2.4;           // sent the wrong way
@@ -466,14 +557,14 @@ function planBeaten(p, s, head) {
     else { s.done.add(key); continue; }                                                  // into the far top corner: rooted
     if (!p.A[name]) name = 'Goalkeeper_Diving_Save';
     const contact = contactFor(name, Math.min(z, 1.2)) ?? 0.9;
-    const until = (cross[0] - 1 - head) / rate;
+    const until = (at - head) / rate;
     if (until * ts > contact || head < actTime(a)) continue;                             // not yet (he reacts to the strike)
     s.done.add(key);
     if (until < -0.2 || !C.oneShot(p, name, END[name] - contact)) continue;
     p.A[name].time = Math.max(0, contact - Math.max(0, until) * ts);
     p.busy += Math.max(0, until);
     const reach = Math.min(Math.max(0, L - 0.8), 1.7) * Math.sign(lat);
-    s.plans[name] = { face: yaw, contact, at: cross[0] - 1, beaten: GROUND[name] ? new C.THREE.Vector3(rx * reach, 0, rz * reach) : null };
+    s.plans[name] = { face: yaw, contact, at, beaten: GROUND[name] ? new C.THREE.Vector3(rx * reach, 0, rz * reach) : null };
     s.cur = null;                                                                        // taken as a new move next frame
     if (window.__rfAnim_gk) bump('beaten>' + name);
     return;
@@ -487,13 +578,14 @@ function planRunup(p, s, head) {
   for (const a of C.actsBetween(head, head + rate * 2.3)) {
     if (a[3] !== p.i || !KICK_KINDS.has(a[2])) continue;
     const rs = a[13] || ''; if (rs !== 'gk' && rs !== 'fk') return;
-    const key = 'ru' + a[0]; if (s.done.has(key)) return; s.done.add(key);
-    const ball = world(a[5], a[6]);
-    if (Math.hypot(ball.x - p.pos.x, ball.z - p.pos.z) > 2.2 || p.vel.length() / gameRate() > 1) return;
+    const key = 'ru' + a[0]; if (s.done.has(key)) return;
+    const ball = world(a[5], a[6]), until = (actTime(a) - head) / rate;
+    // V21: not by the ball yet: tried again until there is no time left for a run-up (it was given up at once)
+    if (Math.hypot(ball.x - p.pos.x, ball.z - p.pos.z) > 2.2 || p.vel.length() / gameRate() > 1) { if (until < 0.7) s.done.add(key); return; }
+    s.done.add(key);
     const to = world(a[7], a[8]), dir = Math.atan2(to.x - ball.x, to.z - ball.z);
     const long = Math.hypot(a[7] - a[5], a[8] - a[6]) / 10 > 28 || a[2] === 'long' || a[2] === 'clear';
-    const until = (actTime(a) - head) / rate;
-    const R = (long ? 3.0 : 1.5) * C.clamp((until - 0.5) / 1.5, 0.35, 1), ang = dir + Math.PI - 0.45;   // from behind, slightly from the left
+    const R = (long ? 3.0 : 1.5) * C.clamp((until - 0.3) / 1.7, 0.3, 1), ang = dir + Math.PI - 0.45;   // from behind, slightly from the left
     // a planted pass: the run-in ends when the kick starts; a kick in stride (Strike_Run) carries on to the contact
     const u0 = long ? 0 : (C.CONTACT.Soccer_Pass ?? 0.43) / tsNow();
     s.runup = { at: actTime(a), off: new C.THREE.Vector3(Math.sin(ang) * R, 0, Math.cos(ang) * R), face: dir, k: 0, sp: 0, dir: 0, t0: until, u0 };
@@ -504,9 +596,9 @@ function planRunup(p, s, head) {
 function runupOffset(p, s) {
   const r = s.runup, until = (r.at - (C.st.playhead ?? 0)) / rateTicks();
   if (until < -0.3) { s.runup = null; return; }
-  // 0 → 1 while backing off (until 1.0 s before the kick), then 1 → 0 running in to the ball at the kick
-  const back = Math.min(0.9, Math.max(0.2, r.t0 - 1.0));
-  const u0 = r.u0 || 0, k = until > 1.0 ? smooth(1 - (until - 1.0) / back) : smooth((until - u0) / (1.0 - u0));
+  // 0 → 1 while backing off (the first 45% of the time there is, 1.0 s at most before the kick), then 1 → 0 running in
+  const u0 = Math.min(r.u0 || 0, r.t0 * 0.3), tb = Math.min(1.0, Math.max(u0 + 0.15, r.t0 * 0.55));
+  const k = until > tb ? smooth((r.t0 - until) / Math.max(0.15, r.t0 - tb)) : smooth((until - u0) / (tb - u0));
   const dk = k - r.k; r.k = k;
   r.sp = Math.abs(dk) * r.off.length() / Math.max(1 / 240, (r.lastNow ? (now() - r.lastNow) / 1000 : 1 / 60)); r.lastNow = now(); r.dir = Math.sign(dk);
   p.holder.position.set(p.pos.x + r.off.x * k, 0, p.pos.z + r.off.z * k);
@@ -530,7 +622,7 @@ function scoreWatch(p, s, head) {
   const sc = [sm.a[6], sm.a[7]];
   if (s.score && s.head != null && Math.abs(head - s.head) < 30 && !C.st.rp && (sc[0] > s.score[0] || sc[1] > s.score[1])) {
     const scorer = sc[0] > s.score[0] ? 0 : 1, at = now() + 450;
-    s.react = scorer !== p.side ? { name: (sc[0] + sc[1]) % 2 ? 'Angry' : 'Disappointed', at } : { name: (sc[0] + sc[1]) % 2 ? 'FistPump' : 'Clapping', at: at + 600 };
+    s.react = scorer !== p.side ? { name: p.A.Disappointed ? 'Disappointed' : 'Angry', at } : { name: (sc[0] + sc[1]) % 2 ? 'FistPump' : 'Clapping', at: at + 600 };
     if (window.__rfAnim_gk) bump('react>' + s.react.name);
   }
   s.score = sc;

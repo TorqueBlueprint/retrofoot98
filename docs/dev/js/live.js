@@ -1,8 +1,8 @@
 /* RetroFoot '98 V14 · jogo ao vivo.
  * O servidor simula; aqui mostra-se o jogo em 3D (ou 2D), o relato sincronizado com a imagem, as estatísticas,
  * os comandos do treinador (tática, substituições, intervalo) e os resultados dos outros jogos. */
-import { S, esc, num, speedSlider, actions, changes, on, emit, myClub, club, clubName, crest, matchKits, shortName, run, post, toast, isLocal, standingsOf, ext, posChip, safeColor } from './core.js?v=mxl18o0y';
-import { register, panel, empty } from './screens/registry.js?v=mxl18o0y';
+import { S, esc, num, speedSlider, actions, changes, on, emit, myClub, club, clubName, crest, matchKits, shortName, run, post, toast, isLocal, standingsOf, ext, posChip, safeColor } from './core.js?v=mxmdgdd8';
+import { register, panel, empty } from './screens/registry.js?v=mxmdgdd8';
 
 const L = window.__rfLive = { view: null, kind: null, matchId: null, since: 0, timer: null, inflight: false, shownTick: 0, shownClock: 0, shownScore: null, struct: '', evKey: '', pick: null, seen: {}, lastFetch: 0 };
 const ICON = { goal: '⚽', penalty: '⚽', 'penalty-award': '🎯', 'penalty-miss': '✖', card: '🟨', red: '🟥', injury: '✚', sub: '⇄', subwait: '⏳', tactics: '♟', shot: '◎', whistle: '📣', offside: '⚑', play: '·', pass: '·' };
@@ -337,7 +337,7 @@ async function mount() {
   let made = false;
   if (want === '3d') {
     try {
-      const mod = await import('./stadium3d.js?v=mxl18o0y');
+      const mod = await import('./stadium3d.js?v=mxmdgdd8');
       if (seq !== mountSeq || document.getElementById('stage') !== stage) return;
       if (mod.webglAvailable()) {
         // V15: the home club's stadium (its level) and a crowd that fits its size and the division
@@ -575,7 +575,14 @@ function showMoment(text, sub = '', goal = false, icon = '') {
   el.innerHTML = `${icon ? `<span class="moment-card">${icon}</span>` : ''}${esc(text)}${sub ? `<small>${esc(sub)}</small>` : ''}`;
   el.className = 'moment'; void el.offsetWidth; el.className = 'moment show' + (goal ? ' goal' : '');
 }
-function onMoment(mo) { if (RES[mo.res] && mo.res !== 'goal') showMoment(RES[mo.res]); }
+function onMoment(mo) { if (mo.res === 'foul') foulCaption(mo); else if (RES[mo.res] && mo.res !== 'goal') showMoment(RES[mo.res]); }
+// V21: a foul is named on the pitch ("Falta — X sobre Y"); a card for it is announced a moment later, when it is shown
+function foulCaption(mo) {
+  const mm = String(mo.text || '').match(/Falta de (.+) sobre (.+)\.$/);
+  L.foulAt = performance.now();
+  showMoment(/^Penálti/.test(mo.text || '') ? 'Penálti!' : 'Falta!', mm ? `${mm[1]} sobre ${mm[2]}` : '');
+}
+const afterFoul = show => { if (performance.now() - (L.foulAt || -1e9) < 1200) setTimeout(show, 1900); else show(); };
 function onGoal(side) { const m = watched(); if (m) showMoment('Golo!', club(side ? m.away : m.home)?.name, true); }
 // V16: lower-third card with the scorer (kit colour, number, name, assist), a moment after "Golo!"
 const replaysOn = () => localStorage.getItem('rf14-replays') !== '0';
@@ -629,8 +636,8 @@ function refreshEvents(m) {
     if (e.type === 'goal') { showScorer(m, e, vis); continue; }
     if (e.type === 'sub') { const mm = e.text.match(/sai (.+), entra (.+)\.$/); showMoment('Substituição', mm ? `Sai ${mm[1]} · entra ${mm[2]}` : e.text); }
     else if (e.type === 'injury') { const mm = e.text.match(/Lesão de ([^.]+)\./); showMoment('Jogador lesionado', `${mm ? mm[1] : ''} (${team})`); }
-    else if (e.type === 'red') showMoment('Expulsão!', e.text.replace(/^[^A-Za-zÀ-ú]+/, ''), false, cardIcon(e));
-    else { const mm = e.text.match(/para ([^(.]+)/); showMoment('Cartão amarelo', mm ? `${mm[1].trim()} (${team})` : e.text, false, cardIcon(e)); }
+    else if (e.type === 'red') afterFoul(() => showMoment('Expulsão!', e.text.replace(/^[^A-Za-zÀ-ú]+/, ''), false, cardIcon(e)));
+    else { const mm = e.text.match(/para ([^(.]+)/); afterFoul(() => showMoment('Cartão amarelo', mm ? `${mm[1].trim()} (${team})` : e.text, false, cardIcon(e))); }
   }
 }
 function patch() {

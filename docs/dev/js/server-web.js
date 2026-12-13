@@ -78,6 +78,7 @@ function wageDemand(p, years) {
 function renew(w, t, playerId, wage, years) {
   const p = t.players.find(x => x.id === playerId); if (!p) throw Error('Jogador inválido.');
   years = clamp(Number(years) | 0, 1, 4); wage = Math.round(Number(wage));
+  if (p.loan) throw Error('Jogador emprestado: o contrato é com o clube dele.');   // V21
   if (p.contract >= 3) throw Error('O contrato ainda é longo; renova mais perto do fim.');
   p.renewTries = p.renewSeason === w.season ? (p.renewTries || 0) : 0; p.renewSeason = w.season;
   if (p.renewTries >= 3) throw Error(`${p.name} já não quer negociar esta época.`);
@@ -101,8 +102,15 @@ function afterLeagueRound(w, results, pre, derbyOf) {
   for (const t of w.clubs) {
     // the old flat gate was paid by core.finance; with stadiums the club only earns at home
     const flat = { 1: 2500, 2: 1100, 3: 490, 4: 260 }[pre.div[t.id] || t.div];
-    t.budget -= flat; core.ledger(w, t, -flat, '(acerto: receita fixa substituída pela bilheteira real)');
+    t.budget -= flat;
+    // V21: the statement shows only the real gate: the flat line written by core.finance is taken out again
+    // (it used to stay, followed by a correction line, on every round of the coach's statement)
+    const k = (t.ledger || []).findIndex(l => l.l === 'Bilheteira e patrocínios');
+    if (k >= 0 && k < 12 && t.ledger[k].a === flat) t.ledger.splice(k, 1); else core.ledger(w, t, -flat, '(acerto: receita fixa substituída pela bilheteira real)');
     // sponsor
+    // V21: the last round of a season is still paid by that season's sponsor (a coach used to lose that payment,
+    // because the season number has already changed when this runs)
+    if (pre.season !== undefined && pre.season !== w.season && t.sponsor?.season === pre.season) { t.budget += t.sponsor.perRound; core.ledger(w, t, t.sponsor.perRound, `Patrocínio: ${t.sponsor.name || 'patrocinador'}`); }
     if (!t.sponsor || t.sponsor.season !== w.season) { if (w.round >= 3 || !isHuman(w, t.id)) t.sponsor = { ...sponsorOffers(w, t)[0], season: w.season, auto: true }; }
     if (t.sponsor?.season === w.season) { t.budget += t.sponsor.perRound; core.ledger(w, t, t.sponsor.perRound, `Patrocínio: ${t.sponsor.name || 'patrocinador'}`); }
     // stadium upkeep and construction
@@ -548,12 +556,17 @@ function aiTrade(w) {
     const buyer = pick(bots),
       seller = pick(bots);
     if (!buyer || !seller || buyer.id === seller.id) continue;
-    const pos = ["G", "D", "M", "A"].sort(
-      (a, b) => buyer.players.filter((p) => p.pos === a).length - buyer.players.filter((p) => p.pos === b).length,
-    )[0];
+    // V21: the line where the buyer is shortest for a full squad (counting heads always gave "goalkeeper",
+    // so AI clubs almost never traded with each other)
+    const full = { G: 2, D: 6, M: 6, A: 5 };
+    const short = (x) => buyer.players.filter((p) => p.pos === x).length - full[x];
+    const pos = ["G", "D", "M", "A"].sort((a, b) => short(a) - short(b))[0];
+    // V21: a full buyer, a short seller or a player on loan can never be part of an AI deal
+    if (buyer.players.length >= 25 || seller.players.length <= 14) continue;
     const options = seller.players.filter(
       (p) =>
         p.pos === pos &&
+        !p.loan &&
         seller.players.filter((q) => q.pos === pos).length > { G: 2, D: 5, M: 5, A: 3 }[pos] &&
         p.skill <= { 1: 50, 2: 43, 3: 35, 4: 27 }[buyer.div],
     );
@@ -561,7 +574,8 @@ function aiTrade(w) {
     const p = pick(options),
       cost = Math.round(valuation(p) * 0.65);
     if (buyer.budget < cost + 1400) continue;
-    transfer(w, seller, buyer, p, cost, 0);
+    // V21: a refused deal (any rule in transfer) is just skipped: an error here used to stop the whole round
+    try { transfer(w, seller, buyer, p, cost, 0); } catch { continue; }
     log(w, `IA: ${p.name} transferido do ${seller.name} para o ${buyer.name} por ${cost.toLocaleString("pt-PT")} contos.`);
     return;
   }
@@ -608,6 +622,7 @@ function youthCallUp(w, c, pos) {
   const used = new Set(c.players.map((p) => p.name));
   const p = newPlayer(randomName(c.nat || w.country || "PT", used), pos, c.nat || w.country || "PT", Math.max(8, (DIV[c.div]?.power || 25) - 8), false);
   p.age = 17 + Math.floor(Math.random() * 3); p.contract = 3;
+  p.pot = clamp(p.skill + 2 + Math.floor(Math.random() * 9), p.skill, 50);   // V21: known from the start (it used to appear only when the save was loaded)
   c.players.push(p);
   if (owner(w, c.id)) log(w, `🌱 ${p.name} (${pos}, ${p.age} anos) subiu da formação para o plantel do ${c.name}.`);
   return p;
@@ -620,8 +635,35 @@ function ensureSquads(w) {
       while (c.players.filter((p) => p.pos === pos && !p.loan).length < need && c.players.length < 25) youthCallUp(w, c, pos);
     }
     while (c.players.length < 16) youthCallUp(w, c, ["D", "M", "A", "D", "M"][c.players.length % 5]);
-    if (!human) autoLineup(c); else repairLineup(w, c);
+    if (human) ensureCanPlay(w, c);
+    // V21: an AI club that inherited a coach's formation it cannot fill (5-4-1 with four defenders) played with ten
+    else if (validateLineup(c, autoLineup(c))) { c.formation = "4-4-2"; autoLineup(c); }
   }
+}
+/** V21: formations this squad can fill, position by position. */
+function fieldable(t) {
+  const have = (pos) => t.players.filter((p) => p.pos === pos).length;
+  return Object.keys(FORMATIONS).filter((f) => ["G", "D", "M", "A"].every((pos, i) => have(pos) >= FORMATIONS[f][i]));
+}
+/**
+ * V21: a coach's club must always be able to start the next match (a squad sold down to two defenders used to block
+ * READY for ever, and with it the whole world). Order: keep his eleven; fill the gaps; change to a formation the
+ * squad can fill; as a last resort the youth team completes a 4-4-2.
+ */
+function ensureCanPlay(w, t) {
+  repairLineup(w, t);
+  if (!validateLineup(t, t.lineup)) return t.lineup;
+  let options = fieldable(t);
+  if (!options.length) {
+    for (const [pos, n] of Object.entries({ G: 1, D: 4, M: 4, A: 2 })) while (t.players.filter((p) => p.pos === pos).length < n) youthCallUp(w, t, pos);
+    options = fieldable(t);
+  }
+  if (!options.includes(t.formation)) {
+    t.formation = options.includes("4-4-2") ? "4-4-2" : options[0];
+    log(w, `📋 ${t.name}: sem jogadores para a formação escolhida, a equipa passa a jogar em ${t.formation}.`);
+  }
+  autoLineup(t);
+  return t.lineup;
 }
 function transfer(w, seller, buyer, p, amount, sellOn = 0, fullAmount = amount) {
   if (!seller || !buyer || !seller.players.some((x) => x.id === p.id)) throw Error("O jogador já não está disponível.");
@@ -694,6 +736,9 @@ function fulfill(w, o) {
     if (buyer.budget < o.amount + 300) throw Error("Saldo insuficiente.");
     buyer.budget -= o.amount;
     seller.budget += o.amount;
+    // V21: the loan fee was missing from both clubs' statements
+    ledger(w, buyer, -o.amount, "Taxa de empréstimo: " + p.name);
+    ledger(w, seller, o.amount, "Taxa de empréstimo recebida: " + p.name);
     seller.players = seller.players.filter((x) => x.id !== p.id);
     buyer.players.push(p);
     p.loan = { owner: seller.id, borrower: buyer.id, wageShare: o.wageShare };
@@ -840,6 +885,7 @@ function tableCmp(w) {
 module.exports = {
   tableCmp,
   ensureSquads,
+  ensureCanPlay,
   SQUAD_MIN,
   ledger,
   transfer,
@@ -1116,6 +1162,19 @@ function keeperTarget(e, p) {
   return { x, y };
 }
 
+// V21: a keeper does not shuffle after every metre the ball travels. He holds his spot until his ideal position has
+// drifted away by a margin that grows with the distance of the ball (a step when it is near his box, ~2 m (6.5 ft)
+// when it is in the other half), then goes there — at a walk when the ball is far — and sets again.
+function keeperMove(e, p, urgency) {
+  const kt = keeperTarget(e, p), d = hyp(kt.x - p.x, kt.y - p.y);
+  const far = hyp(e.ball.x - ownGoalX(e, p.s), e.ball.y - CY);
+  const tol = clamp((far - 14) * 0.07, 0.25, 3);
+  if (p.kset && d > tol) p.kset = false;
+  else if (!p.kset && d < Math.max(0.2, tol * 0.3)) p.kset = true;
+  if (p.kset) moveTo(e, p, p.x, p.y, urgency);
+  else moveTo(e, p, kt.x, kt.y, urgency * clamp(1.5 - far / 40, 0.4, 1) * (e.poss === p.s ? 0.55 : 1));   // no hurry when his team has it
+}
+
 // V17: how open the passing lane from the carrier to (x1, y1) is: distance (m, capped at 9) from the line
 // segment to the nearest opponent
 function laneClear(e, c, x1, y1) {
@@ -1338,6 +1397,10 @@ function gainControl(e, p, how) {
   if (how === 'header') { p.cd = 0; p.headerChance = true; }
 }
 
+// V21: a keeper with the ball in his hands keeps it for 3.5-5 s (longer when he went down for it: he has to get up)
+// before he plays it, as keepers do; before, it left his hands ~1 s after the catch
+function keeperHold(e, p, extra) { p.cd = 32 + extra + Math.floor(rnd(e) * 14); p.holdTill = e.tick + p.cd; }
+
 // ---------------------------------------------------------------- carrier decision
 function decide(e, p) {
   const s = p.s, b = e.ball, t = e.tac[s];
@@ -1433,6 +1496,8 @@ function decide(e, p) {
   if (p.pos === 'G' && e.tick - (p.gotAt ?? e.tick) > 30) {
     for (let i = opts.length - 1; i >= 0; i--) if (opts[i].k === 'carry') opts.splice(i, 1);
     opts.push({ k: 'clear', ev: -0.0001 });
+    // V21: from his hands, he would rather throw it to an unmarked team-mate than kick it long (two times in three)
+    if (e.tick - p.holdTill < 40 && rnd(e) < 0.66) for (const o of opts) if (o.k === 'pass' && !o.offside && o.ev < 0.0003 && nearestOpp(e, o.q, o.rx, o.ry).d > 8 && laneClear(e, p, o.rx, o.ry) > 5) o.ev = 0.0003;
   }
   for (const o of opts) o.score = o.ev * (1 + gauss(e) * noise);
   opts.sort((a, b2) => b2.score - a.score);
@@ -1489,7 +1554,7 @@ function aerialDuel(e) {
   const gk = e.players.find(p => p.s !== s && p.pos === 'G' && !p.off);
   // keeper comes for crosses dropping in the six-yard area
   if (gk && Math.abs(lx - gx) < 6.5 && Math.abs(ly - CY) < 10 && hyp(gk.x - lx, gk.y - ly) < 5 && rnd(e) < 0.4 + 0.4 * gk.a.kee) {
-    gk.x = lx; gk.y = ly; dbg(e, 'cross_gk'); act(e, 'save', gk, 1, lx, ly, lx, ly, b.z, 0, 'claim.centre.high'); gainControl(e, gk); gk.cd = 10; return;
+    gk.x = lx; gk.y = ly; dbg(e, 'cross_gk'); act(e, 'save', gk, 1, lx, ly, lx, ly, b.z, 0, 'claim.centre.high'); gainControl(e, gk); keeperHold(e, gk, 0); return;
   }
   const atk = near(s, 3), def = near(other(s), 3).filter(p => p.pos !== 'G');
   if (!atk.length && !def.length) { f.kind = 'cross-loose'; return; } // nobody there: drops loose
@@ -1517,7 +1582,7 @@ function aerialDuel(e) {
 }
 
 // ---------------------------------------------------------------- shooting
-const GOAL_K = 1.58,   // V17: raised from 1.45 — tighter defending (V17 movement) and fewer cheap restarts lowered the goal rate
+const GOAL_K = 1.72,   // V17: raised from 1.45 — tighter defending (V17 movement) and fewer cheap restarts lowered the goal rate
       HOME_K = [1.12, 0.92], STR_EXP = 0.45;
 function homeK(e, s) { return e.neutral ? 1 : HOME_K[s]; }
 function strK(e, s) { const a = e.str?.[s] || 20, b = e.str?.[other(s)] || 20; return clamp(Math.pow(a / b, STR_EXP), 0.55, 1.8); }
@@ -1556,6 +1621,12 @@ function shoot(e, p, penalty, freeKick) {
   const r = rnd(e);
   let outcome = blocked ? 'blocked' : r < adj ? 'goal' : r < pOn ? 'saved' : 'off';
   if (outcome === 'saved' && !keeper) outcome = 'goal'; // keeper sent off: nobody in goal
+  // V21: a free kick that was not going in often dies on the wall (about one in three of them)
+  let wallHit = false;
+  if (freeKick && freeKick.wall && outcome !== 'goal') {
+    const set = freeKick.wall.map(w => e.players[w.i]).filter((q, k) => live(q) && hyp(q.x - freeKick.wall[k].x, q.y - freeKick.wall[k].y) < 1);
+    if (set.length && rnd(e) < 0.16 + 0.03 * set.length) { blocked = set[Math.floor(rnd(e) * set.length)]; outcome = 'blocked'; wallHit = true; }
+  }
   dbg(e, 'out_' + outcome);
   e.m.shots[side]++;
   { const dd = Math.round(hyp(gx - b.x, CY - b.y) / 5) * 5; dbg(e, 'shotd_' + dd); dbg(e, 's' + s + '_shotd_' + dd); dbg(e, 'shot_' + (penalty ? 'pen' : freeKick ? 'fk' : header ? 'head' : 'open')); }
@@ -1569,9 +1640,18 @@ function shoot(e, p, penalty, freeKick) {
   // beside the post), and a lob "over" could still be under the bar at the line.
   let ty, tz = 0, yl = null;
   if (outcome === 'goal') { yl = CY + kSide * (1.2 + rnd(e) * 2.2); tz = rnd(e) < 0.3 ? 1 + rnd(e) * 1.2 : 0; }
-  else if (outcome === 'saved') { ty = keeper ? keeper.y + (rnd(e) - 0.5) * 2.2 : CY; tz = rnd(e) < 0.3 ? 1.2 : 0; }
+  else if (outcome === 'saved') {
+    // V21: a saved shot comes at the keeper (he stands and catches or blocks it) or up to ~2.5 m (8 ft) to one side
+    // (a dive), along the ground or at any height under the bar; before, all were within a step, low or at 1.2 m
+    const u = rnd(e) - 0.5, r = rnd(e), o = Math.abs(u) < 0.28 ? u * 3 : Math.sign(u) * (1.1 + (Math.abs(u) - 0.28) * 6.4);
+    tz = r < 0.4 ? 0 : 0.5 + (r - 0.4) * 2.7;
+    // the path passes that far beside him at his own depth (not at the aim point behind the line: an angled shot
+    // was metres away from him there), and stays between the posts
+    if (keeper && Math.abs(keeper.x - b.x) > 1 && Math.abs(gx - b.x) > Math.abs(gx - keeper.x)) yl = clamp(b.y + (keeper.y + o - b.y) * (gx - b.x) / (keeper.x - b.x), CY - GOAL_HALF + 0.3, CY + GOAL_HALF - 0.3);
+    else ty = keeper ? keeper.y + o : CY;
+  }
   else if (outcome === 'off') { const over = rnd(e) < 0.45; yl = over ? CY + (rnd(e) - 0.5) * 6 : CY + (rnd(e) < 0.5 ? -1 : 1) * (GOAL_HALF + 0.5 + rnd(e) * 4); tz = over ? 3.4 + rnd(e) * 1.8 : 0.4; e._over = over; }
-  else { ty = blocked.y; }
+  else { ty = blocked.y; if (wallHit) tz = 0.9; }
   const tx = outcome === 'blocked' ? blocked.x : gx + (gx > W / 2 ? 1.5 : -1.5);
   // carry the line point on to the aim point behind the line (straight path from the ball)
   if (yl !== null) { const k = Math.abs(gx - b.x) > 0.3 ? (tx - b.x) / (gx - b.x) : 1; ty = b.y + (yl - b.y) * k; }
@@ -1589,7 +1669,7 @@ function shoot(e, p, penalty, freeKick) {
   let rd = Math.min(d, Math.abs((gx - b.x) / (ux || 1e-6)));
   if (outcome === 'blocked') rd = Math.max(0.5, (blocked.x - b.x) * ux + (blocked.y - b.y) * uy);
   if (outcome === 'saved' && keeper) rd = Math.max(0.5, Math.min(rd - 0.3, (keeper.x - b.x) * ux + (keeper.y - b.y) * uy));
-  e.shot = { outcome, shooter: e.players.indexOf(p), side: s, keeper: keeper ? e.players.indexOf(keeper) : -1, blocker: blocked ? e.players.indexOf(blocked) : -1, tx, ty, penalty: !!penalty, header, over: outcome === 'off' && !!e._over, xg: raw, x0: b.x, y0: b.y, ux, uy, rd };
+  e.shot = { outcome, shooter: e.players.indexOf(p), side: s, keeper: keeper ? e.players.indexOf(keeper) : -1, blocker: blocked ? e.players.indexOf(blocked) : -1, tx, ty, penalty: !!penalty, header, wall: wallHit, over: outcome === 'off' && !!e._over, xg: raw, x0: b.x, y0: b.y, ux, uy, rd };
   { const rs = restartOf(e, p); act(e, penalty ? 'pen' : header ? 'header' : volley ? 'volley' : 'shot', p, e._actF ?? (header ? 1 : 0), b.x, b.y, tx, ty, apexOf(b.z, b.vz), v, outcome, freeKick ? 'fk' : penalty ? 'pen' : rs); }
   p.cd = 6;
 }
@@ -1607,10 +1687,10 @@ function resolveShot(e) {
   b.x = sh.x0 + sh.ux * sh.rd; b.y = sh.y0 + sh.uy * sh.rd;
   if (sh.outcome === 'blocked') {
     const bl = e.players[sh.blocker];
-    event(e, 'shot', `Remate de ${p.nm} bloqueado por ${bl.nm}.`, s, p, false, 'block');
+    event(e, 'shot', sh.wall ? `Livre de ${p.nm} bate na barreira.` : `Remate de ${p.nm} bloqueado por ${bl.nm}.`, s, p, false, 'block');
     e.shot = null;
     const bx = b.x, by = b.y, bz = b.z;
-    if (rnd(e) < 0.5) { cornerOff(e, s, gx, b.y); actOut(e, 'block', bl, fr, bx, by, bz, 'corner'); return true; }
+    if (rnd(e) < (sh.wall ? 0.25 : 0.5)) { cornerOff(e, s, gx, b.y); actOut(e, 'block', bl, fr, bx, by, bz, 'corner'); return true; }
     const away = gx > W / 2 ? Math.PI : 0, ang = away + (rnd(e) - 0.5) * 2.6;
     b.vx = Math.cos(ang) * 7; b.vy = Math.sin(ang) * 7; b.vz = 2; b.last = bl.s; b.lastP = sh.blocker; e.touch = 'site6';
     act(e, 'block', bl, fr, bx, by, bx + b.vx * 0.6, by + b.vy * 0.6, apexOf(bz, 2), 7, 'loose');
@@ -1626,7 +1706,7 @@ function resolveShot(e) {
     const lat = (b.y - gk.y) * dirOf(e, gk.s), bz = b.z, bx = b.x, by = b.y;
     const how = `${Math.abs(lat) < 0.9 ? 'centre' : lat > 0 ? 'right' : 'left'}.${bz > 1.5 ? 'high' : bz < 0.5 ? 'low' : 'mid'}`;
     gk.x = clamp(b.x, 0.3, W - 0.3); gk.y = b.y;
-    if (hold) { act(e, 'save', gk, fr, bx, by, gk.x, gk.y, bz, 0, 'catch.' + how); b.last = gk.s; gainControl(e, gk); gk.cd = 12; e.lastPass = null; return true; }
+    if (hold) { act(e, 'save', gk, fr, bx, by, gk.x, gk.y, bz, 0, 'catch.' + how); b.last = gk.s; gainControl(e, gk); keeperHold(e, gk, Math.abs(lat) >= 0.9 || bz < 0.5 ? 20 : 0); e.lastPass = null; return true; }
     // parry: corner or loose ball
     b.last = gk.s; b.lastP = sh.keeper; e.touch = 'site7';
     if (rnd(e) < 0.6) { cornerOff(e, s, gx, b.y); actOut(e, 'save', gk, fr, bx, by, bz, 'parry.' + how); }
@@ -1730,7 +1810,7 @@ function cornerOff(e, side, goalLineX, nearY) {
   }
   setRestart(e, 'corner', side, goalLineX, cy);
 }
-function setRestart(e, type, side, x, y) {
+function setRestart(e, type, side, x, y, info) {
   const b = e.ball;
   startGhost(e);
   b.own = -1; b.vx = b.vy = b.vz = 0; b.z = 0;
@@ -1744,7 +1824,71 @@ function setRestart(e, type, side, x, y) {
   b.x = rx; b.y = ry;
   const wait = { throw: 9, goalkick: 14, corner: 16, freekick: 12, penalty: 22, kickoff: 18 }[type] || 10;
   e.restart = { type, side, x: rx, y: ry, taker: -1, wait };
+  if (info) Object.assign(e.restart, info);
+  if (type === 'freekick') planFreeKick(e, e.restart);
+  else if (type === 'penalty' && e.restart.foul) e.restart.wait = 36; // V21: the foul is seen (fall, whistle, card) before the spot kick
   if (type === 'corner') e.m.corners[sideKey(side)]++;
+}
+
+// ---------------------------------------------------------------- free kicks (V21)
+// A foul leaves a scene the viewer can read: the fouled player stays down for a moment, the fouler stands (longer when
+// he is booked), everybody walks to his place and the opponents retreat 9.15 m (10 yd). A direct free kick within 30 m
+// of goal gets a wall of 2-5 men on the line ball → near post, the keeper covers the other side, the rest of both teams
+// line up in the box, and the kick waits until the wall is set.
+const FK_DIST = 9.15, FK_NEAR = 30, FK_DOWN = 38, FK_STAND = 10, FK_BOOKED = 46, FK_SENT = 50; // metres; match ticks
+function planFreeKick(e, r) {
+  if (!r.foul) return;                                   // offside: indirect, taken quickly as before
+  r.wait = 24;
+  const s = r.side, ds = other(s), gx = goalX(e, s), dG = hyp(gx - r.x, CY - r.y);
+  if (dG > FK_NEAR) return;
+  const depth = Math.abs(gx - r.x), offY = Math.abs(r.y - CY);
+  // a shooting position: inside a cone in front of the goal (from wide of it the ball is crossed)
+  r.shoot = offY <= depth * 0.75 + 4;
+  let n = dG <= 21.5 ? 5 : dG <= 25 ? 4 : dG <= 28 ? 3 : 2;
+  if (!r.shoot) n = 2; else if (offY > 13) n = Math.max(2, n - 1);
+  // the wall: 9.15 m from the ball, first man just outside the line to the near post, the others towards the far post
+  const near = r.y >= CY ? 1 : -1, px = gx, py = CY + near * GOAL_HALF;
+  const dP = hyp(px - r.x, py - r.y) || 1, ux = (px - r.x) / dP, uy = (py - r.y) / dP;
+  let nx = -uy, ny = ux; if (ny * near > 0) { nx = -nx; ny = -ny; }   // across the line, pointing to the far post
+  const dist = Math.min(FK_DIST + 0.1, dP - 0.5), cx = r.x + ux * dist, cy = r.y + uy * dist;
+  const spots = [];
+  for (let k = 0; k < n; k++) spots.push({ x: clamp(cx + nx * (k * 0.7 - 0.4), 0.3, W - 0.3), y: cy + ny * (k * 0.7 - 0.4) });
+  // who: the men nearest to it, midfielders and forwards before defenders (these mark in the box); never the booked man
+  const mx = cx + nx * n * 0.3, my = cy + ny * n * 0.3;
+  const men = e.players.map((p, i) => ({ p, i })).filter(o => o.p.s === ds && !o.p.off && !o.p.inj && o.p.pos !== 'G' && !(r.foul.card && o.i === r.foul.d))
+    .sort((a, c) => hyp(a.p.x - mx, a.p.y - my) + (a.p.pos === 'D' ? 9 : 0) - hyp(c.p.x - mx, c.p.y - my) - (c.p.pos === 'D' ? 9 : 0)).slice(0, n);
+  // side by side in the order they already stand in, so nobody crosses a team-mate on the way
+  men.sort((a, c) => (a.p.x * nx + a.p.y * ny) - (c.p.x * nx + c.p.y * ny));
+  r.wall = men.map((o, k) => ({ i: o.i, x: spots[k].x, y: spots[k].y }));
+  r.near = near;
+  // both teams line up in the box a little behind the wall (depth from the goal line)
+  r.line = clamp(Math.abs(gx - cx) - 2.5, 5.5, 15);
+  if (r.shoot) r.tk = { x: r.x - ux * 0.7, y: r.y - uy * 0.7 };       // the taker stands behind the ball, facing the goal
+  r.wait = 40;
+}
+// the wall is set when every man of it (still on the pitch) stands on his spot
+function wallSet(e, r) {
+  return r.wall.every(w => { const p = e.players[w.i]; return !live(p) || hyp(p.x - w.x, p.y - w.y) < 0.45; });
+}
+// nobody of the defending side within 9.15 m of the ball: a target inside the circle is pushed out to its edge
+function keepDistance(r, t) {
+  const dd = hyp(t.x - r.x, t.y - r.y);
+  if (dd >= FK_DIST + 0.35) return t;
+  const k = (FK_DIST + 0.45) / (dd || 1), ax = dd ? t.x - r.x : 1, ay = dd ? t.y - r.y : 0;
+  return { x: clamp(r.x + ax * k, 0.5, W - 0.5), y: clamp(r.y + ay * k, 0.5, H - 0.5) };
+}
+// the way there never goes through the circle: a man inside it leaves by the shortest way, a man whose path would
+// cut across it goes round its edge (a wall man may stand right on the edge: `slack`)
+function roundBall(r, p, t, slack = -0.2) {
+  const dp = hyp(p.x - r.x, p.y - r.y);
+  if (dp < FK_DIST - slack) return keepDistance(r, { x: p.x, y: p.y });
+  const dx = t.x - p.x, dy = t.y - p.y, L2 = dx * dx + dy * dy;
+  if (L2 < 0.25) return t;
+  const u = clamp(((r.x - p.x) * dx + (r.y - p.y) * dy) / L2, 0, 1);
+  if (hyp(p.x + dx * u - r.x, p.y + dy * u - r.y) >= FK_DIST - 0.05) return t;
+  const a0 = Math.atan2(p.y - r.y, p.x - r.x), a1 = Math.atan2(t.y - r.y, t.x - r.x);
+  const da = Math.atan2(Math.sin(a1 - a0), Math.cos(a1 - a0)), a = a0 + Math.sign(da || 1) * Math.min(Math.abs(da), 0.3), rr = Math.max(dp, FK_DIST + 0.6);
+  return { x: clamp(r.x + Math.cos(a) * rr, 0.5, W - 0.5), y: clamp(r.y + Math.sin(a) * rr, 0.5, H - 0.5) };
 }
 
 function chooseTaker(e) {
@@ -1755,7 +1899,11 @@ function chooseTaker(e) {
   if (r.type === 'penalty') return ps.filter(p => p.pos !== 'G').sort((a, b) => b.a.sho - a.a.sho)[0];
   if (r.type === 'kickoff') return ps.filter(p => p.pos === 'A' || p.pos === 'M').sort((a, b) => hyp(a.x - r.x, a.y - r.y) - hyp(b.x - r.x, b.y - r.y))[0] || ps[0];
   if (r.type === 'corner') return ps.filter(p => p.pos === 'M' || p.role === 'W' || p.role === 'FB').sort((a, b) => b.a.pas - a.a.pas)[0] || ps[0];
-  return ps.filter(p => p.pos !== 'G').sort((a, b) => hyp(a.x - r.x, a.y - r.y) - hyp(b.x - r.x, b.y - r.y))[0] || ps[0];
+  // V21: a free kick in a shooting position is taken by the best striker of the ball among those near enough;
+  // the player who was fouled (on the ground) leaves the kick to a team-mate when one is close
+  const down = r.foul ? e.players[r.foul.c] : null, dT = p => hyp(p.x - r.x, p.y - r.y);
+  if (r.type === 'freekick' && r.wall && r.shoot) return ps.filter(p => p.pos !== 'G' && dT(p) < 40).sort((a, b) => b.a.sho - a.a.sho)[0] || ps[0];
+  return ps.filter(p => p.pos !== 'G').sort((a, b) => dT(a) + (a === down ? 14 : 0) - dT(b) - (b === down ? 14 : 0))[0] || ps[0];
 }
 
 function setupKickoff(e, side) {
@@ -1769,7 +1917,7 @@ function setupKickoff(e, side) {
   e.restart = { type: 'kickoff', side, x: W / 2, y: CY, taker: -1, wait: 12 };
 }
 
-function restartPositions(e, p, r) {
+function restartPositions(e, p, r, i) {
   // where off-ball players stand while the ball is dead
   const ownBox = ownGoalX(e, p.s), oppBox = goalX(e, p.s), d = dirOf(e, p.s);
   if (r.type === 'kickoff') {
@@ -1795,9 +1943,21 @@ function restartPositions(e, p, r) {
     if (Math.abs(p.x - gx) < BOX_D + 3 && Math.abs(p.y - CY) < BOX_HALF + 2) return { x: gx + out * (BOX_D + 4), y: p.y };
     return null;
   }
-  if (r.type === 'freekick' && p.s !== r.side) {
-    const dd = hyp(p.x - r.x, p.y - r.y);
-    if (dd < 9.15) { const k = 9.2 / (dd || 1); return { x: r.x + (p.x - r.x) * k, y: r.y + (p.y - r.y) * k }; }
+  if (r.type === 'freekick' && r.wall) {
+    // V21: close direct free kick: the wall, and both teams lined up in the box behind it
+    const w = r.wall.find(q => q.i === i);
+    if (w) return { x: w.x, y: w.y, wall: true };
+    if (p.pos === 'G') return p.s === r.side || !r.shoot ? null : { x: ownBox + d * 1.0, y: CY - r.near * 1.3 };   // the keeper takes the side the wall leaves open
+    const dgx = goalX(e, r.side), dd = dirOf(e, r.side);
+    if (p.s !== r.side) {
+      if (p.pos === 'D' || p.role === 'DM') return keepDistance(r, { x: dgx - dd * r.line, y: CY + ((p.k * 29) % 19 - 9) });
+      return null;
+    }
+    if (p.pos === 'A' || p.role === 'AM' || (p.role === 'CB' && (p.k % 2 === 1 || e.tac[p.s].cornerCB)) || (p.role === 'CM' && p.k % 2 === 0)) {
+      // on the last line, a step onside
+      const f = Math.min(fx(e, p.s, dgx - dd * (r.line + 1)), offsideLine(e, p.s) - 0.008);
+      return { x: wx(e, p.s, f), y: CY + ((p.k * 37) % 17 - 8) };
+    }
   }
   return null;
 }
@@ -1806,14 +1966,21 @@ function takeRestart(e, p) {
   const r = e.restart, b = e.ball;
   e.restart = null; e.ghost = null;
   b.x = r.x; b.y = r.y; b.own = -1;
-  p.x = r.x - dirOf(e, p.s) * 0.6; p.y = r.y;
+  p.x = r.tk ? r.tk.x : r.x - dirOf(e, p.s) * 0.6; p.y = r.tk ? r.tk.y : r.y;
   gainControl(e, p);
   e.flight = null;
   e.rsTaker = { p: e.players.indexOf(p), type: RS_KIND[r.type] || r.type, tick: e.tick };
   if (r.type === 'penalty') return shoot(e, p, true);
   if (r.type === 'freekick') {
     const xg = baseXG(e, p.s, r.x, r.y);
-    if (xg > 0.03 && hyp(goalX(e, p.s) - r.x, CY - r.y) < 30 && rnd(e) < 0.6 + p.a.sho * 0.3) return shoot(e, p, false, true);
+    if (xg > 0.03 && hyp(goalX(e, p.s) - r.x, CY - r.y) < 30 && rnd(e) < 0.6 + p.a.sho * 0.3) return shoot(e, p, false, r.wall ? r : true);
+    if (r.wall) {
+      // V21: from further out some are still struck at goal over the wall; the others are crossed into the box
+      if (r.shoot && rnd(e) < 0.2 + p.a.sho * 0.3) return shoot(e, p, false, r);
+      const gx = goalX(e, p.s), tgt = teamPlayers(e, p.s).filter(q => q !== p && Math.abs(q.x - gx) < 18 && Math.abs(q.y - CY) < 14);
+      const q = tgt.length && rnd(e) < 0.8 ? tgt[Math.floor(rnd(e) * tgt.length)] : null;
+      if (q) return kickBall(e, p, q.x, q.y, 'cross', q);
+    }
   }
   if (r.type === 'corner') {
     const tgt = teamPlayers(e, p.s).filter(q => q !== p && Math.abs(q.x - goalX(e, p.s)) < 15 && Math.abs(q.y - CY) < 12);
@@ -1867,17 +2034,33 @@ function tackle(e, d, c) {
     else { b.own = -1; const ang = rnd(e) * Math.PI * 2; b.vx = Math.cos(ang) * 4 + d.vx; b.vy = Math.sin(ang) * 4 + d.vy; b.last = d.s; b.lastP = e.players.indexOf(d); e.touch = 'site8'; e.flight = null; act(e, 'tackle', d, 0, bx, by, bx + b.vx * 0.6, by + b.vy * 0.6, 0, hyp(b.vx, b.vy), 'won.loose'); }
     return;
   }
-  if (r < pSucc + (foulBase + 0.05) * (inOwnBox(e, d) ? 0.55 : 1)) { const b = e.ball; act(e, 'tackle', d, 0, b.x, b.y, c.x, c.y, 0, 0, 'foul'); foul(e, d, c); }
+  if (r < pSucc + (foulBase + 0.05) * (inOwnBox(e, d) ? 0.55 : 1)) {
+    const b = e.ball;
+    if (advantage(e, d, c)) { c.tk = 8; act(e, 'tackle', d, 0, b.x, b.y, b.x, b.y, 0, 0, 'lost'); act(e, 'dribble', c, 0, b.x, b.y, b.x + c.vx * 0.6, b.y + c.vy * 0.6, 0, hyp(c.vx, c.vy), 'beat'); }
+    else { act(e, 'tackle', d, 0, b.x, b.y, c.x, c.y, 0, 0, 'foul'); foul(e, d, c); }
+  }
   else { c.tk = 3; const b = e.ball; act(e, 'tackle', d, 0, b.x, b.y, b.x, b.y, 0, 0, 'lost'); act(e, 'dribble', c, 0, b.x, b.y, b.x + c.vx * 0.6, b.y + c.vy * 0.6, 0, hyp(c.vx, c.vy), 'beat'); } // carrier beats the tackle; small immunity
+}
+
+// V21 (advantage): the fouled player rides the challenge in the other half with nobody else near him to stop the
+// attack: the referee lets play go on (the foul is counted and reported, no free kick, no card).
+function advantage(e, d, c) {
+  if (fx(e, c.s, c.x) < 0.55 || inOwnBox(e, d)) return false;
+  for (const o of e.players) if (o.s === d.s && !o.off && o !== d && o.pos !== 'G' && hyp(o.x - c.x, o.y - c.y) < 8) return false;
+  if (rnd(e) > 0.4) return false;
+  e.m.fouls[sideKey(d.s)]++;
+  event(e, 'foul', `Falta de ${d.nm} sobre ${c.nm}: o árbitro dá a lei da vantagem.`, c.s, c);
+  return true;
 }
 
 function foul(e, d, c) {
   const m = e.m, side = sideKey(d.s);
   m.fouls[side]++;
-  event(e, 'foul', `Falta de ${d.nm} sobre ${c.nm}.`, c.s, c, true, 'foul'); // quiet: used by the 3D view (the player falls)
   const t = e.tac[d.s];
   const inBox = Math.abs(c.x - ownGoalX(e, d.s)) < BOX_D && Math.abs(c.y - CY) < BOX_HALF;
-  const card = rnd(e) < (t.i === 'Alta' ? 0.2 : 0.155) + (inBox ? 0.08 : 0);
+  event(e, 'foul', `${inBox ? 'Penálti! ' : ''}Falta de ${d.nm} sobre ${c.nm}.`, c.s, c, true, 'foul'); // quiet: used by the 3D view (the player falls, caption)
+  const ev0 = m.events.length;
+  const card = rnd(e) < (t.i === 'Alta' ? 0.22 : 0.17) + (inBox ? 0.08 : 0); // V21: a little up, the fouls played on (advantage) bring no card
   if (rnd(e) < 0.005) sendOff(e, d, `Cartão vermelho direto para ${d.nm}! Falta grave sobre ${c.nm}.`);
   else if (card) {
     d.yc++;
@@ -1885,12 +2068,15 @@ function foul(e, d, c) {
     else event(e, 'card', `Cartão amarelo para ${d.nm} (falta sobre ${c.nm}).`, d.s, d, false, 'card');
   }
   if (rnd(e) < 0.035 && !c.inj) e.pendingInjury = e.players.indexOf(c);
-  setRestart(e, inBox ? 'penalty' : 'freekick', c.s, c.x, c.y);
+  // V21: who fouled whom and whether a card came out (index of the two players, tick of the foul)
+  const booked = m.events.slice(ev0).some(v => v.type === 'card' || v.type === 'red');
+  c.vx = c.vy = 0; d.vx = d.vy = 0;
+  setRestart(e, inBox ? 'penalty' : 'freekick', c.s, c.x, c.y, { foul: { d: e.players.indexOf(d), c: e.players.indexOf(c), t: e.tick, card: booked } });
   if (inBox) event(e, 'penalty-award', `Penálti para o ${e.teamNames[c.s]}! Falta de ${d.nm} sobre ${c.nm}.`, c.s, c, true);
 }
 
 function sendOff(e, p, text) {
-  p.off = true; p.vx = p.vy = 0;
+  p.off = true; p.vx = p.vy = 0; p.offT = e.tick; // V21: still drawn for a moment (see frame): the red card is shown to someone
   event(e, 'red', text, p.s, p, false, 'red');
   if (e.ball.own === e.players.indexOf(p)) e.ball.own = -1;
 }
@@ -1922,15 +2108,26 @@ function tick(e, m) {
     const taker = e.players[r.taker];
     r.wait--;
     if (taker) {
-      const sx = r.x - (r.type === 'corner' ? 0 : dirOf(e, taker.s) * 0.6);
-      moveTo(e, taker, sx, r.y, 1);
+      const sx = r.tk ? r.tk.x : r.x - (r.type === 'corner' ? 0 : dirOf(e, taker.s) * 0.6), sy = r.tk ? r.tk.y : r.y;
+      // V21: a fouled taker gets up first; nobody sprints to a free kick that waits for the wall
+      if (r.foul && r.taker === r.foul.c && e.tick - r.foul.t < FK_DOWN) taker.vx = taker.vy = 0;
+      else moveTo(e, taker, sx, sy, r.wall ? 0.75 : 1);
       // V18: throw-ins and corners have a set moment — the taker gets there, stops, picks his target — before the ball
       // is played (the 3D shows him at the flag / on the line instead of the ball already being in the box)
-      const there = hyp(taker.x - sx, taker.y - r.y) < 1.2;
+      const there = hyp(taker.x - sx, taker.y - sy) < 1.2;
       r.held = there ? (r.held || 0) + 1 : 0;
-      const HOLD = { throw: 22, corner: 20, freekick: 16 }[r.type] || 0;
-      if (r.wait <= 0 && e.celebrate <= 0 && there && r.held >= HOLD) takeRestart(e, taker);
-      else if (r.wait < -25 - HOLD) takeRestart(e, taker);
+      const HOLD = { throw: 22, corner: 20, freekick: r.wall ? 24 : 16, goalkick: 12 }[r.type] || 0;
+      // V21: the kick waits for the wall (up to ~6 s more), then for a still moment with everybody in place
+      let ready = !r.wall || r.wait < -60 || (wallSet(e, r) ? (r.set = (r.set || 0) + 1) : (r.set = 0)) >= 10;
+      // ...and for the opponents to be 9.15 m away (the referee does not wait for ever: ~4 s)
+      if (ready && r.type === 'freekick' && r.wait <= 0 && r.wait > -40) ready = !e.players.some(q => q.s !== r.side && !q.off && q.pos !== 'G' && hyp(q.x - r.x, q.y - r.y) < FK_DIST - 0.15);
+      if (r.wait <= 0 && e.celebrate <= 0 && there && r.held >= HOLD && ready) takeRestart(e, taker);
+      // V21: never from a distance — corners used to be "taken" with the taker still 12–32 m away once the patience ran out.
+      // Out of patience he takes it as soon as he is there; only after ~14 s is he put on the ball
+      else if (r.wait < -25 - HOLD - (r.wall ? 60 : 0)) {
+        if (there) takeRestart(e, taker);
+        else if (r.wait < -140) { taker.x = sx; taker.y = sy; taker.vx = taker.vy = 0; takeRestart(e, taker); }
+      }
     }
   }
 
@@ -2045,15 +2242,30 @@ function tick(e, m) {
     if (e.restart && e.restart.taker === i) { /* already moved */ }
     else if (b.own === i) { /* carrier handled below */ }
     else if (e.restart) {
-      const rp = restartPositions(e, p, e.restart);
-      if (p.pos === 'G' && !rp && e.restart.type !== 'goalkick') { const kt = keeperTarget(e, p); moveTo(e, p, kt.x, kt.y, 0.6); }
-      else if (rp) moveTo(e, p, rp.x, rp.y, 0.8);
-      else { const st = p.pos === 'G' ? keeperTarget(e, p) : shapeTarget(e, p, ballF[p.s], ballFY[p.s], e.restart.side === p.s, offL[p.s]); moveTo(e, p, st.x, st.y, 0.6); }
+      const r = e.restart, fk = r.type === 'freekick', fl = r.foul, since = fl ? e.tick - fl.t : 99;
+      const rp = restartPositions(e, p, r, i);
+      // V21: after a foul the fouled player stays down for a moment and the fouler stands (longer when he is booked)
+      if (fl && ((i === fl.c && since < FK_DOWN) || (i === fl.d && since < (fl.card ? FK_BOOKED : FK_STAND)))) { p.vx = p.vy = 0; }
+      else if (p.pos === 'G' && !rp && r.type !== 'goalkick') keeperMove(e, p, 0.6);
+      else if (rp) {
+        // V21: nobody of the defending side cuts across the 9.15 m circle on his way (a wall man stands on its edge)
+        const t = rp.wall ? (hyp(p.x - rp.x, p.y - rp.y) > 1.5 ? roundBall(r, p, rp, 0.4) : rp) : fk && p.s !== r.side && p.pos !== 'G' ? roundBall(r, p, rp) : rp;
+        moveTo(e, p, t.x, t.y, rp.wall ? 1 : 0.8);
+      } else if (p.pos === 'G') keeperMove(e, p, 0.6);
+      else {
+        let st = shapeTarget(e, p, ballF[p.s], ballFY[p.s], r.side === p.s, offL[p.s]);
+        // V21: free kick: opponents retreat 9.15 m and stay there (their place in the shape is moved out of the circle)
+        const out = fk && p.s !== r.side && p.pos !== 'G';
+        if (out) st = roundBall(r, p, keepDistance(r, st));
+        moveTo(e, p, st.x, st.y, out && hyp(p.x - r.x, p.y - r.y) < FK_DIST ? 0.9 : fl ? 0.5 : 0.6);
+      }
     } else if (e.shot && p.pos === 'G' && i === e.shot.keeper) {
-      // keeper reacts to the shot: dive toward the line of the ball
-      const sh = e.shot, gx = goalX(e, sh.side);
-      let ty = sh.outcome === 'goal' ? p.y + (sh.ty > p.y ? 1.4 : -1.4) : sh.ty;
-      moveTo(e, p, gx + (gx > W / 2 ? -0.8 : 0.8), clamp(ty, CY - GOAL_HALF - 0.5, CY + GOAL_HALF + 0.5), 1.6);
+      // keeper reacts to the shot. V21: he sets his feet where he stands (no retreat to his line while the ball flies,
+      // from where he jumped back out to the save point): a step towards a ball he will not reach, none before a
+      // save — the save itself (a catch in front of him or a dive) takes him to the ball
+      const sh = e.shot;
+      if (sh.outcome === 'saved') moveTo(e, p, p.x, p.y, 1.6);
+      else moveTo(e, p, p.x, clamp(p.y + (sh.ty > p.y ? 1.4 : -1.4), CY - GOAL_HALF - 0.5, CY + GOAL_HALF + 0.5), 1.6);
     } else if (e.flight && e.flight.to === i) {
       moveTo(e, p, e.flight.tx, e.flight.ty, 1);
     } else if (interceptor === i) {
@@ -2061,7 +2273,7 @@ function tick(e, m) {
     } else if (chaser[p.s] === i) {
       moveTo(e, p, b.x + b.vx * 0.35, b.y + b.vy * 0.35, 1);
     } else if (p.pos === 'G') {
-      const kt = keeperTarget(e, p); moveTo(e, p, kt.x, kt.y, 0.7);
+      keeperMove(e, p, 0.7);
     } else if (pressers.has(i) && carrier) {
       const gx = ownGoalX(e, p.s), dx = gx - carrier.x, dy = CY - carrier.y, d = hyp(dx, dy) || 1;
       moveTo(e, p, carrier.x + dx / d * 0.7, carrier.y + dy / d * 0.7, 1);
@@ -2205,7 +2417,7 @@ function tick(e, m) {
     const n = hyp(dx, dy) || 1;
     const sp = p.pos === 'G' ? 0 : 0.9;
     moveTo(e, p, p.x + dx / n * 6, p.y + dy / n * 6, sp);
-    if (p.cd <= 0 || (pressureOn(e, p) > 0.8 && p.cd > 1 && rnd(e) < 0.4)) execute(e, p, decide(e, p));
+    if (p.cd <= 0 || (pressureOn(e, p) > 0.8 && p.cd > 1 && !(e.tick < p.holdTill) && rnd(e) < 0.4)) execute(e, p, decide(e, p));
   }
 
   // ---------- integrate player positions
@@ -2214,12 +2426,14 @@ function tick(e, m) {
     p.x = clamp(p.x + p.vx * DT, -2, W + 2); p.y = clamp(p.y + p.vy * DT, -2, H + 2);
   }
   // bodies do not go through each other: players closer than ~0.9 m are pushed apart
+  const wl = e.restart?.wall; // V21: the men of a wall stand shoulder to shoulder
   for (let i = 0; i < e.players.length; i++) {
     const p = e.players[i]; if (p.off) continue;
     for (let j = i + 1; j < e.players.length; j++) {
       const q = e.players[j]; if (q.off) continue;
       const dx = q.x - p.x, dy = q.y - p.y, d = hyp(dx, dy);
       if (d >= 0.9) continue;
+      if (wl && d >= 0.6 && wl.some(w => w.i === i) && wl.some(w => w.i === j)) continue;
       const nx = d > 0.001 ? dx / d : 1, ny = d > 0.001 ? dy / d : 0, push = (0.9 - d) / 2;
       // the player with the ball holds his line a little better
       const kp = b.own === i ? 0.4 : b.own === j ? 1.6 : 1;
@@ -2295,7 +2509,7 @@ function tick(e, m) {
             if (inOwnBox(e, p)) ang = (ownGoalX(e, p.s) > W / 2 ? Math.PI : 0) + (rnd(e) - 0.5) * 2.4; // never back into his own net
             b.vx = Math.cos(ang) * sp; b.vy = Math.sin(ang) * sp; b.vz = 0; b.last = p.s; b.lastP = best; e.touch = 'site10'; e.flight = null; dbg(e, 'miscontrol');
             act(e, opp ? 'int' : 'ctrl', p, fr, cx, cy, cx + b.vx * 0.6, cy + b.vy * 0.6, cz, sp, 'heavy');
-          } else { act(e, opp ? 'int' : 'ctrl', p, fr, cx, cy, p.x, p.y, cz, v, p.pos === 'G' && opp ? 'gk' : 0); gainControl(e, p); }
+          } else { act(e, opp ? 'int' : 'ctrl', p, fr, cx, cy, p.x, p.y, cz, v, p.pos === 'G' && opp ? 'gk' : 0); gainControl(e, p); if (p.pos === 'G' && opp && inOwnBox(e, p)) keeperHold(e, p, 0); }
         }
       }
     }
@@ -2375,7 +2589,7 @@ function setTactics(e, side, a, b) {
 function frame(e) {
   const g = e.ghost, b = g || e.ball;
   const out = [e.tick, Math.floor(e.clock), Math.round(b.x * 10), Math.round(b.y * 10), Math.round(b.z * 10), g ? -1 : e.ball.own, e.m?.hg || 0, e.m?.ag || 0];
-  for (const p of e.players) { if (p.off) out.push(-99, -99); else out.push(Math.round(p.x * 10), Math.round(p.y * 10)); }
+  for (const p of e.players) { if (p.off && !(p.offT && e.tick - p.offT < FK_SENT)) out.push(-99, -99); else out.push(Math.round(p.x * 10), Math.round(p.y * 10)); }
   return out;
 }
 function roster(e) { return e.players.map(p => ({ id: p.id, s: p.s, n: p.num, pos: p.pos, nm: p.nm, off: p.off, inj: p.inj, yc: p.yc })); }
@@ -2676,7 +2890,11 @@ function aiBuyListed(w) {
     if (!w.members.some(m => m.clubId === t.id)) continue;
     for (const p of [...t.players]) {
       if (!p.listPrice || p.loan || t.players.length <= 14) continue;
-      const value = core.valuation(p), ratio = value * 1.15 / p.listPrice;
+      // V21: a player bought a moment ago is not resold at once, and no AI club pays far above what he is worth
+      // (a price of twice the value still found a buyer about one round in nine)
+      if ((p.noResaleUntil || 0) > w.roundsPlayed) continue;
+      const value = require('./transfers').aiWorth(w, p), ratio = value * 1.15 / p.listPrice;
+      if (p.listPrice > value * 1.15) continue;
       if (Math.random() > clamp(0.55 * ratio - 0.2, 0, 0.65)) continue;
       const buyers = w.clubs.filter(c => !w.members.some(m => m.clubId === c.id) && c.id !== t.id && p.skill <= caps[c.div] && c.budget >= p.listPrice + 1400 && c.players.length < 25);
       const buyer = buyers[Math.floor(Math.random() * buyers.length)]; if (!buyer) continue;
@@ -3337,7 +3555,7 @@ async function api(req, res, url) {
     if (w.stage === 'live') fail(409, 'A jornada está em curso.');
     const mm = game.member(w, u.id); if (!mm?.clubId) fail(400, 'Escolhe primeiro um clube.');
     const t = game.club(w, mm.clubId);
-    if (game.validateLineup(t, t.lineup)) game.repairLineup(w, t);
+    if (game.validateLineup(t, t.lineup)) game.ensureCanPlay(w, t);   // V21: never a dead end (formation change or youth call-ups)
     if (game.validateLineup(t, t.lineup)) fail(400, 'O onze titular não está completo.');
     mm.ready = !!b.ready;
     if (mm.ready && !w.deadline && w.readyTimeoutMinutes > 0) w.deadline = Date.now() + w.readyTimeoutMinutes * 60000;
@@ -3355,7 +3573,7 @@ async function api(req, res, url) {
       if (act === 'stadium') { if (b.action === 'upgrade') return club.upgradeStadium(w, team); if (b.action === 'price') return club.setPrice(team, String(b.price || '')); fail(400, 'Ação inválida.'); }
       if (act === 'sponsor') return club.chooseSponsor(w, team, String(b.kind || ''));
       if (act === 'contract') return club.renew(w, team, String(b.playerId || ''), b.wage, b.years);
-      if (act === 'release') return releasePlayer(w, team, String(b.playerId || ''));
+      if (act === 'release') return transfers.releasePlayer(w, team, String(b.playerId || ''));
     });
     return ok({ result: result ?? null });
   }
@@ -3400,41 +3618,11 @@ async function api(req, res, url) {
   if (act === 'free-agent') { const { team } = requirePlanning(w, u); const r = guard(() => transfers.signFree(w, team, String(b.playerId || ''), b.wage)); return ok({ result: r }); }
   if (act === 'loan-buy') {
     const { team } = requirePlanning(w, u);
-    const l = w.loans.find(x => x.id === String(b.loanId || '') && x.borrowerId === team.id);
-    if (!l || !l.option) fail(404, 'Opção de compra inexistente.');
-    const seller = game.club(w, l.ownerId), pl = team.players.find(x => x.id === l.playerId);
-    if (!pl) fail(404, 'Jogador indisponível.');
-    guard(() => { transfers.requireWindow(w); const why = transfers.refusal(pl, team, seller); if (why) throw Error(why); });
-    if (team.budget < l.option + 600) fail(400, 'Saldo insuficiente.');
-    if (game.owner(w, seller.id) && game.owner(w, team.id) && l.option < transfers.minHumanPrice(w, team, seller, pl)) fail(400, 'Entre treinadores a opção de compra tem de ser pelo menos metade do valor de mercado.');
-    team.budget -= l.option; seller.budget += l.option;
-    game.ledger(w, team, -l.option, 'Opção de compra: ' + pl.name); game.ledger(w, seller, l.option, 'Opção de compra: ' + pl.name);
-    // same rules as a normal transfer: 5% tax for a coach who sells, no instant resale to another coach
-    if (game.owner(w, seller.id)) { const tax = Math.round(l.option * game.TRANSFER_TAX); seller.budget -= tax; game.ledger(w, seller, -tax, 'Taxa de transferência (5%): ' + pl.name); }
-    if (game.owner(w, team.id)) pl.noResaleUntil = w.roundsPlayed + 6;
-    pl.protectedUntil = w.roundsPlayed + 4;
-    pl.loan = null; w.loans = w.loans.filter(x => x !== l);
-    game.log(w, `${team.name} exerceu a opção de compra de ${pl.name}.`);
+    guard(() => transfers.exerciseOption(w, team, String(b.loanId || '')));   // V21: the rules live in transfers.js (tested there)
     return ok();
   }
   fail(404, 'Rota não encontrada.');
 }
-/** Rescindir com um jogador: paga metade do que falta do contrato (salário × jornadas restantes ÷ 2). */
-function releasePlayer(w, t, playerId) {
-  const pl = t.players.find(x => x.id === playerId); if (!pl) throw Error('Jogador inválido.');
-  if (pl.loan) throw Error('Jogador emprestado: não podes rescindir.');
-  if (t.players.length <= 16) throw Error('Plantel curto demais (mínimo 16 jogadores).');
-  const left = Math.max(1, (pl.contract ?? 1) * 24 - w.round);
-  const cost = Math.round(pl.wage * left / 2);
-  if (t.budget < cost + 600) throw Error(`A rescisão custa ${cost.toLocaleString('pt-PT')} contos e não tens saldo suficiente.`);
-  t.budget -= cost; game.ledger(w, t, -cost, `Rescisão: ${pl.name}`);
-  t.players = t.players.filter(x => x !== pl); game.repairLineup(w, t);
-  pl.releasedBy = t.id; pl.releasedUntil = w.roundsPlayed + Math.max(6, 24 - w.round); // no cheap re-signing straight away
-  transfers.seasonRelease(w, t, pl);
-  game.log(w, `✂ ${t.name} rescindiu com ${pl.name} (custo ${cost.toLocaleString('pt-PT')} contos). Agora é agente livre.`);
-  return { cost };
-}
-
 // ---------------------------------------------------------------- static files
 const MIME = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.mjs': 'text/javascript; charset=utf-8', '.css': 'text/css; charset=utf-8', '.svg': 'image/svg+xml', '.png': 'image/png', '.jpg': 'image/jpeg', '.webp': 'image/webp', '.glb': 'model/gltf-binary', '.json': 'application/json; charset=utf-8', '.woff2': 'font/woff2', '.ico': 'image/x-icon' };
 const CSP = "default-src 'self'; img-src 'self' data: blob:; style-src 'self' 'unsafe-inline'; script-src 'self'; connect-src 'self' data: blob:; worker-src 'self' blob:; base-uri 'self'; form-action 'self'; object-src 'none'; frame-ancestors 'none'";
@@ -3569,15 +3757,34 @@ function opponent(side) { return side === 'home' ? 'away' : 'home'; }
 function humans(w, m) { return ['home', 'away'].filter(s => memberTeam(w, m[s])); }
 function lineupPlayers(t, ids) { return ids.map(pid => t.players.find(p => p.id === pid)).filter(Boolean); }
 
+// V21: injured or suspended (sent off in the club's last match)
+const unavailable = p => (p.injury || 0) > 0 || (p.susp || 0) > 0;
 function botLineup(t) {
-  // AI clubs leave injured players out when possible.
+  // AI clubs leave injured and suspended players out when possible.
   const counts = core.FORMATIONS[t.formation] || core.FORMATIONS['4-4-2'];
   const out = [];
   ['G', 'D', 'M', 'A'].forEach((pos, i) => {
-    const ps = t.players.filter(p => p.pos === pos).sort((a, b) => ((a.injury || 0) > 0) - ((b.injury || 0) > 0) || b.skill - a.skill);
+    const ps = t.players.filter(p => p.pos === pos).sort((a, b) => unavailable(a) - unavailable(b) || b.skill - a.skill);
     out.push(...ps.slice(0, counts[i]).map(p => p.id));
   });
   if (out.length === 11) t.lineup = out;
+}
+/**
+ * V21: the eleven a club really starts with. A coach's saved line-up is not touched, but a suspended player never
+ * plays and an injured one only when nobody fit can take his place (same position first; for a suspended outfield
+ * player, anyone fit who is not a keeper). AI clubs short in one line go through the same rule.
+ */
+function matchLineup(w, t) {
+  const ids = [...t.lineup];
+  for (const [i, pid] of ids.entries()) {
+    const p = t.players.find(x => x.id === pid); if (!p || !unavailable(p)) continue;
+    const bench = t.players.filter(q => !ids.includes(q.id) && !unavailable(q)).sort((a, b) => b.skill - a.skill);
+    const sub = bench.find(q => q.pos === p.pos) || (p.susp > 0 && p.pos !== 'G' ? bench.find(q => q.pos !== 'G') : null);
+    if (!sub) continue;
+    ids[i] = sub.id;
+    if (memberTeam(w, t.id)) core.log(w, `${p.susp > 0 ? '🟥' : '🚑'} ${t.name}: ${p.name} está ${p.susp > 0 ? 'castigado' : 'lesionado'} e não joga; entra ${sub.name} no onze.`);
+  }
+  return ids;
 }
 
 function newEngine(w, m) {
@@ -3594,7 +3801,7 @@ function newEngine(w, m) {
 
 function openRound(w) {
   if (w.stage === 'live') throw Error('A jornada já está a decorrer.');
-  for (const t of w.clubs) for (const p of t.players) if ((p.injury || 0) > 0) p.injury--;
+  // V21: injuries are counted down when a round ends (round.recover), so "1 jornada" means one match missed
   core.ensureSquads(w);
   for (const t of w.clubs) if (!memberTeam(w, t.id)) botLineup(t);
   const matches = [];
@@ -3610,7 +3817,7 @@ function openRound(w) {
       xg: { home: 0, away: 0 }, possession: { home: 50, away: 50 }, substitutions: { home: 0, away: 0 },
       corners: { home: 0, away: 0 }, fouls: { home: 0, away: 0 }, offsides: { home: 0, away: 0 },
       halfReady: { home: false, away: false }, halfDeadline: null, pauseDeadline: null, pausedSide: null,
-      lineups: { home: [...a.lineup], away: [...b.lineup] }, injured: [], subbedOut: [], decisions: {},
+      lineups: { home: matchLineup(w, a), away: matchLineup(w, b) }, injured: [], subbedOut: [], decisions: {},
       ballSide: 'home', ballX: 50, ballY: 50, lastActorId: null, lastAction: 'kickoff', motion: null, heatmap: Array(96).fill(0)
     };
     m.eng = newEngine(w, m);
@@ -3763,7 +3970,7 @@ function autoInjurySub(w, m, side) {
   const outId = (m.injured || []).find(id => lineup.includes(id) && !m.eng?.players.find(p => p.id === id)?.off);
   if (!outId || (m.pendingSubs || []).some(x => x.outId === outId)) return false;
   const out = t.players.find(p => p.id === outId);
-  const free = t.players.filter(p => !lineup.includes(p.id) && !(p.injury > 0) && !(m.subbedOut || []).includes(p.id) && !(m.pendingSubs || []).some(x => x.inId === p.id));
+  const free = t.players.filter(p => !lineup.includes(p.id) && !unavailable(p) && !(m.subbedOut || []).includes(p.id) && !(m.pendingSubs || []).some(x => x.inId === p.id));
   const keeperOk = p => out.pos === 'G' || p.pos !== 'G';   // a keeper only comes on for a keeper
   const pick = free.filter(p => p.pos === out.pos).sort((a, b) => b.skill - a.skill)[0] || free.filter(keeperOk).sort((a, b) => b.skill - a.skill)[0];
   if (!pick) return false;
@@ -3778,7 +3985,7 @@ function botReplace(w, m, side, outId) {
   const t = clubForSide(w, m, side), out = t.players.find(p => p.id === outId);
   const ep = m.eng.players.find(p => p.id === outId);
   if (!out || !ep || ep.off) return false;
-  const replacement = t.players.filter(p => p.pos === out.pos && !m.lineups[side].includes(p.id) && !(p.injury > 0) && !m.subbedOut.includes(p.id) && !pend.some(x => x.inId === p.id)).sort((a, b) => b.skill - a.skill)[0];
+  const replacement = t.players.filter(p => p.pos === out.pos && !m.lineups[side].includes(p.id) && !unavailable(p) && !m.subbedOut.includes(p.id) && !pend.some(x => x.inId === p.id)).sort((a, b) => b.skill - a.skill)[0];
   if (!replacement) return false;
   try { applySub(w, m, side, outId, replacement.id); } catch { return false; }
   return true;
@@ -3820,6 +4027,7 @@ function applySub(w, m, side, outId, inId) {
   if (!incoming || m.lineups[side].includes(inId) || !exiting) throw Error('Suplente inválido.');
   if (incoming.pos !== exiting.pos) throw Error('Escolhe um suplente da mesma posição.');
   if ((incoming.injury || 0) > 0) throw Error('Este suplente está lesionado.');
+  if ((incoming.susp || 0) > 0) throw Error('Este suplente está castigado e não pode jogar.');
   if ((m.subbedOut || []).includes(inId)) throw Error('Esse jogador já foi substituído neste jogo.');
   const ep = m.eng?.players.find(p => p.id === outId);
   if (ep?.off) throw Error('Um jogador expulso não pode ser substituído.');
@@ -4019,6 +4227,7 @@ function clauseOf(w, c, p) {
 function setClause(w, t, playerId, level) {
   const p = t.players.find(x => x.id === playerId); if (!p) throw Error('Jogador inválido.');
   if (!core.own(CLAUSE, level)) throw Error('Nível de cláusula inválido.');
+  if (p.loan) throw Error('Jogador emprestado: a cláusula é a do clube dele.');   // V21: it changed a wage paid by two clubs
   // work from the wage the player earns now (it may have grown since signing), not an old base
   const base = p.wage / (CLAUSE[p.clauseLevel || 'Normal']?.wage || 1);
   p.baseWage = Math.round(base);
@@ -4082,18 +4291,21 @@ function bid(w, t, auctionId, amount) {
   if (isHuman(w, a.sellerId) && isHuman(w, t.id)) { const floor = require('./transfers').minHumanPrice(w, t, f.c, f.p); if (v < floor) throw Error(`Entre treinadores a licitação mínima é metade do valor de mercado (${floor.toLocaleString('pt-PT')} contos).`); }
   const why = require('./transfers').refusal(f.p, t, core.club(w, a.sellerId)); if (why) throw Error(why);
   if (t.players.length >= 25) throw Error('Plantel cheio.');
+  // V21: said at once; before, a winning bid over the board's wage limit was dropped without a word when the auction closed
+  { const T = require('./transfers'); T.checkWages(w, t, T.wageDemand(f.p, t, f.c)); }
   if (t.budget < v + 600 + leadingTotal(w, t.id, a.id)) throw Error('Saldo insuficiente (conta também com as tuas licitações a ganhar noutros leilões).');
   const prev = a.bidderId;
   a.bid = v; a.bidderId = t.id; a.bids.unshift({ clubId: t.id, amount: v, at: Date.now() }); a.bids = a.bids.slice(0, 30);
   // anti-sniping: a bid in the last round keeps the auction open at least until the end of the next round
-  if (a.endsAt <= w.roundsPlayed + 1 && w.stage === 'live') a.endsAt = w.roundsPlayed + 1;
+  // (V21: it used to set the same round again, so a bid during the last matches could not be answered)
+  if (a.endsAt <= w.roundsPlayed + 1 && w.stage === 'live') a.endsAt = w.roundsPlayed + 2;
   core.log(w, `🔨 ${t.name} licitou ${v.toLocaleString('pt-PT')} contos por ${a.playerName}${prev && prev !== t.id ? ` (ultrapassou o ${core.club(w, prev)?.name})` : ''}.`);
   return a;
 }
 function aiBids(w) {
   for (const a of (w.auctions || []).filter(x => x.status === 'open')) {
     const f = findPlayer(w, a.playerId); if (!f) continue;
-    const value = core.valuation(f.p);
+    const value = require('./transfers').aiWorth(w, f.p);
     for (let k = 0; k < 2; k++) {
       const next = minNext(a);
       const sellerClub = core.club(w, a.sellerId);
@@ -4317,9 +4529,29 @@ function stateForWorld(w, u, account) {
   if (me && w.stage !== 'live') { const f = w.fixtures[me.div - 1]?.[w.round]?.find(g => g.home === me.id || g.away === me.id); if (f) nextDerby = social.derbyOf(w, game.club(w, f.home), game.club(w, f.away)); }
   return { ...snap, quick: !!w.quick, ext: { ...features.view(w, u.id), auctions: market.view(w), clauses: clauseView(w, me), youth: youth.view(w, me), club: club.view(w, me), social: social.view(w, u.id), ...honours.view(w, u.id), tacticOptions: tactics.OPTIONS, market: transfers.view(w, me), nextDerby, isHost: w.hostId === u.id } };
 }
+/**
+ * V21: after the matches. Injuries heal one round at a time (those picked up today start counting next round), a
+ * suspension is served by sitting out the club's match, and whoever was sent off today misses the club's next match.
+ */
+function recover(w) {
+  const hurt = new Set(), sentOff = new Set(), playedToday = new Set();
+  for (const m of w.live?.matches || []) {
+    playedToday.add(m.home); playedToday.add(m.away);
+    for (const id of m.injured || []) hurt.add(id);
+    for (const p of m.eng?.players || []) if (p.off) sentOff.add(p.id);
+    // also from the commentary, in case the engine state of a finished match was not kept in an old save
+    for (const e of m.events || []) if (e.type === 'red' && e.playerId) sentOff.add(e.playerId);
+  }
+  for (const t of w.clubs) for (const p of t.players) {
+    if (p.injury > 0 && !hurt.has(p.id)) p.injury--;
+    if (p.susp > 0 && playedToday.has(t.id)) p.susp--;
+    if (sentOff.has(p.id)) { p.susp = 1; if (game.owner(w, t.id)) game.log(w, `🟥 ${p.name} (${t.name}) foi expulso e falha o próximo jogo.`); }
+  }
+}
 /** League round or cup round finished: standings, finances, careers, cups, auctions, youth, social, honours. */
 function completeRound(w) {
   const outcomes = live.results(w); w._events = []; honours.recordScorers(w);
+  recover(w);
   const label = w.live.cup ? `${w.live.cupName} · ${w.live.cupStage}` : `Jornada ${w.round + 1}`;
   social.finishRound(w, label); live.clearFrames(w);
   if (w.live.cup) features.finishCupRound(w, outcomes);
@@ -4330,14 +4562,15 @@ function completeRound(w) {
     club.afterLeagueRound(w, outcomes, pre, (a, b) => social.derbyOf(w, a, b) === 'Dérbi');
     youth.develop(w);
     transfers.afterLeagueRound(w);
-    if (w.season !== season) { youth.newSeason(w); club.newSeason(w); }
+    // (free agents age first: whoever is released by club.newSeason has already had his birthday in the squad)
+    if (w.season !== season) { youth.newSeason(w); transfers.newSeason(w); club.newSeason(w); }
   }
   social.afterRound(w, outcomes);
   market.settle(w, buyer => w._events.push({ type: 'auction-win', clubId: buyer.id }));
   honours.afterRound(w, outcomes, w._events); delete w._events;
   return outcomes;
 }
-module.exports = { transfers, ensureAll, stateForWorld, completeRound, youth, club, social, honours, market, tactics, features };
+module.exports = { recover, transfers, ensureAll, stateForWorld, completeRound, youth, club, social, honours, market, tactics, features };
 
 },
 "server/social.js": function (module, exports, require, __dirname, __filename) {
@@ -4702,7 +4935,7 @@ function aiOffersForHumans(w) {
     if (t.players.length <= 16) continue;
     const pool = [...t.players].filter(p => !p.loan && (p.noResaleUntil || 0) <= w.roundsPlayed).sort((a, b) => core.valuation(b) - core.valuation(a)).slice(0, 10);
     const p = pool[Math.floor(Math.random() * pool.length)]; if (!p) continue;
-    const value = core.valuation(p);
+    const value = aiWorth(w, p);
     const buyers = w.clubs.filter(c => !isHuman(w, c.id) && c.id !== t.id && !refusal(p, c, t) && c.players.length < 24 && c.budget > value * 1.2 + 3000);
     const buyer = buyers[Math.floor(Math.random() * buyers.length)]; if (!buyer) continue;
     const amount = r50(value * rnd(0.82, 1.12));
@@ -4710,6 +4943,13 @@ function aiOffersForHumans(w) {
     w.offers.unshift(o); w.offers = w.offers.slice(0, 150);
     core.log(w, `📨 O ${buyer.name} fez uma proposta de ${fmt(amount)} contos por ${p.name} (${t.name}).`);
   }
+}
+/**
+ * V21: what a player is worth to an AI buyer. Someone a coach signed without a fee, this season or the last one, is
+ * not bought back for a full fee: signing free agents and selling them on paid a 4th-division club years of income.
+ */
+function aiWorth(w, p) {
+  return core.valuation(p) * (p.freeSigned !== undefined && w.season - p.freeSigned <= 1 ? 0.3 : 1);
 }
 function expireOffers(w) {
   for (const o of w.offers) if (o.status === 'pending' && w.roundsPlayed - (o.createdRound ?? w.roundsPlayed) >= 3) { o.status = 'expired'; o.turn = 'none'; o.note = 'A proposta expirou sem resposta.'; }
@@ -4800,6 +5040,7 @@ function addFree(w, p) {
   w.freeAgents ||= [];
   const base = freeAgentAsk(p);
   Object.assign(p, { listPrice: null, loan: null, clauseLevel: 'Normal', contract: 0, ask: base, freeSince: w.roundsPlayed || 0, tries: {} });
+  p.pot ??= p.skill;   // V21: set here, not by chance the next time the save is loaded
   w.freeAgents.unshift(p); w.freeAgents = w.freeAgents.slice(0, 60);
 }
 function signFree(w, t, playerId, wage) {
@@ -4818,11 +5059,12 @@ function signFree(w, t, playerId, wage) {
   checkWages(w, t, wage);
   w.freeAgents = w.freeAgents.filter(x => x !== p);
   t.budget -= bonus; core.ledger(w, t, -bonus, `Prémio de assinatura: ${p.name}`);
-  Object.assign(p, { wage, baseWage: wage, contract: 2, morale: 75, fitness: Math.min(p.fitness ?? 90, 90) });
+  const asked = p.ask;
+  Object.assign(p, { wage, baseWage: wage, contract: 2, morale: 75, fitness: Math.min(p.fitness ?? 90, 90), freeSigned: w.season, noResaleUntil: (w.roundsPlayed || 0) + 6 });
   delete p.ask; delete p.tries; delete p.freeSince;
   t.players.push(p); core.repairLineup(w, t);
   core.log(w, `✍ ${t.name} contratou o agente livre ${p.name} (${p.pos}, força ${p.skill}).`);
-  return { ok: true, ask: p.ask };
+  return { ok: true, ask: asked };
 }
 function freeAgentsRound(w) {
   ensureFreeAgents(w);
@@ -4838,6 +5080,48 @@ function freeAgentsRound(w) {
   w.freeAgents = w.freeAgents.filter(p => (w.roundsPlayed - (p.freeSince || 0)) < 30 || p.age < 33);
 }
 function seasonRelease(w, t, p) { addFree(w, p); }
+/** V21: players without a club grow older like everybody else (they stayed 30 for ever) and retire at 36. */
+function newSeason(w) {
+  for (const p of w.freeAgents || []) p.age++;
+  w.freeAgents = (w.freeAgents || []).filter(p => p.age < 36);
+}
+/** Rescindir com um jogador: paga metade do que falta do contrato (salário × jornadas restantes ÷ 2). */
+function releasePlayer(w, t, playerId) {
+  const pl = t.players.find(x => x.id === playerId); if (!pl) throw Error('Jogador inválido.');
+  if (pl.loan) throw Error('Jogador emprestado: não podes rescindir.');
+  if (t.players.length <= 16) throw Error('Plantel curto demais (mínimo 16 jogadores).');
+  if ((w.auctions || []).some(a => a.status === 'open' && a.playerId === pl.id)) throw Error('Este jogador está em leilão.');   // V21
+  const left = Math.max(1, (pl.contract ?? 1) * 24 - w.round);
+  const cost = Math.round(pl.wage * left / 2);
+  if (t.budget < cost + 600) throw Error(`A rescisão custa ${fmt(cost)} contos e não tens saldo suficiente.`);
+  t.budget -= cost; core.ledger(w, t, -cost, `Rescisão: ${pl.name}`);
+  t.players = t.players.filter(x => x !== pl); core.repairLineup(w, t);
+  pl.releasedBy = t.id; pl.releasedUntil = w.roundsPlayed + Math.max(6, 24 - w.round); // no cheap re-signing straight away
+  for (const o of w.offers) if (o.playerId === pl.id && o.status === 'pending') { o.status = 'expired'; o.turn = 'none'; o.note = 'O jogador rescindiu contrato.'; }   // V21
+  seasonRelease(w, t, pl);
+  core.log(w, `✂ ${t.name} rescindiu com ${pl.name} (custo ${fmt(cost)} contos). Agora é agente livre.`);
+  return { cost };
+}
+/** The borrower pays the agreed option and keeps the player (same rules as a normal transfer). */
+function exerciseOption(w, team, loanId) {
+  const l = w.loans.find(x => x.id === loanId && x.borrowerId === team.id);
+  if (!l || !l.option) throw Error('Opção de compra inexistente.');
+  const seller = core.club(w, l.ownerId), pl = team.players.find(x => x.id === l.playerId);
+  if (!pl || !seller) throw Error('Jogador indisponível.');
+  requireWindow(w);
+  const why = refusal(pl, team, seller); if (why) throw Error(why);
+  if (team.budget < l.option + 600) throw Error('Saldo insuficiente.');
+  if (isHuman(w, seller.id) && isHuman(w, team.id) && l.option < minHumanPrice(w, team, seller, pl)) throw Error('Entre treinadores a opção de compra tem de ser pelo menos metade do valor de mercado.');
+  team.budget -= l.option; seller.budget += l.option;
+  core.ledger(w, team, -l.option, 'Opção de compra: ' + pl.name); core.ledger(w, seller, l.option, 'Opção de compra: ' + pl.name);
+  // same rules as a normal transfer: 5% tax for a coach who sells, no instant resale to another coach
+  if (isHuman(w, seller.id)) { const tax = Math.round(l.option * core.TRANSFER_TAX); seller.budget -= tax; core.ledger(w, seller, -tax, 'Taxa de transferência (5%): ' + pl.name); }
+  if (isHuman(w, team.id)) pl.noResaleUntil = w.roundsPlayed + 6;
+  pl.protectedUntil = w.roundsPlayed + 4;
+  pl.loan = null; w.loans = w.loans.filter(x => x !== l);
+  pl.contract = Math.max(pl.contract ?? 2, 2);
+  core.log(w, `${team.name} exerceu a opção de compra de ${pl.name}.`);
+}
 function aiSeasonClearOut(w) {
   for (const c of w.clubs.filter(x => !isHuman(w, x.id) && x.players.length > 21)) {
     const old = [...c.players].filter(x => !x.loan && c.players.filter(q => q.pos === x.pos).length > core.SQUAD_MIN[x.pos]).sort((a, b) => b.age - a.age)[0];
@@ -4871,7 +5155,7 @@ function view(w, me) {
   };
 }
 
-module.exports = { owedInstalments, minHumanPrice, aiOffersForHumans, WINDOWS, CAP, windowOpen, windowInfo, requireWindow, wageDemand, wageBill, wageCap, refusal, askingPrice, aiAsSeller, aiAsBuyer, aiTurn, buildOffer, respond, settle, signFree, ensureFreeAgents, seasonRelease, aiSeasonClearOut, afterLeagueRound, playerMarket, view, checkWages };
+module.exports = { aiWorth, newSeason, releasePlayer, exerciseOption, owedInstalments, minHumanPrice, aiOffersForHumans, WINDOWS, CAP, windowOpen, windowInfo, requireWindow, wageDemand, wageBill, wageCap, refusal, askingPrice, aiAsSeller, aiAsBuyer, aiTurn, buildOffer, respond, settle, signFree, ensureFreeAgents, seasonRelease, aiSeasonClearOut, afterLeagueRound, playerMarket, view, checkWages };
 
 },
 "server/youth.js": function (module, exports, require, __dirname, __filename) {

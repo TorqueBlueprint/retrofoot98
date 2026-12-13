@@ -13,8 +13,9 @@ import { ShaderPass } from '../vendor/three/jsm/postprocessing/ShaderPass.js';
 import { UnrealBloomPass } from '../vendor/three/jsm/postprocessing/UnrealBloomPass.js';
 import { GTAOPass } from '../vendor/three/jsm/postprocessing/GTAOPass.js';
 import { OutputPass } from '../vendor/three/jsm/postprocessing/OutputPass.js';
-import { ROLE_ANIM } from './anim3d/index.js?v=mxl18o0y';
-import { STADIUMS, levelOf, standFrame, tiers, tierTop, tierZ, isAisle, standTop, standDepth, tvCamera, PITCH } from './stadiums.js?v=mxl18o0y';
+import { ROLE_ANIM } from './anim3d/index.js?v=mxmdgdd8';
+import { settled, turnStep, steadyGait } from './anim3d/outfield.js?v=mxmdgdd8';
+import { STADIUMS, levelOf, standFrame, tiers, tierTop, tierZ, isAisle, standTop, standDepth, tvCamera, PITCH } from './stadiums.js?v=mxmdgdd8';
 
 const W = 105, H = 68, IDX0 = 8;
 const GOAL_W = 7.32, GOAL_H = 2.44;
@@ -30,6 +31,7 @@ const CONTACT = { Pass_Run: 0.5, Scissor_Kick: 0.8, Soccer_Pass: 0.43, Strike: 0
   // new library (anims_v5)
   Receive_Ball: 0.8, Trap_C: 1.9, Header_A: 1.27, Spin: 0.23, GK_Catch4: 0.85, GK_Catch3: 1.5, GK_Catch1: 1.0, GK_Scoop2: 1.0, GK_BodyBlock: 1.0, GK_DropKick2: 2.13, GK_Overhand: 1.8, Penalty_B: 0.73, Kick_B: 0.43, Throw_In2: 1.5 };
 const NOT_SHOT = new Set(['foul', 'offside', 'injury', 'card', 'red']); // moments that are not shots (no slow motion)
+const CARD_LAG = 20; // V21: match ticks between the whistle for a foul and the card (the referee gets to the spot first)
 const CELEBRATIONS = ['Victory', 'Celebrate_Victory', 'Celebrate_Fist_Pump', 'Cheer', 'FistPump', 'Excited', 'Clapping'];
 const DEJECTED = ['Disappointed', 'Defeated', 'Angry', 'Surprised'];
 // V16: ball actions sent by the engine (server/engine.js ACT_FIELDS):
@@ -906,6 +908,9 @@ export function createStadium3D(container, opts = {}) {
   function play(p, name, fade = 0.22) {
     if (p.cur === name || !p.A[name]) return;
     const next = p.A[name]; next.reset(); next.setEffectiveWeight(1); next.play();
+    // V21: every idle used to start at its first frame, so players who stopped together breathed and shifted their
+    // weight in unison — each one comes in at his own point of the loop, at his own pace
+    if (name === 'Breathing_Idle') { p.idleN = (p.idleN || 0) + 1; next.time = ((p.i * 0.618 + p.idleN * 0.283) % 1) * next.getClip().duration; next.timeScale = 0.85 + (p.i * 7 % 10) * 0.03; }
     const g0 = GAIT[p.cur], g1 = GAIT[name];
     if (g0 && g1) {
       const a = p.A[p.cur], d0 = a.getClip().duration, d1 = next.getClip().duration;
@@ -1070,7 +1075,7 @@ export function createStadium3D(container, opts = {}) {
     // keep up with the body at any game speed, so nobody skates across the grass
     const rate = Math.max(0.3, (st.hz / 10) * (st.slow || 1)), real = speed / rate;
     const angTo = (x, z) => Math.atan2(x, z), wrap = a => Math.atan2(Math.sin(a), Math.cos(a));
-    const turnTo = (ry, k) => { p.yaw += wrap(ry - p.yaw) * Math.min(1, dt * k); };
+    const turnTo = (ry, k) => p.gk ? (p.yaw += wrap(ry - p.yaw) * Math.min(1, dt * k)) : turnStep(p, ry, k, dt);   // V21: outfield players never snap round in one frame
     // V15: a turn animation (90° on the spot, 180° while running) turns the body itself, so the holder keeps its
     // heading until the end and then takes the new one in a single step, exactly where the animation ends
     if (p.lock) {
@@ -1096,12 +1101,17 @@ export function createStadium3D(container, opts = {}) {
       }
     }
     // defenders and midfielders keep their eyes on the ball: eight directions (forward, diagonals, sideways, backwards)
+    // V21: a standing player who only drifts on his spot (decimetre jitter) stays in his stance: no steps on the spot
+    const still = !p.gk && p.busy <= 0 && settled(p, real, p.cur === 'Breathing_Idle');
     let mode = 'fwd';
-    if (faceTo && !p.owner && real > 0.6 && real < 5.2 && p.A.Jog_Backward && p.busy <= 0) {
+    if (faceTo && !p.owner && !still && real > 0.6 && real < 5.2 && p.A.Jog_Backward && p.busy <= 0) {
       const fx = faceTo.x - p.pos.x, fz = faceTo.z - p.pos.z;
       const a = wrap(angTo(p.vel.x, p.vel.z) - angTo(fx, fz));        // where he goes, seen from where he looks (+ = his left)
       const A = Math.abs(a), side = a > 0 ? 'L' : 'R';
-      const want = A < 0.6 ? 'fwd' : A < 1.2 ? (p.A.Jog_Diag_FL ? 'F' + side : 'fwd') : A < 2.0 ? 'S' + side : A < 2.6 ? (p.A.Jog_Diag_BL ? 'B' + side : 'back') : 'back';
+      let want = A < 0.6 ? 'fwd' : A < 1.2 ? (p.A.Jog_Diag_FL ? 'F' + side : 'fwd') : A < 2.0 ? 'S' + side : A < 2.6 ? (p.A.Jog_Diag_BL ? 'B' + side : 'back') : 'back';
+      // V21: nobody backpedals or side-steps at running pace — above a jog he turns and runs, looking back over his
+      // shoulder (midfielders ran backwards at 4-5 m/s for a tenth of the match); some slack so it does not flicker
+      if (!p.gk && want !== 'fwd') { const slack = p.mode && p.mode !== 'fwd' ? 0.3 : 0; if (real > (A < 1.2 ? 4.2 : A < 2.0 ? 3.3 : 3.0) + slack) want = 'fwd'; }
       if (want !== p.mode) { p.modeT = (p.modeT || 0) + dt; if (p.modeT > 0.18) { p.mode = want; p.modeT = 0; } } else p.modeT = 0;
       mode = p.mode || 'fwd';
       if (mode !== 'fwd') {
@@ -1121,7 +1131,7 @@ export function createStadium3D(container, opts = {}) {
     const prevReal = p.lastReal ?? real; p.lastReal = real;
     const ts = clamp(rate * 0.75, 1, 2.2);
     // V15: turning back while running: the real 180° turn instead of spinning round like a top
-    if (!p.owner && !p.gk && p.busy <= 0 && real > 1.6 && p.A.Run_Turn_180 && ['Jog_Forward', 'Run', 'Sprint'].includes(p.cur)) {
+    if (!p.owner && !p.gk && p.busy <= 0 && real > 1.6 && p.A.Run_Turn_180 && ['Jog_Forward', 'Run', 'Sprint', 'Jog_Backward', 'Jog_Diag_BL', 'Jog_Diag_BR'].includes(p.cur)) {   // V21: also out of a backpedal
       const d = wrap(angTo(p.vel.x, p.vel.z) - p.yaw);
       if (Math.abs(d) > 2.5) {
         play(p, 'Run_Turn_180', 0.12); p.A.Run_Turn_180.timeScale = ts;
@@ -1129,7 +1139,7 @@ export function createStadium3D(container, opts = {}) {
         p.holder.rotation.y = p.yaw; return;
       }
     }
-    if (real > 0.25) turnTo(angTo(p.vel.x, p.vel.z), 9);
+    if (real > 0.25 && !still) turnTo(angTo(p.vel.x, p.vel.z), 9);
     else if (faceTo && p.busy <= 0) {
       // standing still and the ball is to the side: a real 90° turn on the spot (the feet step round)
       const d = wrap(angTo(faceTo.x - p.pos.x, faceTo.z - p.pos.z) - p.yaw);
@@ -1162,12 +1172,13 @@ export function createStadium3D(container, opts = {}) {
     const hasWalk = !!p.A.Walk2, hasRun = !!p.A.Run && !p.owner;
     const up = n => p.cur === n ? -0.3 : 0.2;
     let name;
-    if (real <= (p.cur === 'Breathing_Idle' || p.cur === 'Goalkeeper_Idle' ? 0.3 : 0.18)) name = p.gk ? 'Goalkeeper_Idle' : 'Breathing_Idle';
+    if (still || real <= (p.cur === 'Breathing_Idle' || p.cur === 'Goalkeeper_Idle' ? 0.3 : 0.18)) name = p.gk ? 'Goalkeeper_Idle' : 'Breathing_Idle';
     else if (real > 4.6 + up('Sprint')) name = 'Sprint';
     else if (p.owner) name = 'Dribble';
     else if (hasRun && real > 3.0 + up('Run') + (p.cur === 'Sprint' ? -0.3 : 0)) name = 'Run';
     else if (hasWalk && real < 1.9 - up('Walk2') + (p.cur === 'Jog_Forward' ? -0.3 : 0)) name = 'Walk2';
     else name = 'Jog_Forward';
+    if (!p.gk) name = steadyGait(p, name, real, dt);            // V21: no walk-jog-walk flicker near a threshold
     let trot = 0;
     if (name === 'Breathing_Idle' || name === 'Goalkeeper_Idle') play(p, name, 0.35);
     else {
@@ -1213,14 +1224,33 @@ export function createStadium3D(container, opts = {}) {
   function stepOfficials(dt) {
     if (!st.officials.length) return;
     const bp = ball.position;
+    // V21: match ticks per real second as played right now (game speed, slow motion, catching up): signals are timed in match time
+    if (st.refPh != null && dt > 0) st.tps = lerp(st.tps || st.hz, clamp((st.playhead - st.refPh) / dt, 2, 80), Math.min(1, dt * 4));
+    st.refPh = st.playhead;
     const xs = st.players.filter(p => p.holder.visible).map(p => p.pos.x);
     const pos = xs.filter(x => x > 0).sort((a, b) => b - a), neg = xs.filter(x => x < 0).sort((a, b) => a - b);
     for (const o of st.officials) {
       let tx, tz;
-      if (o.role === 'ref') {
+      const fc = o.role === 'ref' && st.foul && st.playhead >= st.foul.tick && st.playhead - st.foul.tick < 70 ? st.foul : null;
+      if (fc) {
+        // V21: a foul: he runs to the spot (stopping ~4 m short of it), blows and points; the card comes out after that
+        const ax = o.pos.x - fc.x, az = o.pos.z - fc.z, ad = Math.hypot(ax, az) || 1, since = st.playhead - fc.tick;
+        tx = fc.x + ax / ad * 4; tz = fc.z + az / ad * 4;
+        if (!fc.point && (ad < 5.5 || since > 25)) { fc.point = true; refAct('Ref_Point', fc.card ? 10 : 16, fc.spot); }
+        else if (fc.point && fc.card && !fc.shown && since >= CARD_LAG && o.busy <= 0) {
+          fc.shown = true; refAct('Ref_Card', 22, fc.card.pos, fc.colour);
+          // the booked player protests, or just takes it
+          if (fc.card.booked?.argue) oneShot(fc.card, 'Arguing', 2.2);
+          fc.card.booked = null;
+        }
+        if (o.busy > 0) { tx = o.pos.x; tz = o.pos.z; o.vel.set(0, 0, 0); }   // he stands still while he signals
+      } else if (o.role === 'ref') {
         // diagonal system: a few metres away from the play, on the side away from the near assistant
         tx = clamp(bp.x * 0.85 - Math.sign(bp.x || 1) * 5, -W / 2 + 12, W / 2 - 12);
         tz = clamp(bp.z * 0.6 + (bp.z > 0 ? -9 : 9) * 0.8, -H / 2 + 5, H / 2 - 5);
+        // V21: never more than ~13 m from the ball (he was up to 25 m away and arrived late at fouls)
+        const fx = tx - bp.x, fz = tz - bp.z, fd = Math.hypot(fx, fz);
+        if (fd > 13) { tx = bp.x + fx / fd * 13; tz = bp.z + fz / fd * 13; }
       } else if (o.role === 'ar1') { // near touchline, right half: level with the second-last defender (or the ball)
         tx = clamp(Math.max(bp.x, pos[1] ?? 0, 0), 0, W / 2); tz = -H / 2 - 1.2;
       } else { // far touchline, left half
@@ -1229,12 +1259,13 @@ export function createStadium3D(container, opts = {}) {
       const dx = tx - o.pos.x, dz = tz - o.pos.z, d = Math.hypot(dx, dz);
       // the match plays faster than real time: the officials keep up with it like the players do
       const rate = clamp((st.hz / 10) * (st.slow || 1), 0.5, 6);
-      const vmax = (o.role === 'ref' ? 7 : 7.5) * rate, sp = Math.min(vmax, d * 1.6 * rate);
+      const vmax = (fc ? 8.5 : o.role === 'ref' ? 7 : 7.5) * rate, sp = Math.min(vmax, d * 1.6 * rate);
       o.vel.lerp(tmp.set(d > 0.05 ? dx / d * sp : 0, 0, d > 0.05 ? dz / d * sp : 0), Math.min(1, dt * 4 * rate));
       o.pos.addScaledVector(o.vel, dt);
       const speed = o.vel.length() / rate;
       // assistants run sideways along the line, everybody keeps an eye on the ball
-      const ry = Math.atan2(bp.x - o.pos.x, bp.z - o.pos.z);
+      const eye = o.busy > 0 && o.look ? o.look : bp;                 // V21: while he signals he looks at the player concerned
+      const ry = Math.atan2(eye.x - o.pos.x, eye.z - o.pos.z);
       let dr = ry - o.yaw; dr = Math.atan2(Math.sin(dr), Math.cos(dr)); o.yaw += dr * Math.min(1, dt * 5);
       o.holder.rotation.y = o.yaw;
       if (o.busy > 0) { o.busy -= dt; o.holder.rotation.y = o.yaw; if (o.busy <= 0 && o.card) o.card.visible = false; o.mixer.update(dt); if (o.busy > 0) continue; }
@@ -1264,12 +1295,17 @@ export function createStadium3D(container, opts = {}) {
     if (!oneShot(k, name, name.startsWith('GK_Dive') ? 1.8 : 1.3)) oneShot(k, Math.abs(lat) > 1.2 ? 'Goalkeeper_Diving_Save' : 'Goalkeeper_Catch', 1.6);
   }
   // the referee signals: points to a foul, shows a card (yellow or red, held in his right hand)
+  // dur: length of the signal in match ticks (V21), so it fits the engine's pause at any game speed
   function refAct(name, dur, at, cardColor) {
     const o = st.officials.find(q => q.role === 'ref'); if (!o || !o.A[name]) return;
     const nx = o.A[name]; nx.reset(); nx.setLoop(THREE.LoopOnce, 1); nx.clampWhenFinished = true; nx.play();
-    o.A[o.cur]?.crossFadeTo(nx, 0.15, false); o.cur = name; o.busy = dur;
+    // V21: at a faster game speed the signal is quicker too, so it still ends before the free kick is taken
+    const secs = dur / (st.tps || st.hz || 10);
+    nx.timeScale = clamp(0.13 * dur / secs, 1, 3);                   // 1.3× at normal speed, the same gesture in fewer real seconds when faster
+    if (o.cur !== name) o.A[o.cur]?.crossFadeTo(nx, 0.15, false);
+    o.cur = name; o.busy = secs; o.look = at || null;
     if (at) o.yaw = Math.atan2(at.x - o.pos.x, at.z - o.pos.z);
-    if (o.card) { o.card.visible = !!cardColor; if (cardColor) o.card.material.color.setHex(cardColor); }
+    if (o.card) { o.card.visible = !!cardColor; o.card.scale.setScalar(1.6); if (cardColor) o.card.material.color.setHex(cardColor); }   // V21: a little oversized, to be read from the stands
   }
   function raiseFlag(xWorld) {
     const o = st.officials.find(q => q.role === (xWorld > 0 ? 'ar1' : 'ar2'));
@@ -1641,19 +1677,31 @@ export function createStadium3D(container, opts = {}) {
     }
     // moments from the engine (save, goal, wide, over, block)
     for (const mo of st.moments) {
+      const booking = mo.res === 'card' || mo.res === 'red';
       if (!mo.res || st.shownMoment.has(mo.tick + mo.res) || mo.tick > st.playhead || mo.tick < st.playhead - 30) continue;
       st.shownMoment.add(mo.tick + mo.res);
       if (mo.res === 'offside') { const k = st.roster.findIndex(r => r.id === mo.pid); raiseFlag(k >= 0 ? st.players[k].pos.x : toX(bx)); }
       const who = mo.pid ? st.players[st.roster.findIndex(r => r.id === mo.pid)] : null;
       if (mo.res === 'foul' && who) {
         { const falls = ['Tripping', 'Fall_Flat', 'SweepFall', 'KnockedDown'].filter(n => who.A[n]), n = falls[Math.floor(Math.random() * falls.length)] || 'Fall_Flat';
-          if (!oneShot(who, n, 2.0)) oneShot(who, 'Fall_Flat', 2.0); }
+          if (!oneShot(who, n, 2.0)) oneShot(who, 'Fall_Flat', 2.0);
+          // V21: the engine keeps him down for ~3.4 match seconds: the fall takes the same match time at any game speed
+          // (he was running: without this the leftover speed cancelled the fall and he stayed on his feet)
+          const fa = who.A[who.cur]; if (fa && who.busy > 0) { fa.timeScale = clamp((st.hz / 10) * (st.slow || 1), 1, 2.2); who.busy = 2.0 / fa.timeScale; who.vel.set(0, 0, 0); } }
         // the player who made the foul went to ground with a slide tackle, the referee points to the spot
         const foe = st.players.filter(q => q.side !== who.side && !q.gk && q.holder.visible).sort((x, y) => x.pos.distanceTo(who.pos) - y.pos.distanceTo(who.pos))[0];
         if (foe && foe.pos.distanceTo(who.pos) < 3 && !st.hasActs) oneShot(foe, 'Slide_Tackle', 1.3); // with actions the tackle already played
-        refAct('Ref_Point', 2.2, who.pos);
+        // V21: the referee's part (run to the spot, point, card) is played by stepOfficials; a card given for this
+        // foul (same tick) is shown a moment later, once he has got there
+        const bk = st.moments.find(x => (x.res === 'card' || x.res === 'red') && x.tick === mo.tick);
+        const bp = bk ? st.players[st.roster.findIndex(r => r.id === bk.pid)] : null;
+        st.foul = { tick: mo.tick, x: who.pos.x, z: who.pos.z, spot: who.pos.clone(), card: bp || null, colour: bk?.res === 'red' ? 0xd81e1e : 0xffd400 };
       }
-      if ((mo.res === 'card' || mo.res === 'red') && who) { oneShot(who, 'Arguing', 2.6); refAct('Ref_Card', 2.4, who.pos, mo.res === 'red' ? 0xd81e1e : 0xffd400); }
+      if (booking && who) {
+        // the referee shows it when he has got to the spot (stepOfficials); a card with no foul scene comes at once
+        who.booked = { argue: mo.res === 'red' || mo.tick % 3 !== 0 };
+        if (!st.foul || st.foul.tick !== mo.tick || st.foul.card !== who) { refAct('Ref_Card', 24, who.pos, mo.res === 'red' ? 0xd81e1e : 0xffd400); if (who.booked.argue) oneShot(who, 'Arguing', 2.6); who.booked = null; }
+      }
       if (mo.res === 'injury' && who) { if (!oneShot(who, 'Fall_Flat', 4.0)) oneShot(who, 'Injured_Down', 3.8); } // V19: Injured_Down keeps the hips at standing height (he floated) — fall to the grass and stay down
       opts.onMoment?.(mo);
     }
