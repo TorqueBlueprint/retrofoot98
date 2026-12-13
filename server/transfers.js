@@ -149,7 +149,7 @@ function aiOffersForHumans(w) {
     if (t.players.length <= 16) continue;
     const pool = [...t.players].filter(p => !p.loan && (p.noResaleUntil || 0) <= w.roundsPlayed).sort((a, b) => core.valuation(b) - core.valuation(a)).slice(0, 10);
     const p = pool[Math.floor(Math.random() * pool.length)]; if (!p) continue;
-    const value = core.valuation(p);
+    const value = aiWorth(w, p);
     const buyers = w.clubs.filter(c => !isHuman(w, c.id) && c.id !== t.id && !refusal(p, c, t) && c.players.length < 24 && c.budget > value * 1.2 + 3000);
     const buyer = buyers[Math.floor(Math.random() * buyers.length)]; if (!buyer) continue;
     const amount = r50(value * rnd(0.82, 1.12));
@@ -157,6 +157,13 @@ function aiOffersForHumans(w) {
     w.offers.unshift(o); w.offers = w.offers.slice(0, 150);
     core.log(w, `📨 O ${buyer.name} fez uma proposta de ${fmt(amount)} contos por ${p.name} (${t.name}).`);
   }
+}
+/**
+ * V21: what a player is worth to an AI buyer. Someone a coach signed without a fee, this season or the last one, is
+ * not bought back for a full fee: signing free agents and selling them on paid a 4th-division club years of income.
+ */
+function aiWorth(w, p) {
+  return core.valuation(p) * (p.freeSigned !== undefined && w.season - p.freeSigned <= 1 ? 0.3 : 1);
 }
 function expireOffers(w) {
   for (const o of w.offers) if (o.status === 'pending' && w.roundsPlayed - (o.createdRound ?? w.roundsPlayed) >= 3) { o.status = 'expired'; o.turn = 'none'; o.note = 'A proposta expirou sem resposta.'; }
@@ -247,6 +254,7 @@ function addFree(w, p) {
   w.freeAgents ||= [];
   const base = freeAgentAsk(p);
   Object.assign(p, { listPrice: null, loan: null, clauseLevel: 'Normal', contract: 0, ask: base, freeSince: w.roundsPlayed || 0, tries: {} });
+  p.pot ??= p.skill;   // V21: set here, not by chance the next time the save is loaded
   w.freeAgents.unshift(p); w.freeAgents = w.freeAgents.slice(0, 60);
 }
 function signFree(w, t, playerId, wage) {
@@ -265,11 +273,12 @@ function signFree(w, t, playerId, wage) {
   checkWages(w, t, wage);
   w.freeAgents = w.freeAgents.filter(x => x !== p);
   t.budget -= bonus; core.ledger(w, t, -bonus, `Prémio de assinatura: ${p.name}`);
-  Object.assign(p, { wage, baseWage: wage, contract: 2, morale: 75, fitness: Math.min(p.fitness ?? 90, 90) });
+  const asked = p.ask;
+  Object.assign(p, { wage, baseWage: wage, contract: 2, morale: 75, fitness: Math.min(p.fitness ?? 90, 90), freeSigned: w.season, noResaleUntil: (w.roundsPlayed || 0) + 6 });
   delete p.ask; delete p.tries; delete p.freeSince;
   t.players.push(p); core.repairLineup(w, t);
   core.log(w, `✍ ${t.name} contratou o agente livre ${p.name} (${p.pos}, força ${p.skill}).`);
-  return { ok: true, ask: p.ask };
+  return { ok: true, ask: asked };
 }
 function freeAgentsRound(w) {
   ensureFreeAgents(w);
@@ -285,6 +294,48 @@ function freeAgentsRound(w) {
   w.freeAgents = w.freeAgents.filter(p => (w.roundsPlayed - (p.freeSince || 0)) < 30 || p.age < 33);
 }
 function seasonRelease(w, t, p) { addFree(w, p); }
+/** V21: players without a club grow older like everybody else (they stayed 30 for ever) and retire at 36. */
+function newSeason(w) {
+  for (const p of w.freeAgents || []) p.age++;
+  w.freeAgents = (w.freeAgents || []).filter(p => p.age < 36);
+}
+/** Rescindir com um jogador: paga metade do que falta do contrato (salário × jornadas restantes ÷ 2). */
+function releasePlayer(w, t, playerId) {
+  const pl = t.players.find(x => x.id === playerId); if (!pl) throw Error('Jogador inválido.');
+  if (pl.loan) throw Error('Jogador emprestado: não podes rescindir.');
+  if (t.players.length <= 16) throw Error('Plantel curto demais (mínimo 16 jogadores).');
+  if ((w.auctions || []).some(a => a.status === 'open' && a.playerId === pl.id)) throw Error('Este jogador está em leilão.');   // V21
+  const left = Math.max(1, (pl.contract ?? 1) * 24 - w.round);
+  const cost = Math.round(pl.wage * left / 2);
+  if (t.budget < cost + 600) throw Error(`A rescisão custa ${fmt(cost)} contos e não tens saldo suficiente.`);
+  t.budget -= cost; core.ledger(w, t, -cost, `Rescisão: ${pl.name}`);
+  t.players = t.players.filter(x => x !== pl); core.repairLineup(w, t);
+  pl.releasedBy = t.id; pl.releasedUntil = w.roundsPlayed + Math.max(6, 24 - w.round); // no cheap re-signing straight away
+  for (const o of w.offers) if (o.playerId === pl.id && o.status === 'pending') { o.status = 'expired'; o.turn = 'none'; o.note = 'O jogador rescindiu contrato.'; }   // V21
+  seasonRelease(w, t, pl);
+  core.log(w, `✂ ${t.name} rescindiu com ${pl.name} (custo ${fmt(cost)} contos). Agora é agente livre.`);
+  return { cost };
+}
+/** The borrower pays the agreed option and keeps the player (same rules as a normal transfer). */
+function exerciseOption(w, team, loanId) {
+  const l = w.loans.find(x => x.id === loanId && x.borrowerId === team.id);
+  if (!l || !l.option) throw Error('Opção de compra inexistente.');
+  const seller = core.club(w, l.ownerId), pl = team.players.find(x => x.id === l.playerId);
+  if (!pl || !seller) throw Error('Jogador indisponível.');
+  requireWindow(w);
+  const why = refusal(pl, team, seller); if (why) throw Error(why);
+  if (team.budget < l.option + 600) throw Error('Saldo insuficiente.');
+  if (isHuman(w, seller.id) && isHuman(w, team.id) && l.option < minHumanPrice(w, team, seller, pl)) throw Error('Entre treinadores a opção de compra tem de ser pelo menos metade do valor de mercado.');
+  team.budget -= l.option; seller.budget += l.option;
+  core.ledger(w, team, -l.option, 'Opção de compra: ' + pl.name); core.ledger(w, seller, l.option, 'Opção de compra: ' + pl.name);
+  // same rules as a normal transfer: 5% tax for a coach who sells, no instant resale to another coach
+  if (isHuman(w, seller.id)) { const tax = Math.round(l.option * core.TRANSFER_TAX); seller.budget -= tax; core.ledger(w, seller, -tax, 'Taxa de transferência (5%): ' + pl.name); }
+  if (isHuman(w, team.id)) pl.noResaleUntil = w.roundsPlayed + 6;
+  pl.protectedUntil = w.roundsPlayed + 4;
+  pl.loan = null; w.loans = w.loans.filter(x => x !== l);
+  pl.contract = Math.max(pl.contract ?? 2, 2);
+  core.log(w, `${team.name} exerceu a opção de compra de ${pl.name}.`);
+}
 function aiSeasonClearOut(w) {
   for (const c of w.clubs.filter(x => !isHuman(w, x.id) && x.players.length > 21)) {
     const old = [...c.players].filter(x => !x.loan && c.players.filter(q => q.pos === x.pos).length > core.SQUAD_MIN[x.pos]).sort((a, b) => b.age - a.age)[0];
@@ -318,4 +369,4 @@ function view(w, me) {
   };
 }
 
-module.exports = { owedInstalments, minHumanPrice, aiOffersForHumans, WINDOWS, CAP, windowOpen, windowInfo, requireWindow, wageDemand, wageBill, wageCap, refusal, askingPrice, aiAsSeller, aiAsBuyer, aiTurn, buildOffer, respond, settle, signFree, ensureFreeAgents, seasonRelease, aiSeasonClearOut, afterLeagueRound, playerMarket, view, checkWages };
+module.exports = { aiWorth, newSeason, releasePlayer, exerciseOption, owedInstalments, minHumanPrice, aiOffersForHumans, WINDOWS, CAP, windowOpen, windowInfo, requireWindow, wageDemand, wageBill, wageCap, refusal, askingPrice, aiAsSeller, aiAsBuyer, aiTurn, buildOffer, respond, settle, signFree, ensureFreeAgents, seasonRelease, aiSeasonClearOut, afterLeagueRound, playerMarket, view, checkWages };

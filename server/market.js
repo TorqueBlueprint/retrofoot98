@@ -15,6 +15,7 @@ function clauseOf(w, c, p) {
 function setClause(w, t, playerId, level) {
   const p = t.players.find(x => x.id === playerId); if (!p) throw Error('Jogador inválido.');
   if (!core.own(CLAUSE, level)) throw Error('Nível de cláusula inválido.');
+  if (p.loan) throw Error('Jogador emprestado: a cláusula é a do clube dele.');   // V21: it changed a wage paid by two clubs
   // work from the wage the player earns now (it may have grown since signing), not an old base
   const base = p.wage / (CLAUSE[p.clauseLevel || 'Normal']?.wage || 1);
   p.baseWage = Math.round(base);
@@ -78,18 +79,21 @@ function bid(w, t, auctionId, amount) {
   if (isHuman(w, a.sellerId) && isHuman(w, t.id)) { const floor = require('./transfers').minHumanPrice(w, t, f.c, f.p); if (v < floor) throw Error(`Entre treinadores a licitação mínima é metade do valor de mercado (${floor.toLocaleString('pt-PT')} contos).`); }
   const why = require('./transfers').refusal(f.p, t, core.club(w, a.sellerId)); if (why) throw Error(why);
   if (t.players.length >= 25) throw Error('Plantel cheio.');
+  // V21: said at once; before, a winning bid over the board's wage limit was dropped without a word when the auction closed
+  { const T = require('./transfers'); T.checkWages(w, t, T.wageDemand(f.p, t, f.c)); }
   if (t.budget < v + 600 + leadingTotal(w, t.id, a.id)) throw Error('Saldo insuficiente (conta também com as tuas licitações a ganhar noutros leilões).');
   const prev = a.bidderId;
   a.bid = v; a.bidderId = t.id; a.bids.unshift({ clubId: t.id, amount: v, at: Date.now() }); a.bids = a.bids.slice(0, 30);
   // anti-sniping: a bid in the last round keeps the auction open at least until the end of the next round
-  if (a.endsAt <= w.roundsPlayed + 1 && w.stage === 'live') a.endsAt = w.roundsPlayed + 1;
+  // (V21: it used to set the same round again, so a bid during the last matches could not be answered)
+  if (a.endsAt <= w.roundsPlayed + 1 && w.stage === 'live') a.endsAt = w.roundsPlayed + 2;
   core.log(w, `🔨 ${t.name} licitou ${v.toLocaleString('pt-PT')} contos por ${a.playerName}${prev && prev !== t.id ? ` (ultrapassou o ${core.club(w, prev)?.name})` : ''}.`);
   return a;
 }
 function aiBids(w) {
   for (const a of (w.auctions || []).filter(x => x.status === 'open')) {
     const f = findPlayer(w, a.playerId); if (!f) continue;
-    const value = core.valuation(f.p);
+    const value = require('./transfers').aiWorth(w, f.p);
     for (let k = 0; k < 2; k++) {
       const next = minNext(a);
       const sellerClub = core.club(w, a.sellerId);

@@ -1,6 +1,6 @@
 /* Ecrãs do clube: escolher clube, início, carreira, finanças, staff e formação. */
 import { S, emit, esc, num, money, season, POS, actions, forms, changes, me, myClub, club, clubName, ownerOf, ext, locked, isLocal, standingsOf, crest, posChip, portrait, stars, knowDots, skillText, valueOf, findPlayer, bar, timeAgo, modal, closeModal, run, post, toast, confirmBox, DIV_CAP } from '../core.js';
-import { register, panel, head, tabs, empty, SCREENS } from './registry.js';
+import { register, panel, head, tabs, empty, SCREENS, seenThisRound } from './registry.js';
 
 actions.tab = el => { S.params[el.dataset.screen] = el.dataset.tab; emit('rerender'); };
 const sub = (screen, def) => S.params[screen] || def;
@@ -98,40 +98,68 @@ function oppReportHTML(t, g) {
   const form = (st?.form || '').split('').map(r => `<span class="fr fr-${r}" title="${r === 'V' ? 'Vitória' : r === 'E' ? 'Empate' : 'Derrota'}">${r}</span>`).join('') || '<span class="muted">sem jogos</span>';
   const verdict = diff > 2 ? 'Mais forte do que nós' : diff < -2 ? 'Mais fraco do que nós' : 'Equipas parecidas';
   const best = [...opp.players].sort((a, b) => b.skill - a.skill)[0];
-  return `<div class="opp-report"><h4>Relatório do adversário · ${esc(opp.name)}</h4><div class="opp-grid">
+  return `<div class="opp-report"><div class="opp-grid">
     <div><span>Posição</span><b>${pos && st?.played ? pos + '.º' : '—'}</b>${st ? `<small class="muted">${st.pts} pts</small>` : ''}</div>
     <div><span>Forma</span><div class="forms">${form}</div></div>
     <div><span>Formação</span><b>${esc(opp.formation || '—')}</b><small class="muted">${esc(opp.mentality || '')}</small></div>
     <div><span>Força do onze</span><b>${oa.toFixed(1)}</b><small class="${diff > 2 ? 'red' : diff < -2 ? 'green' : 'muted'}">${verdict} (${ma.toFixed(1)})</small></div>
   </div>${best ? `<p class="muted" style="margin:6px 0 0">Jogador a ter em conta: <b>${esc(best.name)}</b> (${esc(POS[best.pos])}, força ${best.skill}).</p>` : ''}</div>`;
 }
+// V21: what is worth a look before the match, each line with its state and the way there
+function prepList(t) {
+  const w = S.world, e = ext();
+  const xi = t.lineup.map(id => t.players.find(p => p.id === id)).filter(Boolean);
+  const hurtXi = xi.filter(p => p.injury > 0).length, missing = Math.max(0, 11 - xi.length);
+  const hurt = t.players.filter(p => p.injury > 0).length, tired = xi.filter(p => !(p.injury > 0) && (p.fitness ?? 100) < 75).length;
+  const pending = (w.offers || []).filter(o => o.status === 'pending' && (o.turn === 'buyer' ? o.buyerId : o.sellerId) === t.id).length;
+  const mk = e.market?.window, trained = t.trainingAt === w.roundsPlayed;
+  const pl = (n, one, many) => `${n} ${n === 1 ? one : many}`;
+  return [
+    { screen: 'tatica', title: 'Onze titular', state: missing || hurtXi ? 'warn' : 'ok',
+      text: missing ? `Faltam ${pl(missing, 'jogador', 'jogadores')} no onze` : hurtXi ? `${pl(hurtXi, 'lesionado', 'lesionados')} no onze: troca-os` : 'Onze completo, sem lesionados' },
+    { screen: 'tatica', title: 'Tática', state: seenThisRound('tatica') ? 'ok' : 'todo',
+      text: `${esc(t.formation || '—')} · mentalidade ${esc(String(t.mentality || 'normal').toLowerCase())}${seenThisRound('tatica') ? '' : ' · por rever'}` },
+    { screen: 'plantel', title: 'Lesões e cansaço', state: hurt || tired ? 'warn' : 'ok',
+      text: hurt || tired ? [hurt ? pl(hurt, 'lesionado', 'lesionados') : '', tired ? `${pl(tired, 'titular cansado', 'titulares cansados')}` : ''].filter(Boolean).join(' · ') : 'Plantel em condições' },
+    { screen: 'treino', title: 'Treino', state: trained ? 'ok' : 'todo', text: trained ? 'Feito nesta jornada' : 'Por fazer (um por jornada)' },
+    { screen: pending ? 'negociacoes' : 'mercado', title: 'Mercado', state: pending ? 'warn' : mk?.open && !seenThisRound('mercado') ? 'todo' : 'ok',
+      text: pending ? `${pl(pending, 'proposta', 'propostas')} à espera da tua resposta` : mk?.open ? (mk.always ? 'Aberto' : `Aberto até à jornada ${mk.closesAfter}`) : `Fechado · abre na jornada ${mk?.opensAt || '—'}` }
+  ];
+}
+const PREP_MARK = { ok: '✓', warn: '!', todo: '' }, PREP_SR = { ok: 'feito', warn: 'atenção', todo: 'por ver' };
+const prepHTML = list => `<ul class="prep">${list.map(i => `<li class="${i.state}"><button data-act="go" data-screen="${i.screen}"><span class="st" aria-hidden="true">${PREP_MARK[i.state]}</span><span><b>${i.title}</b><small>${i.text}</small></span><span class="sr">(${PREP_SR[i.state]})</span><i aria-hidden="true">›</i></button></li>`).join('')}</ul>`;
+
 register('inicio', {
   label: 'Início', title: 'Início',
-  badge: () => { const t = myClub(); return t ? (S.world.offers || []).filter(o => o.status === 'pending' && (o.turn === 'buyer' ? o.buyerId : o.sellerId) === t.id).length || '' : ''; },
   render() {
     const w = S.world, t = myClub(), m = me(), e = ext();
     if (!t) return empty('Ainda não tens clube.', '<p><button class="btn primary" data-act="go" data-screen="clubes">Escolher clube</button></p>');
     const st = w.standings[t.id], table = standingsOf(t.div), pos = table.findIndex(c => c.id === t.id) + 1;
     const nf = nextFixture(t);
     const g = nf.game;
-    const fixture = g ? `<div class="fixture-card"><div class="side">${crest(club(g.home), 'l')}<b>${esc(clubName(g.home))}</b></div><span class="vs">vs</span><div class="side away">${crest(club(g.away), 'l')}<b>${esc(clubName(g.away))}</b></div></div>
-      <p class="muted">${nf.cup ? `${esc(nf.cup)} · ${esc(nf.stage || '')} · empate decide-se nos penáltis` : `Jornada ${w.round + 1} · ${g.home === t.id ? 'em casa' : 'fora'}`}${e.nextDerby ? ` · <b class="amber">${esc(e.nextDerby)}</b>` : ''}</p>` : nf.cup ? `<p>Esta jornada é da <b>${esc(nf.cup)}</b> e o teu clube não joga. Os resultados vão aparecendo ao vivo.</p>` : '<p class="muted">Sem jogo marcado.</p>';
-    const pending = (w.offers || []).filter(o => o.status === 'pending' && (o.turn === 'buyer' ? o.buyerId : o.sellerId) === t.id);
+    const kicker = nf.cup ? `${esc(nf.cup)}${nf.stage ? ' · ' + esc(nf.stage) : ''}` : `Jornada ${w.round + 1} de 24`;
+    const teams = g ? `<div class="nm-teams"><span class="nm-side">${crest(club(g.home), 'l')}<b>${esc(clubName(g.home))}</b></span><span class="nm-vs">vs</span><span class="nm-side away">${crest(club(g.away), 'l')}<b>${esc(clubName(g.away))}</b></span></div>
+      <p class="nm-note">${nf.cup ? 'Eliminatória a um jogo · empate decide-se nos penáltis' : g.home === t.id ? 'Jogas em casa' : 'Jogas fora'}${e.nextDerby ? ` · <b class="amber">${esc(e.nextDerby)}</b>` : ''}</p>`
+      : `<p class="nm-note">${nf.cup ? `Esta jornada é da <b>${esc(nf.cup)}</b> e o teu clube não joga. Os resultados vão aparecendo ao vivo.` : 'Sem jogo marcado.'}</p>`;
+    // the one obvious thing to do: the button is filled in by the shell with the same state as Continuar in the top bar
+    const hero = `<section class="next-match" aria-label="Próximo jogo"><div><span class="nm-kicker">${nf.cup ? 'Próxima eliminatória' : 'Próximo jogo'} · ${kicker}</span>${teams}</div>
+      <div class="nm-cta"><button class="btn primary big" data-cta></button><button class="btn" data-act="go" data-screen="tatica">Preparar o onze e a tática</button></div></section>`;
+    const list = prepList(t), left = list.filter(i => i.state !== 'ok').length;
     const alerts = [
       e.career?.offer ? `<div class="notice turf"><b>Proposta de emprego:</b> o ${esc(clubName(e.career.offer.clubId))} quer contratar-te. <button class="linkish" data-act="go" data-screen="carreira">Ver proposta</button></div>` : '',
-      pending.length ? `<div class="notice"><b>${pending.length} proposta${pending.length > 1 ? 's' : ''} à espera da tua resposta.</b> <button class="linkish" data-act="go" data-screen="negociacoes">Abrir negociações</button></div>` : '',
-      t.budget < 0 ? `<div class="notice red"><b>Saldo negativo.</b> A dívida paga juros todas as jornadas. Vende jogadores ou corta salários. <button class="linkish" data-act="go" data-screen="financas">Ver finanças</button></div>` : '',
-      t.lineup.some(id => t.players.find(p => p.id === id)?.injury > 0) ? `<div class="notice red"><b>Tens jogadores lesionados no onze.</b> <button class="linkish" data-act="go" data-screen="tatica">Rever o onze</button></div>` : ''
+      t.budget < 0 ? `<div class="notice red"><b>Saldo negativo.</b> A dívida paga juros todas as jornadas. Vende jogadores ou corta salários. <button class="linkish" data-act="go" data-screen="financas">Ver finanças</button></div>` : ''
     ].join('');
-    const news = (w.history || []).slice(0, 9).map(h => `<li><time>${timeAgo(h.at)}</time><span>${esc(h.text)}</span></li>`).join('');
+    const news = (w.history || []).slice(0, 6).map(h => `<li><time>${timeAgo(h.at)}</time><span>${esc(h.text)}</span></li>`).join('');
     const coaches = w.members.filter(x => x.clubId || x.userId === w.actingAs).map(x => `<li class="row between"><span>${esc(x.name)} · <span class="muted">${esc(clubName(x.clubId))}</span></span><span class="tag ${x.ready ? 'turf' : ''}">${x.ready ? 'pronto' : 'a preparar'}</span></li>`).join('');
     const mk = e.market?.window;
-    return head(`Olá, ${esc(m.name)}`, `${esc(w.name)} · ${season(w)}`, w.type === 'private' && w.inviteCode ? `<span class="muted">Código de convite</span><button class="btn small" data-act="copy-code" title="Copiar">${esc(w.inviteCode)}</button>` : '') + alerts +
-      `<div class="figures"><div><small>Classificação</small><b>${pos}.º</b><small>${t.div}.ª Divisão</small></div><div><small>Pontos</small><b>${st.pts}</b><small>${st.won} V · ${st.drawn} E · ${st.lost} D</small></div><div><small>Golos</small><b>${st.gf}–${st.ga}</b><small>marcados e sofridos</small></div><div><small>Moral</small><b>${t.morale}</b><small>de 100</small></div><div><small>Mercado</small><b>${mk?.open ? 'Aberto' : 'Fechado'}</b><small>${esc(mk?.open ? (mk.always ? 'sempre aberto' : 'até à jornada ' + mk.closesAfter) : 'abre na jornada ' + (mk?.opensAt || '—'))}</small></div></div>` +
-      `<div class="cols wide-left"><div>${panel(nf.cup ? 'Próxima eliminatória' : 'Próximo jogo', fixture + oppReportHTML(t, g) + `<div class="row"><button class="btn" data-act="go" data-screen="tatica">Preparar o onze e a tática</button></div>`)}
-        ${panel('Notícias do mundo', news ? `<ul class="list news">${news}</ul>` : empty('Sem notícias.'))}</div>
-        <div>${panel(`${t.div}.ª Divisão`, miniTable(t.div), `<button class="btn ghost small" data-act="go" data-screen="classificacao">Ver todas</button>`, true)}
-        ${panel(isLocal() ? 'Treinadores neste PC' : 'Treinadores do mundo', `<ul class="list">${coaches}</ul>${isLocal() && w.hostId === S.user.id ? `<p style="margin-top:10px"><button class="btn small" data-act="go" data-screen="opcoes">Juntar ou retirar amigos</button></p>` : ''}`)}</div></div>`;
+    const several = w.members.filter(x => x.clubId).length > 1;
+    return head(`Olá, ${esc(m.name)}`, `${esc(t.name)} · ${t.div}.ª Divisão · época ${season(w)}`, w.type === 'private' && w.inviteCode ? `<span class="muted">Código de convite</span><button class="btn small" data-act="copy-code" title="Copiar">${esc(w.inviteCode)}</button>` : '') + alerts + hero +
+      `<div class="cols wide-left"><div>${panel('Antes do jogo', prepHTML(list), `<span class="tag ${left ? 'amber' : 'turf'}">${left ? `${left} por ver` : 'tudo pronto'}</span>`, true).replace('class="panel"', 'class="panel prep-panel"')}
+        ${g ? panel(`O adversário · ${esc(clubName(g.home === t.id ? g.away : g.home))}`, oppReportHTML(t, g)) : ''}
+        ${panel('Notícias do mundo', news ? `<ul class="list news">${news}</ul>` : empty('Sem notícias.'), `<button class="btn ghost small" data-act="go" data-screen="noticias">Ver todas</button>`)}</div>
+        <div><div class="figures compact"><div><small>Classificação</small><b>${pos}.º</b><small>${st.pts} pts · ${st.won} V ${st.drawn} E ${st.lost} D</small></div><div><small>Moral</small><b>${t.morale}</b><small>de 100</small></div><div><small>Golos</small><b>${st.gf}–${st.ga}</b><small>marcados e sofridos</small></div><div><small>Mercado</small><b>${mk?.open ? 'Aberto' : 'Fechado'}</b><small>${esc(mk?.open ? (mk.always ? 'sempre aberto' : 'até à jornada ' + mk.closesAfter) : 'abre na jornada ' + (mk?.opensAt || '—'))}</small></div></div>
+        ${panel(`${t.div}.ª Divisão`, miniTable(t.div), `<button class="btn ghost small" data-act="go" data-screen="classificacao">Ver todas</button>`, true)}
+        ${several || (isLocal() && w.hostId === S.user.id) ? panel(isLocal() ? 'Treinadores neste PC' : 'Treinadores do mundo', `<ul class="list">${coaches}</ul>${isLocal() && w.hostId === S.user.id ? `<p style="margin-top:10px"><button class="btn small" data-act="go" data-screen="opcoes">Juntar ou retirar amigos</button></p>` : ''}`) : ''}</div></div>`;
   }
 });
 export function miniTable(div) {

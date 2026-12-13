@@ -1,8 +1,8 @@
 /* RetroFoot '98 V14 · arranque, menu principal (um jogador / online), entrada no mundo e a moldura do jogo. */
-import { tutorialCheck } from './tutorial.js';
+import { tutorialCheck, hintHTML, helpHTML } from './tutorial.js';
 import { S, api, on, emit, esc, num, money, season, COUNTRIES, FLAGS, toast, modal, closeModal, confirmBox, actions, forms, changes, me, myClub, crest, isLocal, timeAgo, run, post } from './core.js';
 import { loadWorlds, watchLobby, stopLobby, openWorld, closeWorld, refresh, setCoach } from './data.js';
-import { SCREENS, NAV } from './screens/registry.js';
+import { SCREENS, NAV, markSeen } from './screens/registry.js';
 import './screens/club.js';
 import './screens/team.js';
 import './screens/market.js';
@@ -148,9 +148,9 @@ function onlinePane() {
 function helpPane() {
   return `<div class="sheet"><h2>Como jogar</h2><p class="lead">Cada jornada tem duas partes: preparar a equipa e ver o jogo.</p>
     <ol class="stack" style="padding-left:20px">
-      <li><b>Escolhe o modo.</b> Na <b>Carreira</b> começas na 4.ª Divisão e sobes com convites; em <b>Escolhe a equipa</b> treinas o clube que quiseres. No início há um tutorial que podes saltar todo ou por partes.</li>
-      <li><b>Prepara a equipa</b> em Plantel e Tática: o onze, a formação, a mentalidade e as instruções.</li>
-      <li><b>Gere o clube</b>: treino, staff, finanças, estádio, contratos, formação e olheiros.</li>
+      <li><b>Escolhe o modo.</b> Na <b>Carreira</b> começas na 4.ª Divisão e sobes com convites; em <b>Escolhe a equipa</b> treinas o clube que quiseres. No início há um tutorial de cinco passos, que podes saltar.</li>
+      <li><b>Prepara a equipa</b> na secção <b>Equipa</b>: o onze, a formação, a mentalidade e o treino. O ecrã <b>Início</b> diz-te o que falta ver antes do jogo.</li>
+      <li><b>Gere o clube</b> na secção <b>Clube</b>: finanças, staff, formação e a tua carreira.</li>
       <li><b>Mercado</b>: os clubes da IA pedem caro pelos titulares e perdem a paciência. Há janelas de transferências, agentes livres, leilões e cláusulas.</li>
       <li><b>Continuar</b> (botão âmbar, em cima à direita) começa a jornada. Vês o teu jogo em 3D, mudas a tática e fazes substituições.</li>
       <li>Com amigos no mesmo PC, cada um faz a sua vez e carrega em <b>Terminar a vez</b>. Online, a jornada começa quando todos estão prontos.</li>
@@ -241,35 +241,43 @@ function topbarHTML() {
   </header>`;
 }
 const ICONS = {
+  home: '<path d="M4 11 12 4l8 7v8a1 1 0 0 1-1 1h-4v-6H9v6H5a1 1 0 0 1-1-1z"/>',
   club: '<path d="M12 3 4 6v6c0 4.5 3.4 8 8 9 4.6-1 8-4.5 8-9V6z"/>',
   team: '<circle cx="9" cy="8" r="3"/><circle cx="17" cy="9" r="2.4"/><path d="M3 20c0-3.3 2.7-6 6-6s6 2.7 6 6M15 14.2c3.2-.4 6 1.8 6 5.8"/>',
   market: '<path d="M4 7h16l-1.5 12h-13zM9 7a3 3 0 0 1 6 0"/>',
   cup: '<path d="M7 4h10v5a5 5 0 0 1-10 0zM7 6H4a3 3 0 0 0 3 4M17 6h3a3 3 0 0 1-3 4M12 14v4M8 21h8"/>',
   world: '<circle cx="12" cy="12" r="9"/><path d="M3 12h18M12 3c2.6 3 2.6 15 0 18M12 3c-2.6 3-2.6 15 0 18"/>',
-  live: '<circle cx="12" cy="12" r="9"/><path d="m12 7 4 3-1.5 4.5h-5L8 10z"/>'
+  live: '<circle cx="12" cy="12" r="9"/><path d="m12 7 4 3-1.5 4.5h-5L8 10z"/>',
+  help: '<circle cx="12" cy="12" r="9"/><path d="M9.5 9.5a2.5 2.5 0 1 1 3.6 2.2c-.7.4-1.1.9-1.1 1.8M12 17h.01"/>',
+  back: '<path d="M10 6 4 12l6 6M4 12h16"/>'
 };
 const icon = k => `<svg viewBox="0 0 24 24" aria-hidden="true">${ICONS[k]}</svg>`;
 const visibleItems = g => g.items.filter(k => SCREENS[k] && (!SCREENS[k].when || SCREENS[k].when()));
-const groupOf = key => NAV.find(g => g.items.includes(key));
+const groupOf = key => NAV.find(g => g.items.includes(key) || g.also?.includes(key));
+const tabLabel = (g, k) => g.tabs?.[k] || SCREENS[k].label;
+const badgeSum = items => items.reduce((n, k) => n + (Number(SCREENS[k].badge?.()) || 0), 0);
 const lastIn = {}; // the screen last opened in each section, so a tab goes back to it
 function navHTML(mobile = false) {
   const w = S.world;
   const live = w.stage === 'live';
   if (mobile) return tabbarHTML(live) + stripHTML();
+  // V21: one button per section (its pages are the tabs at the top of the content), so the left side stays calm
+  const cur = groupOf(S.screen);
   const groups = NAV.map(g => {
     const items = visibleItems(g);
     if (!items.length) return '';
-    return `<h4>${g.title}</h4>${items.map(k => { const s = SCREENS[k]; const b = s.badge?.(); return `<button class="${S.screen === k ? 'on' : ''}" ${S.screen === k ? 'aria-current="page"' : ''} data-act="go" data-screen="${k}">${esc(s.label)}${b ? `<span class="badge">${b}</span>` : ''}</button>`; }).join('')}`;
+    const on = cur === g && S.screen !== 'jogo', n = badgeSum(items);
+    return `<button class="${on ? 'on' : ''}" ${on ? 'aria-current="page"' : ''} data-act="go-group" data-group="${g.icon}" title="${esc(g.title)}: ${esc(g.sub)}">${icon(g.icon)}<span class="nav-txt"><b>${g.title}</b><small>${g.sub}</small></span>${n ? `<span class="badge">${n}</span>` : ''}</button>`;
   }).join('');
-  const liveBtn = live ? `<button class="${S.screen === 'jogo' ? 'on' : ''}" data-act="go" data-screen="jogo">⚽ Jogo ao vivo</button>` : '';
-  return `<nav class="sidenav" aria-label="Menu do jogo">${liveBtn}${groups}<div class="back"><button data-act="leave">← Menu principal</button></div></nav>`;
+  const liveBtn = live ? `<button class="live-nav ${S.screen === 'jogo' ? 'on' : ''}" data-act="go" data-screen="jogo">${icon('live')}<span class="nav-txt"><b>Jogo ao vivo</b><small>A jornada está a decorrer</small></span></button>` : '';
+  return `<nav class="sidenav" aria-label="Menu do jogo">${liveBtn}${groups}<div class="back"><button data-act="help">${icon('help')}<span class="nav-txt"><b>Como jogar</b></span></button><button data-act="leave">${icon('back')}<span class="nav-txt"><b>Menu principal</b></span></button></div></nav>`;
 }
 // phone: a fixed bar of sections at the bottom...
 function tabbarHTML(live) {
   const cur = groupOf(S.screen);
   const tabs = NAV.map(g => {
     const items = visibleItems(g); if (!items.length) return '';
-    const badge = items.some(k => SCREENS[k].badge?.());
+    const badge = badgeSum(items) > 0;
     return `<button class="${cur === g ? 'on' : ''}" ${cur === g ? 'aria-current="true"' : ''} data-act="go-group" data-group="${g.icon}">${icon(g.icon)}<span>${g.short}</span>${badge ? '<i class="dot"></i>' : ''}</button>`;
   }).join('');
   const liveTab = live ? `<button class="live-tab ${S.screen === 'jogo' ? 'on' : ''}" data-act="go" data-screen="jogo">${icon('live')}<span>Ao vivo</span></button>` : '';
@@ -278,11 +286,14 @@ function tabbarHTML(live) {
 // ...and, at the top, the pages of the section that is open
 function stripHTML() {
   const g = groupOf(S.screen);
-  if (!g) return '<nav class="mobile-nav" hidden></nav>';
-  const items = visibleItems(g);
-  const btns = items.map(k => { const s = SCREENS[k]; const b = s.badge?.(); return `<button class="${S.screen === k ? 'on' : ''}" ${S.screen === k ? 'aria-current="page"' : ''} data-act="go" data-screen="${k}">${esc(s.label)}${b ? `<span class="badge">${b}</span>` : ''}</button>`; }).join('');
-  const leave = g.icon === 'world' ? '<button data-act="leave">← Menu principal</button>' : '';
-  return `<nav class="mobile-nav" aria-label="${esc(g.title)}">${btns}${leave}</nav>`;
+  const items = g ? visibleItems(g) : [];
+  const more = g?.icon === 'world';
+  // a section with a single page needs no tabs
+  if (!g || (items.length < 2 && !more)) return '<nav class="mobile-nav" hidden></nav>';
+  const btns = items.map(k => { const s = SCREENS[k]; const b = s.badge?.(); return `<button class="${S.screen === k ? 'on' : ''}" ${S.screen === k ? 'aria-current="page"' : ''} data-act="go" data-screen="${k}">${esc(tabLabel(g, k))}${b ? `<span class="badge">${b}</span>` : ''}</button>`; }).join('');
+  // the phone has no side menu: help and the way out live in the last section
+  const leave = more ? '<button class="only-phone" data-act="help">Como jogar</button><button class="only-phone" data-act="leave">← Menu principal</button>' : '';
+  return `<nav class="mobile-nav subnav" aria-label="${esc(g.title)}"><span class="subnav-title" aria-hidden="true">${esc(g.title)}</span>${btns}${leave}</nav>`;
 }
 actions['go-group'] = el => {
   const g = NAV.find(x => x.icon === el.dataset.group); if (!g) return;
@@ -309,11 +320,24 @@ export function renderScreen(keepScroll = false) {
   const grp = groupOf(S.screen); if (grp) lastIn[grp.icon] = S.screen;
   const y = window.scrollY;
   box.innerHTML = s.render();
+  // V21: one-line tip under the page title on the complex screens (each can be closed for good)
+  const tip = hintHTML(S.screen);
+  if (tip) { const h = box.querySelector('.page-head'); if (h) h.insertAdjacentHTML('afterend', tip); else box.insertAdjacentHTML('afterbegin', tip); }
+  fillCta(box);
+  markSeen(S.screen);
   s.mounted?.(box);
   tutorialCheck();
   if (keepScroll) window.scrollTo(0, y); else window.scrollTo(0, 0);
   document.title = `${s.title || s.label} · RetroFoot '98`;
   try { sessionStorage.setItem('rf14-screen', JSON.stringify({ world: S.world.id, screen: S.screen, params: S.params })); } catch { /* ignore */ }
+}
+// V21: the big button of the home screen does what the Continuar button of the top bar does
+function fillCta(box = document.getElementById('screen')) {
+  const b = box?.querySelector('[data-cta]'); if (!b) return;
+  const c = continueState();
+  b.dataset.act = c.act || ''; b.disabled = !!c.disabled; b.classList.toggle('waiting', !!c.waiting);
+  const play = c.act === 'ready' && c.label === 'Continuar', cup = ext().cupQueue?.length;
+  b.innerHTML = `<span>${esc(play ? (cup ? 'Jogar a eliminatória' : `Jogar a jornada ${S.world.round + 1}`) : c.label)}<small>${esc(play ? 'quando a equipa estiver pronta' : c.sub)}</small></span>`;
 }
 function refreshChrome() {
   const top = document.querySelector('.topbar'); if (top) { top.outerHTML = topbarHTML(); watchTop(); }
@@ -321,6 +345,7 @@ function refreshChrome() {
   const mnav = document.querySelector('.mobile-nav'); if (mnav) mnav.outerHTML = stripHTML();
   const tb = document.querySelector('.tabbar'); if (tb) tb.outerHTML = tabbarHTML(S.world.stage === 'live');
   document.querySelector('.mobile-nav .on')?.scrollIntoView({ inline: 'nearest', block: 'nearest' });
+  fillCta();
 }
 function editing() {
   const a = document.activeElement;
@@ -352,6 +377,7 @@ on('shell', () => renderShell());
 
 actions.go = el => { closeModal(true); S.screen = el.dataset.screen; if (el.dataset.tab) S.params[S.screen] = el.dataset.tab; refreshChrome(); renderScreen(); pushScreen(); };
 actions.leave = () => leaveWorld();
+actions.help = () => modal('Como jogar', helpHTML());
 actions['goto-live'] = () => { S.screen = 'jogo'; renderShell(); };
 actions.unready = () => run(() => post('ready', { ready: false }), 'Voltaste a preparar a equipa.');
 actions.ready = async () => {

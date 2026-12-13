@@ -17,9 +17,29 @@ function stateForWorld(w, u, account) {
   if (me && w.stage !== 'live') { const f = w.fixtures[me.div - 1]?.[w.round]?.find(g => g.home === me.id || g.away === me.id); if (f) nextDerby = social.derbyOf(w, game.club(w, f.home), game.club(w, f.away)); }
   return { ...snap, quick: !!w.quick, ext: { ...features.view(w, u.id), auctions: market.view(w), clauses: clauseView(w, me), youth: youth.view(w, me), club: club.view(w, me), social: social.view(w, u.id), ...honours.view(w, u.id), tacticOptions: tactics.OPTIONS, market: transfers.view(w, me), nextDerby, isHost: w.hostId === u.id } };
 }
+/**
+ * V21: after the matches. Injuries heal one round at a time (those picked up today start counting next round), a
+ * suspension is served by sitting out the club's match, and whoever was sent off today misses the club's next match.
+ */
+function recover(w) {
+  const hurt = new Set(), sentOff = new Set(), playedToday = new Set();
+  for (const m of w.live?.matches || []) {
+    playedToday.add(m.home); playedToday.add(m.away);
+    for (const id of m.injured || []) hurt.add(id);
+    for (const p of m.eng?.players || []) if (p.off) sentOff.add(p.id);
+    // also from the commentary, in case the engine state of a finished match was not kept in an old save
+    for (const e of m.events || []) if (e.type === 'red' && e.playerId) sentOff.add(e.playerId);
+  }
+  for (const t of w.clubs) for (const p of t.players) {
+    if (p.injury > 0 && !hurt.has(p.id)) p.injury--;
+    if (p.susp > 0 && playedToday.has(t.id)) p.susp--;
+    if (sentOff.has(p.id)) { p.susp = 1; if (game.owner(w, t.id)) game.log(w, `🟥 ${p.name} (${t.name}) foi expulso e falha o próximo jogo.`); }
+  }
+}
 /** League round or cup round finished: standings, finances, careers, cups, auctions, youth, social, honours. */
 function completeRound(w) {
   const outcomes = live.results(w); w._events = []; honours.recordScorers(w);
+  recover(w);
   const label = w.live.cup ? `${w.live.cupName} · ${w.live.cupStage}` : `Jornada ${w.round + 1}`;
   social.finishRound(w, label); live.clearFrames(w);
   if (w.live.cup) features.finishCupRound(w, outcomes);
@@ -30,11 +50,12 @@ function completeRound(w) {
     club.afterLeagueRound(w, outcomes, pre, (a, b) => social.derbyOf(w, a, b) === 'Dérbi');
     youth.develop(w);
     transfers.afterLeagueRound(w);
-    if (w.season !== season) { youth.newSeason(w); club.newSeason(w); }
+    // (free agents age first: whoever is released by club.newSeason has already had his birthday in the squad)
+    if (w.season !== season) { youth.newSeason(w); transfers.newSeason(w); club.newSeason(w); }
   }
   social.afterRound(w, outcomes);
   market.settle(w, buyer => w._events.push({ type: 'auction-win', clubId: buyer.id }));
   honours.afterRound(w, outcomes, w._events); delete w._events;
   return outcomes;
 }
-module.exports = { transfers, ensureAll, stateForWorld, completeRound, youth, club, social, honours, market, tactics, features };
+module.exports = { recover, transfers, ensureAll, stateForWorld, completeRound, youth, club, social, honours, market, tactics, features };

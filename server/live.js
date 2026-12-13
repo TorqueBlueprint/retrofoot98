@@ -34,15 +34,34 @@ function opponent(side) { return side === 'home' ? 'away' : 'home'; }
 function humans(w, m) { return ['home', 'away'].filter(s => memberTeam(w, m[s])); }
 function lineupPlayers(t, ids) { return ids.map(pid => t.players.find(p => p.id === pid)).filter(Boolean); }
 
+// V21: injured or suspended (sent off in the club's last match)
+const unavailable = p => (p.injury || 0) > 0 || (p.susp || 0) > 0;
 function botLineup(t) {
-  // AI clubs leave injured players out when possible.
+  // AI clubs leave injured and suspended players out when possible.
   const counts = core.FORMATIONS[t.formation] || core.FORMATIONS['4-4-2'];
   const out = [];
   ['G', 'D', 'M', 'A'].forEach((pos, i) => {
-    const ps = t.players.filter(p => p.pos === pos).sort((a, b) => ((a.injury || 0) > 0) - ((b.injury || 0) > 0) || b.skill - a.skill);
+    const ps = t.players.filter(p => p.pos === pos).sort((a, b) => unavailable(a) - unavailable(b) || b.skill - a.skill);
     out.push(...ps.slice(0, counts[i]).map(p => p.id));
   });
   if (out.length === 11) t.lineup = out;
+}
+/**
+ * V21: the eleven a club really starts with. A coach's saved line-up is not touched, but a suspended player never
+ * plays and an injured one only when nobody fit can take his place (same position first; for a suspended outfield
+ * player, anyone fit who is not a keeper). AI clubs short in one line go through the same rule.
+ */
+function matchLineup(w, t) {
+  const ids = [...t.lineup];
+  for (const [i, pid] of ids.entries()) {
+    const p = t.players.find(x => x.id === pid); if (!p || !unavailable(p)) continue;
+    const bench = t.players.filter(q => !ids.includes(q.id) && !unavailable(q)).sort((a, b) => b.skill - a.skill);
+    const sub = bench.find(q => q.pos === p.pos) || (p.susp > 0 && p.pos !== 'G' ? bench.find(q => q.pos !== 'G') : null);
+    if (!sub) continue;
+    ids[i] = sub.id;
+    if (memberTeam(w, t.id)) core.log(w, `${p.susp > 0 ? '🟥' : '🚑'} ${t.name}: ${p.name} está ${p.susp > 0 ? 'castigado' : 'lesionado'} e não joga; entra ${sub.name} no onze.`);
+  }
+  return ids;
 }
 
 function newEngine(w, m) {
@@ -59,7 +78,7 @@ function newEngine(w, m) {
 
 function openRound(w) {
   if (w.stage === 'live') throw Error('A jornada já está a decorrer.');
-  for (const t of w.clubs) for (const p of t.players) if ((p.injury || 0) > 0) p.injury--;
+  // V21: injuries are counted down when a round ends (round.recover), so "1 jornada" means one match missed
   core.ensureSquads(w);
   for (const t of w.clubs) if (!memberTeam(w, t.id)) botLineup(t);
   const matches = [];
@@ -75,7 +94,7 @@ function openRound(w) {
       xg: { home: 0, away: 0 }, possession: { home: 50, away: 50 }, substitutions: { home: 0, away: 0 },
       corners: { home: 0, away: 0 }, fouls: { home: 0, away: 0 }, offsides: { home: 0, away: 0 },
       halfReady: { home: false, away: false }, halfDeadline: null, pauseDeadline: null, pausedSide: null,
-      lineups: { home: [...a.lineup], away: [...b.lineup] }, injured: [], subbedOut: [], decisions: {},
+      lineups: { home: matchLineup(w, a), away: matchLineup(w, b) }, injured: [], subbedOut: [], decisions: {},
       ballSide: 'home', ballX: 50, ballY: 50, lastActorId: null, lastAction: 'kickoff', motion: null, heatmap: Array(96).fill(0)
     };
     m.eng = newEngine(w, m);
@@ -228,7 +247,7 @@ function autoInjurySub(w, m, side) {
   const outId = (m.injured || []).find(id => lineup.includes(id) && !m.eng?.players.find(p => p.id === id)?.off);
   if (!outId || (m.pendingSubs || []).some(x => x.outId === outId)) return false;
   const out = t.players.find(p => p.id === outId);
-  const free = t.players.filter(p => !lineup.includes(p.id) && !(p.injury > 0) && !(m.subbedOut || []).includes(p.id) && !(m.pendingSubs || []).some(x => x.inId === p.id));
+  const free = t.players.filter(p => !lineup.includes(p.id) && !unavailable(p) && !(m.subbedOut || []).includes(p.id) && !(m.pendingSubs || []).some(x => x.inId === p.id));
   const keeperOk = p => out.pos === 'G' || p.pos !== 'G';   // a keeper only comes on for a keeper
   const pick = free.filter(p => p.pos === out.pos).sort((a, b) => b.skill - a.skill)[0] || free.filter(keeperOk).sort((a, b) => b.skill - a.skill)[0];
   if (!pick) return false;
@@ -243,7 +262,7 @@ function botReplace(w, m, side, outId) {
   const t = clubForSide(w, m, side), out = t.players.find(p => p.id === outId);
   const ep = m.eng.players.find(p => p.id === outId);
   if (!out || !ep || ep.off) return false;
-  const replacement = t.players.filter(p => p.pos === out.pos && !m.lineups[side].includes(p.id) && !(p.injury > 0) && !m.subbedOut.includes(p.id) && !pend.some(x => x.inId === p.id)).sort((a, b) => b.skill - a.skill)[0];
+  const replacement = t.players.filter(p => p.pos === out.pos && !m.lineups[side].includes(p.id) && !unavailable(p) && !m.subbedOut.includes(p.id) && !pend.some(x => x.inId === p.id)).sort((a, b) => b.skill - a.skill)[0];
   if (!replacement) return false;
   try { applySub(w, m, side, outId, replacement.id); } catch { return false; }
   return true;
@@ -285,6 +304,7 @@ function applySub(w, m, side, outId, inId) {
   if (!incoming || m.lineups[side].includes(inId) || !exiting) throw Error('Suplente inválido.');
   if (incoming.pos !== exiting.pos) throw Error('Escolhe um suplente da mesma posição.');
   if ((incoming.injury || 0) > 0) throw Error('Este suplente está lesionado.');
+  if ((incoming.susp || 0) > 0) throw Error('Este suplente está castigado e não pode jogar.');
   if ((m.subbedOut || []).includes(inId)) throw Error('Esse jogador já foi substituído neste jogo.');
   const ep = m.eng?.players.find(p => p.id === outId);
   if (ep?.off) throw Error('Um jogador expulso não pode ser substituído.');

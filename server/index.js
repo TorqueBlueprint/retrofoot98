@@ -508,7 +508,7 @@ async function api(req, res, url) {
     if (w.stage === 'live') fail(409, 'A jornada está em curso.');
     const mm = game.member(w, u.id); if (!mm?.clubId) fail(400, 'Escolhe primeiro um clube.');
     const t = game.club(w, mm.clubId);
-    if (game.validateLineup(t, t.lineup)) game.repairLineup(w, t);
+    if (game.validateLineup(t, t.lineup)) game.ensureCanPlay(w, t);   // V21: never a dead end (formation change or youth call-ups)
     if (game.validateLineup(t, t.lineup)) fail(400, 'O onze titular não está completo.');
     mm.ready = !!b.ready;
     if (mm.ready && !w.deadline && w.readyTimeoutMinutes > 0) w.deadline = Date.now() + w.readyTimeoutMinutes * 60000;
@@ -526,7 +526,7 @@ async function api(req, res, url) {
       if (act === 'stadium') { if (b.action === 'upgrade') return club.upgradeStadium(w, team); if (b.action === 'price') return club.setPrice(team, String(b.price || '')); fail(400, 'Ação inválida.'); }
       if (act === 'sponsor') return club.chooseSponsor(w, team, String(b.kind || ''));
       if (act === 'contract') return club.renew(w, team, String(b.playerId || ''), b.wage, b.years);
-      if (act === 'release') return releasePlayer(w, team, String(b.playerId || ''));
+      if (act === 'release') return transfers.releasePlayer(w, team, String(b.playerId || ''));
     });
     return ok({ result: result ?? null });
   }
@@ -571,41 +571,11 @@ async function api(req, res, url) {
   if (act === 'free-agent') { const { team } = requirePlanning(w, u); const r = guard(() => transfers.signFree(w, team, String(b.playerId || ''), b.wage)); return ok({ result: r }); }
   if (act === 'loan-buy') {
     const { team } = requirePlanning(w, u);
-    const l = w.loans.find(x => x.id === String(b.loanId || '') && x.borrowerId === team.id);
-    if (!l || !l.option) fail(404, 'Opção de compra inexistente.');
-    const seller = game.club(w, l.ownerId), pl = team.players.find(x => x.id === l.playerId);
-    if (!pl) fail(404, 'Jogador indisponível.');
-    guard(() => { transfers.requireWindow(w); const why = transfers.refusal(pl, team, seller); if (why) throw Error(why); });
-    if (team.budget < l.option + 600) fail(400, 'Saldo insuficiente.');
-    if (game.owner(w, seller.id) && game.owner(w, team.id) && l.option < transfers.minHumanPrice(w, team, seller, pl)) fail(400, 'Entre treinadores a opção de compra tem de ser pelo menos metade do valor de mercado.');
-    team.budget -= l.option; seller.budget += l.option;
-    game.ledger(w, team, -l.option, 'Opção de compra: ' + pl.name); game.ledger(w, seller, l.option, 'Opção de compra: ' + pl.name);
-    // same rules as a normal transfer: 5% tax for a coach who sells, no instant resale to another coach
-    if (game.owner(w, seller.id)) { const tax = Math.round(l.option * game.TRANSFER_TAX); seller.budget -= tax; game.ledger(w, seller, -tax, 'Taxa de transferência (5%): ' + pl.name); }
-    if (game.owner(w, team.id)) pl.noResaleUntil = w.roundsPlayed + 6;
-    pl.protectedUntil = w.roundsPlayed + 4;
-    pl.loan = null; w.loans = w.loans.filter(x => x !== l);
-    game.log(w, `${team.name} exerceu a opção de compra de ${pl.name}.`);
+    guard(() => transfers.exerciseOption(w, team, String(b.loanId || '')));   // V21: the rules live in transfers.js (tested there)
     return ok();
   }
   fail(404, 'Rota não encontrada.');
 }
-/** Rescindir com um jogador: paga metade do que falta do contrato (salário × jornadas restantes ÷ 2). */
-function releasePlayer(w, t, playerId) {
-  const pl = t.players.find(x => x.id === playerId); if (!pl) throw Error('Jogador inválido.');
-  if (pl.loan) throw Error('Jogador emprestado: não podes rescindir.');
-  if (t.players.length <= 16) throw Error('Plantel curto demais (mínimo 16 jogadores).');
-  const left = Math.max(1, (pl.contract ?? 1) * 24 - w.round);
-  const cost = Math.round(pl.wage * left / 2);
-  if (t.budget < cost + 600) throw Error(`A rescisão custa ${cost.toLocaleString('pt-PT')} contos e não tens saldo suficiente.`);
-  t.budget -= cost; game.ledger(w, t, -cost, `Rescisão: ${pl.name}`);
-  t.players = t.players.filter(x => x !== pl); game.repairLineup(w, t);
-  pl.releasedBy = t.id; pl.releasedUntil = w.roundsPlayed + Math.max(6, 24 - w.round); // no cheap re-signing straight away
-  transfers.seasonRelease(w, t, pl);
-  game.log(w, `✂ ${t.name} rescindiu com ${pl.name} (custo ${cost.toLocaleString('pt-PT')} contos). Agora é agente livre.`);
-  return { cost };
-}
-
 // ---------------------------------------------------------------- static files
 const MIME = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.mjs': 'text/javascript; charset=utf-8', '.css': 'text/css; charset=utf-8', '.svg': 'image/svg+xml', '.png': 'image/png', '.jpg': 'image/jpeg', '.webp': 'image/webp', '.glb': 'model/gltf-binary', '.json': 'application/json; charset=utf-8', '.woff2': 'font/woff2', '.ico': 'image/x-icon' };
 const CSP = "default-src 'self'; img-src 'self' data: blob:; style-src 'self' 'unsafe-inline'; script-src 'self'; connect-src 'self' data: blob:; worker-src 'self' blob:; base-uri 'self'; form-action 'self'; object-src 'none'; frame-ancestors 'none'";

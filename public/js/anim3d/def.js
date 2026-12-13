@@ -8,8 +8,8 @@
 //  · keeps his eyes on the ball while he is slow (backpedal, side-shuffle, diagonals), but turns and RUNS once he goes fast
 //    (no backwards strafing at sprint speed; a real 180° turn when a ball is played in behind him)
 //  · jockeys a nearby carrier in a low defensive stance (trimmed from "Defender")
-//  · tackles: a standing block tackle (lunge, trimmed from "Tackle_A") by default; the slide only on the run, from the
-//    side or behind, usually when it is a foul or the ball goes out — never from a standing start
+//  · tackles (V21, shared in outfield.js): a poke or a standing tackle (a step in, the leg hooked across) when slow, a
+//    stab in stride or a slide at pace — the slide from the front or the side; from behind only when it is the foul
 //  · interceptions and blocks: a toe-poke stretch into the lane, a sole/leg block, a body/head block for high balls
 //  · clearances: a big strike or volley, headers with the jump timed to the ball's height (late take-off on the run)
 //  · first touches under pressure: no flourish (no Spin, no fancy receive) — he just plays it
@@ -19,28 +19,29 @@
 // Measurements: window.__rfAnim_def (always on, cheap). window.__rfDefOff = true turns the rules off (measures the
 // shared default), to compare before/after in the same build.
 
+import { ensureClips, awayFromBall, tackleClip, headerClip, touchClip, planned, giveWay, reach, look, settled, turnStep, steadyGait } from './outfield.js';
+
 const STRIDE = { Walk2: 1.48, Jog_Forward: 2.36, Run: 3.68, Dribble: 2.39, Sprint: 5.28, Jog_Backward: 1.97, Strafe_Left: 4.05, Strafe_Right: 4.05,
   Strafe_Walk_L: 1.56, Strafe_Walk_R: 1.34, Jog_Diag_FL: 2.41, Jog_Diag_FR: 2.43, Jog_Diag_BL: 2.23, Jog_Diag_BR: 2.05 };
 const BACKISH = new Set(['Jog_Backward', 'Jog_Diag_BL', 'Jog_Diag_BR', 'Strafe_Left', 'Strafe_Right', 'Strafe_Walk_L', 'Strafe_Walk_R']);
 const GROUND = new Set(['Slide_Tackle', 'Soccer_Tackle', 'Fall_Flat', 'Tripping', 'SweepFall', 'KnockedDown', 'Trip']);
 const IDLE = new Set(['Breathing_Idle', 'D_Stance']);
-const OWN_FEET = new Set(['Strike_Run', 'Run_Turn_180', 'Sprint_Turn', 'Turn_L90', 'Turn_R90', 'Run_Stop', 'Idle_Sprint', 'Header_Jump', 'D_HeadLate', 'D_Tackle', 'D_Poke', 'Stand_Up']);
+const OWN_FEET = new Set(['Recv_Foot', 'Chest', 'Knee_Ball', 'Header_Nod', 'Strike_Run', 'Pass_Run', 'Run_Turn_180', 'Sprint_Turn', 'Turn_L90', 'Turn_R90', 'Run_Stop', 'Idle_Sprint', 'Header_Jump', 'D_HeadLate', 'Tackle_Stand', 'Poke', 'D_Poke', 'Stand_Up']);
 // trimmed clips made from the libraries (seconds in the source clip; contact = foot/head on the ball, from the start of the trim)
 const DERIVED = {
   D_Stance: { src: 'Defender', from: 0.0, to: 0.55, loop: 'pingpong' },          // low, knees bent, arms out: jockeying
-  D_Tackle: { src: 'Tackle_A', from: 0.3, to: 0.92, contact: 0.48 },            // standing block tackle (leg across), cut before the fall
   D_Poke: { src: 'Kick_B', from: 0.0, to: 0.5, contact: 0.28 },                 // toe-poke / stretch into the passing lane
   D_Block: { src: 'Trap_D', from: 0.0, to: 1.25, contact: 0.42 },               // leg/sole up to block a low ball
   D_HeadLate: { src: 'Header_Jump', from: 0.55, to: 2.0, contact: 0.58 },       // jump header with a short take-off (on the run)
   D_Appeal: { src: 'Victory', from: 0.45, to: 1.7 }                             // both arms up: appeal for offside
 };
 const PLAYS_BALL = new Set(['Soccer_Pass', 'Strike', 'Strike_Run', 'Kick_Soccerball', 'Throw_In', 'Throw_In2', 'Header_Jump', 'Header_Stand', 'Soccer_Header', 'Header_A',
-  'D_HeadLate', 'D_Poke', 'D_Block', 'D_Tackle', 'Slide_Tackle', 'Soccer_Tackle', 'Trap_C', 'Receive_Ball', 'Spin', 'Penalty_B', 'Penalty_Kick']);
+  'D_HeadLate', 'D_Poke', 'D_Block', 'Tackle_Stand', 'Poke', 'Slide_Tackle', 'Soccer_Tackle', 'Trap_C', 'Receive_Ball', 'Recv_Foot', 'Chest', 'Knee_Ball', 'Volley', 'Header_Nod', 'Spin', 'Penalty_B', 'Penalty_Kick']);
 const KICKS = new Set(['pass', 'long', 'through', 'cross', 'clear', 'throw', 'shot', 'header', 'volley', 'pen']);
 const SUITS = {
-  tackle: ['D_Tackle', 'Slide_Tackle', 'Soccer_Tackle'], clear: ['Strike', 'Strike_Run', 'Kick_Soccerball', 'Header_Jump', 'Header_Stand', 'D_HeadLate', 'Soccer_Header'],
-  header: ['Header_Jump', 'Header_Stand', 'D_HeadLate', 'Soccer_Header', 'Header_A'], block: ['D_Block', 'Header_Stand', 'Slide_Tackle', 'D_Poke'],
-  int: ['D_Poke', 'D_Block', 'Header_Stand', 'Trap_C', 'Receive_Ball', 'D_HeadLate', 'Header_Jump'], throw: ['Throw_In', 'Throw_In2'],
+  tackle: ['Tackle_Stand', 'Poke', 'Pass_Run', 'Slide_Tackle'], clear: ['Strike', 'Strike_Run', 'Kick_Soccerball', 'Header_Jump', 'Header_Stand', 'D_HeadLate', 'Soccer_Header', 'Volley'],
+  header: ['Header_Jump', 'Header_Stand', 'D_HeadLate', 'Soccer_Header', 'Volley', 'Strike', 'Strike_Run'], block: ['D_Block', 'Header_Stand', 'Slide_Tackle', 'D_Poke'],
+  int: ['D_Poke', 'D_Block', 'Header_Stand', 'Trap_C', 'Recv_Foot', 'Chest', 'Knee_Ball', 'D_HeadLate', 'Header_Jump'], throw: ['Throw_In', 'Throw_In2'],
   pass: ['Soccer_Pass', 'Strike', 'Strike_Run', 'Kick_Soccerball'], long: ['Strike', 'Strike_Run', 'Kick_Soccerball', 'Soccer_Pass'],
   through: ['Soccer_Pass', 'Strike', 'Strike_Run', 'Kick_Soccerball'], cross: ['Strike', 'Strike_Run', 'Kick_Soccerball', 'Soccer_Pass'],
   shot: ['Strike', 'Strike_Run', 'Kick_Soccerball'], volley: ['Strike', 'Strike_Run', 'Kick_Soccerball']
@@ -70,7 +71,7 @@ function derived(p, name, ctx) {
   if (d.contact != null && ctx.CONTACT[name] == null) ctx.CONTACT[name] = d.contact;   // new names only: nobody else's clip changes
   return name;
 }
-const ensure = (p, ctx) => { if (!p.defReady) { for (const n in DERIVED) derived(p, n, ctx); p.defReady = true; } };
+const ensure = (p, ctx) => { if (!p.defReady) { for (const n in DERIVED) derived(p, n, ctx); ensureClips(p, ctx); p.defReady = true; } };
 function ballHeightAt(ctx, t) {
   const s = ctx.sample(t); if (!s) return 0;
   return Math.max(0, (s.a[4] + (s.b[4] - s.a[4]) * s.t) / 10);
@@ -96,33 +97,13 @@ function clipForAct(p, a, ctx) {
   return r;
 }
 function clipForAct0(p, a, ctx) {
+  if (awayFromBall(p, a, ctx)) return null;                                  // V21: the engine played it before he got there
   const K = ctx.A, kind = a[K.KIND], o = String(a[K.OUT] || ''), rs = a[K.RS] || '', apex = (a[K.APEX] || 0) / 10;
   const real = realSpeed(p, ctx), h = hash(a[K.TICK] * 31 + a[K.P]);
-  const bx = ctx.toX(a[K.X0] / 10), bz = ctx.toZ(a[K.Y0] / 10);
   if (kind === 'throw' || rs === 'throw') return ['Throw_In2', 1.65, 'Throw_In', 1.65];
-  if (kind === 'tackle') {
-    // where does he come from, seen from the carrier's run? (side or behind = the slide is the natural tackle)
-    const [c] = nearestFoe(p, ctx, bx, bz);
-    let fromSideOrBehind = false;
-    if (c) {
-      const cv = c.vel.length(), dx = p.pos.x - c.pos.x, dz = p.pos.z - c.pos.z, dl = Math.hypot(dx, dz) || 1;
-      fromSideOrBehind = cv > 0.5 && (dx * c.vel.x + dz * c.vel.z) / (dl * cv) < 0.35;
-    }
-    let slide = false;
-    if (real >= 1.6 && p.A.Slide_Tackle) {
-      if (o === 'foul') slide = real >= 2.4 && (fromSideOrBehind || h % 3 === 0);
-      else if (o === 'won.out') slide = real >= 2.2;
-      else if (o === 'lost') slide = real >= 3.2 && fromSideOrBehind && h % 5 < 2;
-      else slide = real >= 3.0 && fromSideOrBehind && h % 2 === 0;
-    }
-    return slide ? ['Slide_Tackle', 1.25, 'D_Tackle', 0.6] : ['D_Tackle', 0.6, 'Slide_Tackle', 1.25];
-  }
-  if (kind === 'header' || (kind === 'clear' && ballHeightAt(ctx, actTime(a)) > 1.3)) {
-    const hz = ballHeightAt(ctx, actTime(a));
-    // (Header_Stand is a standing clip: the shared code cancels it as soon as he moves, so on the move he jumps)
-    if (hz > 1.95 || real > 0.8) return real > 2.0 ? ['D_HeadLate', 1.1, 'Header_Jump', 1.1] : ['Header_Jump', 1.1, 'Soccer_Header', 1.1];
-    return ['Header_Stand', 0.9, 'Soccer_Header', 1.1];
-  }
+  if (kind === 'tackle') return tackleClip(p, a, ctx);                      // V21: poke, standing tackle, stab in stride or slide
+  // V21: by the height of the ball at the touch (a jump, a standing header, a volley when it is too low for the head)
+  if (kind === 'header' || (kind === 'clear' && ballHeightAt(ctx, actTime(a)) > 1.3)) return headerClip(p, a, ctx, true);
   if (kind === 'clear') {
     const hz = ballHeightAt(ctx, actTime(a));
     if (real > 1.8 && p.A.Strike_Run) return ['Strike_Run', 0.8, 'Strike', 0.8];                // on the run: the clearance in stride
@@ -130,24 +111,20 @@ function clipForAct0(p, a, ctx) {
     return ['Strike', 0.85, 'Kick_Soccerball', 0.45];                       // standing: plant and the big swing
   }
   if (kind === 'block') {
-    if (apex > 1.4) return real > 0.8 ? ['D_HeadLate', 1.1, 'D_Block', 0.9] : ['Header_Stand', 0.9, 'D_Block', 0.9];
-    if (real > 3.0 && h % 2 === 0 && p.A.Slide_Tackle) return ['Slide_Tackle', 1.25, 'D_Block', 0.9];
-    return ['D_Block', 0.9, 'D_Poke', 0.45];
+    if (apex > 1.4) return planned(p, a, real > 0.8 ? ['D_HeadLate', 1.1, 'D_Block', 0.9] : ['Header_Stand', 0.9, 'D_Block', 0.9]);
+    if (real > 3.0 && h % 2 === 0 && p.A.Slide_Tackle) return planned(p, a, ['Slide_Tackle', 1.25, 'D_Block', 0.9]);
+    return planned(p, a, ['D_Block', 0.9, 'D_Poke', 0.45]);
   }
   if (kind === 'int') {
-    if (apex > 1.4) return real > 0.8 ? ['D_HeadLate', 1.1, 'Header_Jump', 1.1] : apex > 1.95 ? ['Header_Jump', 1.1, 'Header_Stand', 0.9] : ['Header_Stand', 0.9, 'Trap_C', 1.2];
-    if (o === 'heavy') return ['D_Block', 0.8, 'D_Poke', 0.45];             // it bounces off him
-    if (apex > 0.9) return real < 2 ? ['Trap_C', 1.2, 'D_Block', 0.8] : null;
-    if (real >= 1.8 || h % 2 === 0) return ['D_Poke', 0.45, 'Kick_Soccerball', 0.45];   // a step into the lane, the foot stretched
-    return null;
+    if (apex > 1.4 && real > 0.8) return planned(p, a, ['D_HeadLate', 1.1, 'Header_Jump', 1.1]);
+    if (apex > 1.95) return planned(p, a, ['Header_Jump', 1.1, 'Header_Stand', 0.9]);
+    if (o === 'heavy' && apex < 0.9) return planned(p, a, ['D_Block', 0.8, 'D_Poke', 0.45]);   // it bounces off him
+    if (apex < 0.45 && real >= 1.7) return planned(p, a, ['D_Poke', 0.45, 'Kick_Soccerball', 0.45]);   // a step into the lane, the foot stretched
+    return touchClip(p, a, ctx);                                             // V21: standing: head, chest, thigh or foot by the height
   }
-  if (kind === 'ctrl') {
-    const [, fd] = nearestFoe(p, ctx, p.pos.x, p.pos.z);
-    if (apex > 1.7) return real > 0.8 ? null : ['Header_Stand', 0.9, 'Trap_C', 1.2];
-    if (fd < 4 || real > 2.2) return null;                                   // under pressure he just plays it
-    if (apex > 1.1) return ['Trap_C', 1.3, 'Receive_Ball', 1.2];
-    return h % 3 === 0 ? ['Receive_Ball', 1.2, 'Soccer_Pass', 0.6] : null;
-  }
+  // V21: a first touch is shown (the inside of the foot, the thigh, the chest, the head) — plain, no flourish; in
+  // stride or first time it is still just played
+  if (kind === 'ctrl') return touchClip(p, a, ctx);
   if (kind === 'dribble') return null;                                       // no Spin for a defender
   // passes on the move: the kick in stride (the planted Soccer_Pass is a standing clip, cancelled as soon as he moves)
   if (!rs && real > 0.9 && p.A.Strike_Run && ['pass', 'through', 'long', 'cross', 'shot', 'volley'].includes(kind)) {
@@ -217,7 +194,7 @@ function observe(p, m, ctx) {
 }
 
 // ---------------------------------------------------------------- locomotion
-function turnTo(p, ry, k, dt) { p.yaw += wrap(ry - p.yaw) * Math.min(1, dt * k); }
+function turnTo(p, ry, k, dt) { turnStep(p, ry, k, dt); }   // V21: eased, and never a snap round in one frame
 
 // keeps the clip on course for its contact frame: the picture's playhead does not always run at the speed the clip was
 // planned for (catching up, slow motion starting or ending), so the clip's speed follows the playhead until the touch
@@ -254,6 +231,7 @@ function locomotion0(p, m, ctx) {
   ensure(p, ctx);
   const { speed, real, dt, faceTo } = m, st = ctx.st, rate = m.rate;
   const ts = ctx.clamp(rate * 0.75, 1, 2.2);
+  giveWay(p, real, ctx); reach(p, ctx, dt); look(p, ctx, dt);       // V21: shared with the other outfield positions
   // a ball move has just started (by planActions or the moments): face where the ball goes / the ball
   // (also when the same clip starts again for the next touch, or the touch it was facing for is over)
   const restarted = p.busy > (p.defLastBusy ?? 0) + 0.05, stale = p.defActT != null && st.playhead > p.defActT + 0.5;
@@ -291,8 +269,8 @@ function locomotion0(p, m, ctx) {
   }
   const prevReal = p.lastReal ?? real; p.lastReal = real;
   const carrier = carrierNear(p, ctx, 6);
-  // ---- standing
-  if (real <= (IDLE.has(p.cur) ? 0.3 : 0.18) || (carrier && real < 0.45)) {
+  // ---- standing (V21: also while he only drifts on his spot — no steps from decimetre jitter)
+  if (settled(p, real, IDLE.has(p.cur)) || real <= (IDLE.has(p.cur) ? 0.3 : 0.18) || (carrier && real < 0.45)) {
     p.defMode = 'fwd';
     if (p.A.Run_Stop && (p.cur === 'Run' || p.cur === 'Sprint') && prevReal > 3.2) {
       ctx.play(p, 'Run_Stop', 0.12); p.A.Run_Stop.timeScale = ts; p.busy = p.A.Run_Stop.getClip().duration / ts * 0.8; p.holder.rotation.y = p.yaw; return true;
@@ -364,6 +342,7 @@ function locomotion0(p, m, ctx) {
   else if (p.A.Run && real > 3.0 + up('Run') + (p.cur === 'Sprint' ? -0.3 : 0)) name = 'Run';
   else if (p.A.Walk2 && real < 1.9 - up('Walk2') + (p.cur === 'Jog_Forward' ? -0.3 : 0)) name = 'Walk2';
   else name = 'Jog_Forward';
+  name = steadyGait(p, name, real, dt);
   ctx.play(p, name);
   const base = ctx.strideOf(p, name), w = name === 'Walk2' ? ctx.clamp(real / 1.2, 0.55, 1) : 1;
   p.A[name].timeScale = ctx.clamp(speed / (base * w), 0.3, 8);

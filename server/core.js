@@ -372,12 +372,17 @@ function aiTrade(w) {
     const buyer = pick(bots),
       seller = pick(bots);
     if (!buyer || !seller || buyer.id === seller.id) continue;
-    const pos = ["G", "D", "M", "A"].sort(
-      (a, b) => buyer.players.filter((p) => p.pos === a).length - buyer.players.filter((p) => p.pos === b).length,
-    )[0];
+    // V21: the line where the buyer is shortest for a full squad (counting heads always gave "goalkeeper",
+    // so AI clubs almost never traded with each other)
+    const full = { G: 2, D: 6, M: 6, A: 5 };
+    const short = (x) => buyer.players.filter((p) => p.pos === x).length - full[x];
+    const pos = ["G", "D", "M", "A"].sort((a, b) => short(a) - short(b))[0];
+    // V21: a full buyer, a short seller or a player on loan can never be part of an AI deal
+    if (buyer.players.length >= 25 || seller.players.length <= 14) continue;
     const options = seller.players.filter(
       (p) =>
         p.pos === pos &&
+        !p.loan &&
         seller.players.filter((q) => q.pos === pos).length > { G: 2, D: 5, M: 5, A: 3 }[pos] &&
         p.skill <= { 1: 50, 2: 43, 3: 35, 4: 27 }[buyer.div],
     );
@@ -385,7 +390,8 @@ function aiTrade(w) {
     const p = pick(options),
       cost = Math.round(valuation(p) * 0.65);
     if (buyer.budget < cost + 1400) continue;
-    transfer(w, seller, buyer, p, cost, 0);
+    // V21: a refused deal (any rule in transfer) is just skipped: an error here used to stop the whole round
+    try { transfer(w, seller, buyer, p, cost, 0); } catch { continue; }
     log(w, `IA: ${p.name} transferido do ${seller.name} para o ${buyer.name} por ${cost.toLocaleString("pt-PT")} contos.`);
     return;
   }
@@ -432,6 +438,7 @@ function youthCallUp(w, c, pos) {
   const used = new Set(c.players.map((p) => p.name));
   const p = newPlayer(randomName(c.nat || w.country || "PT", used), pos, c.nat || w.country || "PT", Math.max(8, (DIV[c.div]?.power || 25) - 8), false);
   p.age = 17 + Math.floor(Math.random() * 3); p.contract = 3;
+  p.pot = clamp(p.skill + 2 + Math.floor(Math.random() * 9), p.skill, 50);   // V21: known from the start (it used to appear only when the save was loaded)
   c.players.push(p);
   if (owner(w, c.id)) log(w, `🌱 ${p.name} (${pos}, ${p.age} anos) subiu da formação para o plantel do ${c.name}.`);
   return p;
@@ -444,8 +451,35 @@ function ensureSquads(w) {
       while (c.players.filter((p) => p.pos === pos && !p.loan).length < need && c.players.length < 25) youthCallUp(w, c, pos);
     }
     while (c.players.length < 16) youthCallUp(w, c, ["D", "M", "A", "D", "M"][c.players.length % 5]);
-    if (!human) autoLineup(c); else repairLineup(w, c);
+    if (human) ensureCanPlay(w, c);
+    // V21: an AI club that inherited a coach's formation it cannot fill (5-4-1 with four defenders) played with ten
+    else if (validateLineup(c, autoLineup(c))) { c.formation = "4-4-2"; autoLineup(c); }
   }
+}
+/** V21: formations this squad can fill, position by position. */
+function fieldable(t) {
+  const have = (pos) => t.players.filter((p) => p.pos === pos).length;
+  return Object.keys(FORMATIONS).filter((f) => ["G", "D", "M", "A"].every((pos, i) => have(pos) >= FORMATIONS[f][i]));
+}
+/**
+ * V21: a coach's club must always be able to start the next match (a squad sold down to two defenders used to block
+ * READY for ever, and with it the whole world). Order: keep his eleven; fill the gaps; change to a formation the
+ * squad can fill; as a last resort the youth team completes a 4-4-2.
+ */
+function ensureCanPlay(w, t) {
+  repairLineup(w, t);
+  if (!validateLineup(t, t.lineup)) return t.lineup;
+  let options = fieldable(t);
+  if (!options.length) {
+    for (const [pos, n] of Object.entries({ G: 1, D: 4, M: 4, A: 2 })) while (t.players.filter((p) => p.pos === pos).length < n) youthCallUp(w, t, pos);
+    options = fieldable(t);
+  }
+  if (!options.includes(t.formation)) {
+    t.formation = options.includes("4-4-2") ? "4-4-2" : options[0];
+    log(w, `📋 ${t.name}: sem jogadores para a formação escolhida, a equipa passa a jogar em ${t.formation}.`);
+  }
+  autoLineup(t);
+  return t.lineup;
 }
 function transfer(w, seller, buyer, p, amount, sellOn = 0, fullAmount = amount) {
   if (!seller || !buyer || !seller.players.some((x) => x.id === p.id)) throw Error("O jogador já não está disponível.");
@@ -518,6 +552,9 @@ function fulfill(w, o) {
     if (buyer.budget < o.amount + 300) throw Error("Saldo insuficiente.");
     buyer.budget -= o.amount;
     seller.budget += o.amount;
+    // V21: the loan fee was missing from both clubs' statements
+    ledger(w, buyer, -o.amount, "Taxa de empréstimo: " + p.name);
+    ledger(w, seller, o.amount, "Taxa de empréstimo recebida: " + p.name);
     seller.players = seller.players.filter((x) => x.id !== p.id);
     buyer.players.push(p);
     p.loan = { owner: seller.id, borrower: buyer.id, wageShare: o.wageShare };
@@ -664,6 +701,7 @@ function tableCmp(w) {
 module.exports = {
   tableCmp,
   ensureSquads,
+  ensureCanPlay,
   SQUAD_MIN,
   ledger,
   transfer,

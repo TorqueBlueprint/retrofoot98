@@ -73,6 +73,7 @@ function wageDemand(p, years) {
 function renew(w, t, playerId, wage, years) {
   const p = t.players.find(x => x.id === playerId); if (!p) throw Error('Jogador inválido.');
   years = clamp(Number(years) | 0, 1, 4); wage = Math.round(Number(wage));
+  if (p.loan) throw Error('Jogador emprestado: o contrato é com o clube dele.');   // V21
   if (p.contract >= 3) throw Error('O contrato ainda é longo; renova mais perto do fim.');
   p.renewTries = p.renewSeason === w.season ? (p.renewTries || 0) : 0; p.renewSeason = w.season;
   if (p.renewTries >= 3) throw Error(`${p.name} já não quer negociar esta época.`);
@@ -96,8 +97,15 @@ function afterLeagueRound(w, results, pre, derbyOf) {
   for (const t of w.clubs) {
     // the old flat gate was paid by core.finance; with stadiums the club only earns at home
     const flat = { 1: 2500, 2: 1100, 3: 490, 4: 260 }[pre.div[t.id] || t.div];
-    t.budget -= flat; core.ledger(w, t, -flat, '(acerto: receita fixa substituída pela bilheteira real)');
+    t.budget -= flat;
+    // V21: the statement shows only the real gate: the flat line written by core.finance is taken out again
+    // (it used to stay, followed by a correction line, on every round of the coach's statement)
+    const k = (t.ledger || []).findIndex(l => l.l === 'Bilheteira e patrocínios');
+    if (k >= 0 && k < 12 && t.ledger[k].a === flat) t.ledger.splice(k, 1); else core.ledger(w, t, -flat, '(acerto: receita fixa substituída pela bilheteira real)');
     // sponsor
+    // V21: the last round of a season is still paid by that season's sponsor (a coach used to lose that payment,
+    // because the season number has already changed when this runs)
+    if (pre.season !== undefined && pre.season !== w.season && t.sponsor?.season === pre.season) { t.budget += t.sponsor.perRound; core.ledger(w, t, t.sponsor.perRound, `Patrocínio: ${t.sponsor.name || 'patrocinador'}`); }
     if (!t.sponsor || t.sponsor.season !== w.season) { if (w.round >= 3 || !isHuman(w, t.id)) t.sponsor = { ...sponsorOffers(w, t)[0], season: w.season, auto: true }; }
     if (t.sponsor?.season === w.season) { t.budget += t.sponsor.perRound; core.ledger(w, t, t.sponsor.perRound, `Patrocínio: ${t.sponsor.name || 'patrocinador'}`); }
     // stadium upkeep and construction
