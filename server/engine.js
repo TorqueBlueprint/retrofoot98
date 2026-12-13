@@ -1052,7 +1052,7 @@ function tick(e, m) {
       // is played (the 3D shows him at the flag / on the line instead of the ball already being in the box)
       const there = hyp(taker.x - sx, taker.y - r.y) < 1.2;
       r.held = there ? (r.held || 0) + 1 : 0;
-      const HOLD = { throw: 14, corner: 20, freekick: 16 }[r.type] || 0;
+      const HOLD = { throw: 22, corner: 20, freekick: 16 }[r.type] || 0;
       if (r.wait <= 0 && e.celebrate <= 0 && there && r.held >= HOLD) takeRestart(e, taker);
       else if (r.wait < -25 - HOLD) takeRestart(e, taker);
     }

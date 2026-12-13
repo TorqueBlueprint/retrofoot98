@@ -23,7 +23,7 @@ const KICK_KINDS = new Set(['pass', 'long', 'through', 'cross', 'clear', 'throw'
 const MID_CONTACT = { Knee_Ball: 0.5, Trap_D: 1.27, Kick_B: 0.43 };
 // clips played standing: when the engine carries him off at pace they give way to running legs
 const MID_STANDING = new Set(['Knee_Ball', 'Trap_D', 'Trap_C', 'Receive_Ball', 'Header_Stand', 'Soccer_Pass']);
-const KICK_CLIPS = new Set(['Soccer_Pass', 'Strike', 'Strike_Run', 'Kick_Soccerball', 'Kick_B', 'Penalty_Kick', 'Penalty_B', 'Throw_In', 'Header_Stand', 'Header_Jump', 'Header_A', 'Soccer_Header']);
+const KICK_CLIPS = new Set(['Pass_Run', 'Soccer_Pass', 'Strike', 'Strike_Run', 'Kick_Soccerball', 'Kick_B', 'Penalty_Kick', 'Penalty_B', 'Throw_In', 'Header_Stand', 'Header_Jump', 'Header_A', 'Soccer_Header']);
 const RECV_CLIPS = new Set(['Receive_Ball', 'Trap_C', 'Trap_D', 'Knee_Ball', 'Header_Stand']);
 const TACKLE_CLIPS = new Set(['Kick_B', 'Kick_Soccerball', 'Soccer_Tackle', 'Slide_Tackle']);
 const MOVING = new Set(['Walk2', 'Jog_Forward', 'Run', 'Sprint', 'Dribble', 'Jog_Backward', 'Strafe_Left', 'Strafe_Right', 'Strafe_Walk_L', 'Strafe_Walk_R', 'Jog_Diag_FL', 'Jog_Diag_FR', 'Jog_Diag_BL', 'Jog_Diag_BR']);

@@ -99,7 +99,7 @@ function clipForAct0(p, a, ctx) {
   const K = ctx.A, kind = a[K.KIND], o = String(a[K.OUT] || ''), rs = a[K.RS] || '', apex = (a[K.APEX] || 0) / 10;
   const real = realSpeed(p, ctx), h = hash(a[K.TICK] * 31 + a[K.P]);
   const bx = ctx.toX(a[K.X0] / 10), bz = ctx.toZ(a[K.Y0] / 10);
-  if (kind === 'throw' || rs === 'throw') return ['Throw_In2', 1.9, 'Throw_In', 1.9];
+  if (kind === 'throw' || rs === 'throw') return ['Throw_In2', 1.65, 'Throw_In', 1.65];
   if (kind === 'tackle') {
     // where does he come from, seen from the carrier's run? (side or behind = the slide is the natural tackle)
     const [c] = nearestFoe(p, ctx, bx, bz);
