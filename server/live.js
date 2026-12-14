@@ -51,17 +51,42 @@ function botLineup(t) {
  * plays and an injured one only when nobody fit can take his place (same position first; for a suspended outfield
  * player, anyone fit who is not a keeper). AI clubs short in one line go through the same rule.
  */
-function matchLineup(w, t) {
-  const ids = [...t.lineup];
+function matchLineup(w, t, swaps) {
+  const plan = kickoffPlan(t);
+  for (const x of plan.swaps) {
+    if (!x.inId) continue;
+    if (memberTeam(w, t.id)) core.log(w, `${x.why === 'susp' ? '🟥' : '🚑'} ${t.name}: ${x.outName} está ${x.why === 'susp' ? 'castigado' : 'lesionado'} e não joga; entra ${x.inName} no onze.`);
+  }
+  swaps?.push(...plan.swaps);
+  return plan.ids;
+}
+/**
+ * V22: the same rule without side effects, so the coach can be told before the match (home screen, tactics) and at
+ * kick-off (match page) who is swapped and why. `inId` is null when nobody can take the place (the starter plays).
+ */
+function kickoffPlan(t) {
+  const ids = [...(t.lineup || [])], swaps = [];
   for (const [i, pid] of ids.entries()) {
     const p = t.players.find(x => x.id === pid); if (!p || !unavailable(p)) continue;
     const bench = t.players.filter(q => !ids.includes(q.id) && !unavailable(q)).sort((a, b) => b.skill - a.skill);
     const sub = bench.find(q => q.pos === p.pos) || (p.susp > 0 && p.pos !== 'G' ? bench.find(q => q.pos !== 'G') : null);
-    if (!sub) continue;
-    ids[i] = sub.id;
-    if (memberTeam(w, t.id)) core.log(w, `${p.susp > 0 ? '🟥' : '🚑'} ${t.name}: ${p.name} está ${p.susp > 0 ? 'castigado' : 'lesionado'} e não joga; entra ${sub.name} no onze.`);
+    swaps.push({ outId: p.id, outName: p.name, why: p.susp > 0 ? 'susp' : 'injury', inId: sub?.id || null, inName: sub?.name || null, samePos: !!sub && sub.pos === p.pos });
+    if (sub) ids[i] = sub.id;
   }
-  return ids;
+  return { ids, swaps };
+}
+/** V22: "trocar pelo melhor disponível" — the swaps of the same position go into the saved eleven (tactic spots follow). */
+function fixLineup(w, t) {
+  const done = [];
+  for (const x of kickoffPlan(t).swaps) {
+    if (!x.inId || !x.samePos) continue;
+    t.lineup[t.lineup.indexOf(x.outId)] = x.inId;
+    if (t.instructions?.[x.outId]) { t.instructions[x.inId] = t.instructions[x.outId]; delete t.instructions[x.outId]; }
+    for (const k of Object.keys(t.tactics?.setp || {})) if (t.tactics.setp[k] === x.outId) delete t.tactics.setp[k];
+    done.push(x);
+  }
+  if (!done.length) throw Error('Não há suplente disponível da mesma posição. Muda a formação ou o onze na Tática.');
+  return done;
 }
 
 function newEngine(w, m) {
@@ -94,9 +119,12 @@ function openRound(w) {
       xg: { home: 0, away: 0 }, possession: { home: 50, away: 50 }, substitutions: { home: 0, away: 0 },
       corners: { home: 0, away: 0 }, fouls: { home: 0, away: 0 }, offsides: { home: 0, away: 0 },
       halfReady: { home: false, away: false }, halfDeadline: null, pauseDeadline: null, pausedSide: null,
-      lineups: { home: matchLineup(w, a), away: matchLineup(w, b) }, injured: [], subbedOut: [], decisions: {},
+      swaps: { home: [], away: [] },   // V22: starters replaced at kick-off (injured or suspended), shown to the coach
+      lineups: null, injured: [], subbedOut: [], decisions: {},
       ballSide: 'home', ballX: 50, ballY: 50, lastActorId: null, lastAction: 'kickoff', motion: null, heatmap: Array(96).fill(0)
     };
+    m.lineups = { home: matchLineup(w, a, m.swaps.home), away: matchLineup(w, b, m.swaps.away) };
+    for (const side of ['home', 'away']) for (const x of m.swaps[side]) if (x.inId && memberTeam(w, m[side])) m.events.push({ minute: 0, tick: 0, type: 'sub', side, playerId: null, text: `${x.outName} está ${x.why === 'susp' ? 'castigado' : 'lesionado'} e não joga: ${x.inName} entra no onze do ${core.club(w, m[side]).name}.` });
     m.eng = newEngine(w, m);
     if (m.derby) m.events.push({ minute: 0, tick: 0, type: 'whistle', text: m.derby === 'Dérbi' ? `🔥 Dérbi! ${a.name} contra ${b.name}: estádio a ferver.` : `⚔ Duelo de treinadores: ${a.name} contra ${b.name}.` });
     matches.push(m);
@@ -475,7 +503,7 @@ function framesSince(m, since, w) {
   if (out.length > 160) out = out.slice(-160);
   if (!out.length && m.eng && (!fs.length || !(since > 0))) out = [engine.frame(m.eng)];
   const from = out.length ? out[0][0] - 40 : (m.eng?.tick || 0) - 40;
-  const moments = m.events.filter(e => e.res && e.tick >= from).map(e => ({ tick: e.tick, res: e.res, text: e.text, pid: e.playerId || undefined }));
+  const moments = m.events.filter(e => e.res && e.tick >= from).map(e => ({ tick: e.tick, res: e.res, text: e.text, pid: e.playerId || undefined, off: e.off }));
   // V16: ball actions inside the frames sent (same ticks), see engine.ACT_FIELDS; older clients ignore them
   const t0 = out.length ? out[0][0] : Infinity, t1 = out.length ? out[out.length - 1][0] : -Infinity;
   const acts = (store(m.id).acts || []).filter(a => a[0] >= t0 && a[0] <= t1 && !(since > 0 && a[0] <= since));
@@ -483,4 +511,4 @@ function framesSince(m, since, w) {
 }
 function clearFrames(w) { for (const m of w.live?.matches || []) frameStore.delete(m.id); }
 
-module.exports = { speedFor, SPEEDS, openRound, tick, skipRound, stepMatch, results, ownMatch, ownSide, applySub, halfContinue, tacticalChange, publicMatch, framesSince, clearFrames, speed };
+module.exports = { kickoffPlan, fixLineup, speedFor, SPEEDS, openRound, tick, skipRound, stepMatch, results, ownMatch, ownSide, applySub, halfContinue, tacticalChange, publicMatch, framesSince, clearFrames, speed };

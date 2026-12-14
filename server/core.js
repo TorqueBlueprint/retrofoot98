@@ -278,6 +278,7 @@ function game(home, away) {
   };
   return { home: home.id, away: away.id, hg: goalsH, ag: goalsA, scorersH: scorers(home, goalsH), scorersA: scorers(away, goalsA) };
 }
+const REST_RECOVERY = 0.45;
 function finance(t, w) {
   const gate = { 1: 2500, 2: 1100, 3: 490, 4: 260 }[t.div];
   const wage = t.players.reduce((a, p) => a + p.wage, 0) + Object.entries(STAFF_ROLES).reduce((a, [k, r]) => a + (t.staff?.[k] || 0) * r.wage, 0);
@@ -296,8 +297,11 @@ function finance(t, w) {
   if (share) ledger(w, t, share, "Salários de jogadores emprestados (parte paga pelo outro clube)");
   if (ownerShare) ledger(w, t, -ownerShare, "Parte dos salários de jogadores cedidos");
   t.morale = clamp(t.morale + (t.staff?.psych || 0), 30, 100);
+  // V22: the week between matches gives back part of what is missing (a flat +3 kept everybody at 100 because a match
+  // cost nothing; the cost of playing is taken in round.recover). A regular starter settles around 90%.
   for (const p of t.players) {
-    p.fitness = clamp(p.fitness + (t.intensity === "Alta" ? -2 : 3) + (t.staff?.fitness || 0) * 3, 70, 100);
+    const f = p.fitness ?? 100;
+    p.fitness = clamp(Math.round(f + Math.max(3, (100 - f) * REST_RECOVERY) + (t.staff?.fitness || 0) * 3), 45, 100);
   }
 }
 // Private worlds can be played (and tested) by a single coach; public worlds need at least two.
@@ -417,6 +421,7 @@ function nextSeason(w) {
       p.fitness = 100;
       p.morale = 72;
       p.seasonGrowth = 0;
+      p.seasonStats = 0;
     }
     retirements(w, c);
     autoLineup(c);
@@ -439,6 +444,10 @@ function youthCallUp(w, c, pos) {
   const p = newPlayer(randomName(c.nat || w.country || "PT", used), pos, c.nat || w.country || "PT", Math.max(8, (DIV[c.div]?.power || 25) - 8), false);
   p.age = 17 + Math.floor(Math.random() * 3); p.contract = 3;
   p.pot = clamp(p.skill + 2 + Math.floor(Math.random() * 9), p.skill, 50);   // V21: known from the start (it used to appear only when the save was loaded)
+  // V22: a coach's club gets him for nothing, so (like a free agent) AI clubs pay little for him this season and the
+  // next, and not the full value for two more (transfers.aiWorth): selling down to 14 players every round and cashing in
+  // the boys who filled the gaps was free money
+  if (owner(w, c.id)) { p.freeSigned = w.season; p.callUp = true; }
   c.players.push(p);
   if (owner(w, c.id)) log(w, `🌱 ${p.name} (${pos}, ${p.age} anos) subiu da formação para o plantel do ${c.name}.`);
   return p;
@@ -515,6 +524,10 @@ function transfer(w, seller, buyer, p, amount, sellOn = 0, fullAmount = amount) 
     }
     if (owner(w, buyer.id)) p.noResaleUntil = (w.roundsPlayed || 0) + 6;
   }
+  // V22: what a coach paid and when: for a season AI clubs will not pay him more than that plus 10% (transfers.aiWorth)
+  if (owner(w, buyer.id)) p.paid = { a: Math.round(fullAmount), at: w.roundsPlayed || 0 };
+  else delete p.paid;
+  delete p.callUp;
   repairLineup(w, seller);
   repairLineup(w, buyer);
 }
@@ -614,6 +627,7 @@ function staffAction(w, t, role, kind) {
   }
   throw Error("Ação inválida de staff.");
 }
+const TRAIN_STAT_OVER = 10, TRAIN_STATS_SEASON = 4;
 function training(w, t, { focus, group, intensity }) {
   if (t.trainingAt === w.roundsPlayed) throw Error("Já treinaste nesta jornada.");
   if (!own(TRAINING_FOCUS, focus)) throw Error("Objetivo de treino inválido.");
@@ -639,7 +653,10 @@ function training(w, t, { focus, group, intensity }) {
     const attrs = TRAINING_FOCUS[focus].stats;
     for (const attr of attrs) {
       const value = p.stats[attr] || 0;
-      if (value < 50 && Math.random() < 0.14 * boost * (1 + coach * 0.22)) ((p.stats[attr] = value + 1), gained++);
+      // V22: an attribute cannot run away from the player's level (it went up for ever, to 50), and a season of
+      // training adds at most TRAIN_STATS_SEASON points to one player; age takes them back later (youth.decline)
+      if (value >= Math.min(50, p.skill + TRAIN_STAT_OVER) || (p.seasonStats || 0) >= TRAIN_STATS_SEASON) continue;
+      if (Math.random() < 0.14 * boost * (1 + coach * 0.22)) ((p.stats[attr] = value + 1), (p.seasonStats = (p.seasonStats || 0) + 1), gained++);
     }
     if (p.skill < 50 && (p.seasonGrowth || 0) < 3 && Math.random() < 0.055 * boost * (1 + coach * 0.24)) {
       p.skill++;

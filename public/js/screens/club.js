@@ -2,6 +2,17 @@
 import { S, emit, esc, num, money, season, POS, actions, forms, changes, me, myClub, club, clubName, ownerOf, ext, locked, isLocal, standingsOf, crest, posChip, portrait, stars, knowDots, skillText, valueOf, findPlayer, bar, timeAgo, modal, closeModal, run, post, toast, confirmBox, DIV_CAP } from '../core.js';
 import { register, panel, head, tabs, empty, SCREENS, seenThisRound } from './registry.js';
 
+// V22: a player who cannot play the next match (injured, or suspended after a red card) and the mark shown for it everywhere
+export const unavailable = p => (p.injury || 0) > 0 || (p.susp || 0) > 0;
+export const availTag = (p, short = false) => p.injury > 0 ? `<span class="tag red" title="Lesionado: falha ${p.injury} jogo(s)">${short ? 'lesão' : `lesão ${p.injury}j`}</span>` : p.susp > 0 ? `<span class="tag red" title="Castigado (cartão vermelho): falha ${p.susp} jogo(s)">${short ? 'castigo' : `castigado ${p.susp}j`}</span>` : '';
+const swapText = x => `<b>${esc(x.outName)}</b> está ${x.why === 'susp' ? 'castigado' : 'lesionado'} e não pode jogar: ${x.inName ? `entra <b>${esc(x.inName)}</b>` : 'não há ninguém para o lugar dele'}`;
+/** V22: what the server will do at kick-off with injured or suspended starters, and the one-click fix. */
+export function kickoffNotice() {
+  const k = ext().kickoff || []; if (!k.length) return '';
+  const fix = k.some(x => x.inId && x.samePos) && !locked();
+  return `<div class="notice red kickoff-note"><div>${k.map(x => `<p>${swapText(x)}.</p>`).join('')}<small class="muted">Se não mexeres, a troca é feita sozinha no início do jogo.</small></div>${fix ? '<button class="btn small primary" data-act="lineup-fix">Trocar pelo melhor disponível</button>' : ''}<button class="btn small" data-act="go" data-screen="tatica">Escolher eu</button></div>`;
+}
+actions['lineup-fix'] = async () => { const r = await run(() => post('lineup-fix'), x => `Onze corrigido: ${(x.result || []).map(s => `${s.inName} por ${s.outName}`).join(', ')}.`); if (r) { S.drafts.squad = null; S.drafts.tac = null; } };
 actions.tab = el => { S.params[el.dataset.screen] = el.dataset.tab; emit('rerender'); };
 const sub = (screen, def) => S.params[screen] || def;
 
@@ -17,6 +28,7 @@ function profileExtras(p, c, mine) {
     ['Forma', avg ? `<b class="sb-rt ${avg >= 7 ? 'good' : avg < 6 ? 'bad' : ''}">${avg.toFixed(1)}</b> <small class="muted">média</small>` : '—'],
     [sc ? 'Golos na época' : 'Golos (últimos jogos)', `<b>${goals}</b>`],
     ['Condição', `<b>${p.fitness ?? 100}%</b>`],
+    ...(unavailable(p) ? [['Disponível?', `<b class="neg-v">${p.injury > 0 ? `Lesionado · ${p.injury} jogo(s)` : `Castigado · ${p.susp} jogo(s)`}</b>`]] : []),
     ...(p.morale !== undefined ? [['Moral', `<b>${p.morale}</b>`]] : [])
   ].map(([k, v]) => `<div class="ptile"><span>${k}</span>${v}</div>`).join('');
   let roles = '';
@@ -109,18 +121,18 @@ function oppReportHTML(t, g) {
 function prepList(t) {
   const w = S.world, e = ext();
   const xi = t.lineup.map(id => t.players.find(p => p.id === id)).filter(Boolean);
-  const hurtXi = xi.filter(p => p.injury > 0).length, missing = Math.max(0, 11 - xi.length);
-  const hurt = t.players.filter(p => p.injury > 0).length, tired = xi.filter(p => !(p.injury > 0) && (p.fitness ?? 100) < 75).length;
+  const outXi = xi.filter(unavailable).length, missing = Math.max(0, 11 - xi.length), k = e.kickoff || [];
+  const hurt = t.players.filter(p => p.injury > 0).length, banned = t.players.filter(p => p.susp > 0).length, tired = xi.filter(p => !unavailable(p) && (p.fitness ?? 100) < 75).length;
   const pending = (w.offers || []).filter(o => o.status === 'pending' && (o.turn === 'buyer' ? o.buyerId : o.sellerId) === t.id).length;
   const mk = e.market?.window, trained = t.trainingAt === w.roundsPlayed;
   const pl = (n, one, many) => `${n} ${n === 1 ? one : many}`;
   return [
-    { screen: 'tatica', title: 'Onze titular', state: missing || hurtXi ? 'warn' : 'ok',
-      text: missing ? `Faltam ${pl(missing, 'jogador', 'jogadores')} no onze` : hurtXi ? `${pl(hurtXi, 'lesionado', 'lesionados')} no onze: troca-os` : 'Onze completo, sem lesionados' },
+    { screen: 'tatica', title: 'Onze titular', state: missing || outXi ? 'warn' : 'ok',
+      text: missing ? `Faltam ${pl(missing, 'jogador', 'jogadores')} no onze` : outXi ? k.map(x => `${esc(x.outName)} não joga (${x.why === 'susp' ? 'castigado' : 'lesionado'})${x.inName ? `: entra ${esc(x.inName)}` : ''}`).join(' · ') || `${pl(outXi, 'titular indisponível', 'titulares indisponíveis')}` : 'Onze completo, todos disponíveis' },
     { screen: 'tatica', title: 'Tática', state: seenThisRound('tatica') ? 'ok' : 'todo',
       text: `${esc(t.formation || '—')} · mentalidade ${esc(String(t.mentality || 'normal').toLowerCase())}${seenThisRound('tatica') ? '' : ' · por rever'}` },
-    { screen: 'plantel', title: 'Lesões e cansaço', state: hurt || tired ? 'warn' : 'ok',
-      text: hurt || tired ? [hurt ? pl(hurt, 'lesionado', 'lesionados') : '', tired ? `${pl(tired, 'titular cansado', 'titulares cansados')}` : ''].filter(Boolean).join(' · ') : 'Plantel em condições' },
+    { screen: 'plantel', title: 'Lesões, castigos e cansaço', state: hurt || banned || tired ? 'warn' : 'ok',
+      text: hurt || banned || tired ? [hurt ? pl(hurt, 'lesionado', 'lesionados') : '', banned ? pl(banned, 'castigado', 'castigados') : '', tired ? `${pl(tired, 'titular cansado', 'titulares cansados')}` : ''].filter(Boolean).join(' · ') : 'Plantel em condições' },
     { screen: 'treino', title: 'Treino', state: trained ? 'ok' : 'todo', text: trained ? 'Feito nesta jornada' : 'Por fazer (um por jornada)' },
     { screen: pending ? 'negociacoes' : 'mercado', title: 'Mercado', state: pending ? 'warn' : mk?.open && !seenThisRound('mercado') ? 'todo' : 'ok',
       text: pending ? `${pl(pending, 'proposta', 'propostas')} à espera da tua resposta` : mk?.open ? (mk.always ? 'Aberto' : `Aberto até à jornada ${mk.closesAfter}`) : `Fechado · abre na jornada ${mk?.opensAt || '—'}` }
@@ -147,6 +159,9 @@ register('inicio', {
     const list = prepList(t), left = list.filter(i => i.state !== 'ok').length;
     const alerts = [
       e.career?.offer ? `<div class="notice turf"><b>Proposta de emprego:</b> o ${esc(clubName(e.career.offer.clubId))} quer contratar-te. <button class="linkish" data-act="go" data-screen="carreira">Ver proposta</button></div>` : '',
+      kickoffNotice(),
+      // V22 (UI-6): without a choice by round 3 the fixed sponsor comes in and the first payments are lost
+      e.club && (!e.club.sponsor || e.club.sponsorOffers?.length) && w.round < 3 ? `<div class="notice"><b>Falta escolher o patrocinador.</b> Sem patrocinador não recebes nada nas primeiras jornadas; depois da 3.ª fica o fixo. <button class="linkish" data-act="go" data-screen="financas">Escolher agora</button></div>` : '',
       t.budget < 0 ? `<div class="notice red"><b>Saldo negativo.</b> A dívida paga juros todas as jornadas. Vende jogadores ou corta salários. <button class="linkish" data-act="go" data-screen="financas">Ver finanças</button></div>` : ''
     ].join('');
     const news = (w.history || []).slice(0, 6).map(h => `<li><time>${timeAgo(h.at)}</time><span>${esc(h.text)}</span></li>`).join('');
@@ -261,7 +276,7 @@ register('formacao', {
       const q = scoutQuery.toLowerCase();
       const pool = S.world.clubs.filter(c => c.id !== t.id).flatMap(c => c.players.map(p => ({ p, c }))).filter(({ p, c }) => !q || p.name.toLowerCase().includes(q) || c.name.toLowerCase().includes(q)).sort((a, b) => (b.p.known ?? 0) - (a.p.known ?? 0) || b.p.skill - a.p.skill).slice(0, 60);
       body = `<div class="notice">Nesta jornada: <b>${y.used || 0} de ${y.quota}</b> relatórios usados · ${money(y.cost)} cada. Os jogadores da tua divisão vês com pouca margem de erro; os outros com muita. Com o relatório completo (●●●) vês os atributos e o potencial.</div>
-        <form class="row" data-form="scout-search" style="margin-bottom:12px"><input name="q" value="${esc(scoutQuery)}" placeholder="Procurar jogador ou clube" style="max-width:340px"><button class="btn">Procurar</button></form>` +
+        <form class="row" data-form="scout-search" style="margin-bottom:12px"><input name="q" value="${esc(scoutQuery)}" placeholder="Procurar jogador ou clube" aria-label="Procurar jogador ou clube" style="max-width:340px"><button class="btn">Procurar</button></form>` +
         panel('Observação', `<div class="table-wrap"><table><thead><tr><th>Jogador</th><th>Pos.</th><th>Clube</th><th class="num">Força</th><th>Conhecimento</th><th>Potencial</th><th></th></tr></thead><tbody>${pool.map(({ p, c }) => `<tr><td>${playerCell(p)}</td><td>${posChip(p)}</td><td>${esc(c.name)} <small class="muted">${c.div}.ª</small></td><td class="num">${esc(skillText(p))}</td><td>${knowDots(p.known ?? 0)}</td><td>${stars(p.potStars)}</td><td class="num">${(p.known ?? 0) < 3 ? `<button class="btn small" data-act="scout" data-id="${p.id}">Observar</button>` : ''}</td></tr>`).join('')}</tbody></table></div>`, '', true);
     }
     return head('Formação e olheiros', 'Descobre talento antes dos outros.') + tabs('formacao', [['escola', 'Escola de formação'], ['olheiros', 'Olheiros']], tab) + body;

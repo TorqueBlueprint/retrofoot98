@@ -1251,11 +1251,13 @@ export function createStadium3D(container, opts = {}) {
         // V21: never more than ~13 m from the ball (he was up to 25 m away and arrived late at fouls)
         const fx = tx - bp.x, fz = tz - bp.z, fd = Math.hypot(fx, fz);
         if (fd > 13) { tx = bp.x + fx / fd * 13; tz = bp.z + fz / fd * 13; }
+        if (o.busy > 0 && st.offCall && st.playhead >= st.offCall.tick && st.playhead - st.offCall.tick < 30) { tx = o.pos.x; tz = o.pos.z; o.vel.set(0, 0, 0); }   // V22: he stands while he signals the offside
       } else if (o.role === 'ar1') { // near touchline, right half: level with the second-last defender (or the ball)
         tx = clamp(Math.max(bp.x, pos[1] ?? 0, 0), 0, W / 2); tz = -H / 2 - 1.2;
       } else { // far touchline, left half
         tx = clamp(Math.min(bp.x, neg[1] ?? 0, 0), -W / 2, 0); tz = H / 2 + 1.2;
       }
+      if (o.flagUp > 0) { tx = o.pos.x; o.vel.set(0, 0, 0); }   // V22: the assistant stops where he saw it, flag up
       const dx = tx - o.pos.x, dz = tz - o.pos.z, d = Math.hypot(dx, dz);
       // the match plays faster than real time: the officials keep up with it like the players do
       const rate = clamp((st.hz / 10) * (st.slow || 1), 0.5, 6);
@@ -1265,7 +1267,7 @@ export function createStadium3D(container, opts = {}) {
       const speed = o.vel.length() / rate;
       // assistants run sideways along the line, everybody keeps an eye on the ball
       const eye = o.busy > 0 && o.look ? o.look : bp;                 // V21: while he signals he looks at the player concerned
-      const ry = Math.atan2(eye.x - o.pos.x, eye.z - o.pos.z);
+      const ry = o.flagUp > 0 ? (o.pos.z < 0 ? 0 : Math.PI) : Math.atan2(eye.x - o.pos.x, eye.z - o.pos.z);   // V22: flag up, he faces the pitch
       let dr = ry - o.yaw; dr = Math.atan2(Math.sin(dr), Math.cos(dr)); o.yaw += dr * Math.min(1, dt * 5);
       o.holder.rotation.y = o.yaw;
       if (o.busy > 0) { o.busy -= dt; o.holder.rotation.y = o.yaw; if (o.busy <= 0 && o.card) o.card.visible = false; o.mixer.update(dt); if (o.busy > 0) continue; }
@@ -1278,8 +1280,8 @@ export function createStadium3D(container, opts = {}) {
       else if (o.A[name] && name !== 'Breathing_Idle') o.A[name].timeScale = clamp(vis / (STRIDE[name] || 2.36), 0.3, 8);
       if (o.A.Trot_Base) { const w0 = o.A.Trot_Base.getEffectiveWeight(); o.A.Trot_Base.setEffectiveWeight(w0 + (tw - w0) * Math.min(1, dt * 8)); }
       const f = o.holder.userData.flag;
-      if (f) { o.flagUp = Math.max(0, o.flagUp - dt); f.position.y = o.flagUp > 0 ? 1.75 : 0.75; f.rotation.z = o.flagUp > 0 ? -Math.PI / 2 : 0; }
       o.mixer.update(dt);
+      if (f) { o.flagUp = Math.max(0, o.flagUp - dt); flagArm(o, f); }
     }
   }
   function keeperReact(mo) {
@@ -1307,9 +1309,86 @@ export function createStadium3D(container, opts = {}) {
     if (at) o.yaw = Math.atan2(at.x - o.pos.x, at.z - o.pos.z);
     if (o.card) { o.card.visible = !!cardColor; o.card.scale.setScalar(1.6); if (cardColor) o.card.material.color.setHex(cardColor); }   // V21: a little oversized, to be read from the stands
   }
+  // V22: the offside signal: the right arm goes straight up with the flag in the hand (there is no clip for it: the
+  // arm is turned after the animation, eased in and out); otherwise the flag hangs at his side as before
+  const FLAG_UP = 2.2, armQ = new THREE.Quaternion(), armP = new THREE.Quaternion(), UP = new THREE.Vector3(0, 1, 0);
+  function flagArm(o, f) {
+    const k = o.flagUp > 0 ? Math.min(1, (FLAG_UP - o.flagUp) / 0.25, o.flagUp / 0.25) : 0;
+    if (o.arm === undefined) { o.arm = o.holder.getObjectByName('mixamorig5RightArm') || null; o.fore = o.holder.getObjectByName('mixamorig5RightForeArm') || null; o.hand = o.holder.getObjectByName('mixamorig5RightHand') || null; }
+    if (k <= 0 || !o.arm || !o.fore || !o.hand) { f.position.set(0.32, o.flagUp > 0 ? 1.75 : 0.75, 0.08); f.rotation.z = 0; return; }
+    // the bone runs along its own +Y: turn it to point up (a touch outwards), whatever the clip left in the shoulder
+    o.arm.parent.updateWorldMatrix(true, false);
+    o.arm.parent.getWorldQuaternion(armP).invert();
+    armQ.setFromUnitVectors(UP, tmp3.set(-0.12 * Math.cos(o.yaw), 1, 0.12 * Math.sin(o.yaw)).normalize());
+    o.arm.quaternion.slerp(armP.multiply(armQ), k);
+    o.fore.quaternion.slerp(armQ.identity(), k);
+    o.arm.updateWorldMatrix(false, true);
+    o.holder.worldToLocal(o.hand.getWorldPosition(tmp3));
+    f.position.set(lerp(0.32, tmp3.x, k), lerp(0.75, tmp3.y - 0.08, k), lerp(0.08, tmp3.z, k)); f.rotation.z = 0;
+  }
   function raiseFlag(xWorld) {
     const o = st.officials.find(q => q.role === (xWorld > 0 ? 'ar1' : 'ar2'));
-    if (o) o.flagUp = 2.2;
+    if (o) o.flagUp = FLAG_UP;
+  }
+
+  // ---------------------------------------------------------------- V22 offside replay (broadcast "VAR" graphic)
+  // Drawn on the grass, so the players stand on top of it: a blue line through the second-last defender, a line
+  // through the attacker (red = offside, green = onside), the strip between them shaded, a ring under each of the two.
+  let offGfx = null;
+  function offsideGraphic(d) {
+    if (!d) { if (offGfx) offGfx.group.visible = false; return; }
+    if (!offGfx) {
+      const group = new THREE.Group(); group.renderOrder = 2; scene.add(group);
+      const flat = (geo, color, opacity) => {
+        const m = new THREE.Mesh(geo, new THREE.MeshBasicMaterial({ color, transparent: true, opacity, depthWrite: false, toneMapped: false, fog: false, polygonOffset: true, polygonOffsetFactor: -4 }));
+        m.rotation.x = -Math.PI / 2; m.renderOrder = 2; m.frustumCulled = false; group.add(m); return m;
+      };
+      const strip = new THREE.PlaneGeometry(1, 1), ring = new THREE.RingGeometry(0.5, 0.78, 40);
+      offGfx = { group, zone: flat(strip, 0xffffff, 0.3), def: flat(strip, 0x1e6bff, 0.95), att: flat(strip, 0xffffff, 0.95), ringD: flat(ring, 0x1e6bff, 0.95), ringA: flat(ring, 0xffffff, 0.95) };
+    }
+    const g = offGfx, col = d.m > 0 ? 0xff2a2a : 0x22c55e, lx = toX(d.line / 10), ax = toX(d.ax / 10);
+    const pd = st.players[d.def], pa = st.players[d.att];
+    g.def.position.set(lx, 0.03, 0); g.def.scale.set(0.16, H, 1);
+    g.att.position.set(ax, 0.032, 0); g.att.scale.set(0.16, H, 1); g.att.material.color.setHex(col);
+    g.zone.position.set((lx + ax) / 2, 0.028, 0); g.zone.scale.set(Math.max(0.01, Math.abs(ax - lx)), H, 1); g.zone.material.color.setHex(col);
+    g.ringD.visible = !!pd; if (pd) g.ringD.position.set(pd.pos.x, 0.036, pd.pos.z);
+    g.ringA.visible = !!pa; if (pa) g.ringA.position.set(pa.pos.x, 0.036, pa.pos.z);
+    g.ringA.material.color.setHex(col);
+    g.group.visible = true;
+  }
+  /**
+   * The run-in to the pass (about a second), then a freeze on the frame the ball is played, seen from a high camera
+   * standing on the offside line. mo = the offside moment, mo.off = the engine's data for it (see offsideData in
+   * server/engine.js). Nothing is shown when the attacker was level or behind at that moment (the flag went up for
+   * the run he was making). Resolves when it ends; null when it cannot be shown.
+   */
+  // V22: a goal after a tight call: the scorer was onside by less than a metre when the pass to him was played. Worked
+  // out from the frames (pass = last kick by a team-mate before the scorer's shot, open play only). Returns the data of
+  // the graphic and the frame to stop on, or null.
+  function tightOnside(from, to) {
+    const goal = st.moments.find(mo => mo.res === 'goal' && mo.tick >= from && mo.tick <= to), sc = goal?.pid ? st.roster.findIndex(r => r.id === goal.pid) : -1;
+    if (sc < 0) return null;
+    const side = st.roster[sc].s, acts = actsBetween(from, goal.tick);
+    let k = acts.length - 1; while (k >= 0 && acts[k][A_P] === sc) k--;       // back over the scorer's own touches
+    const a = acts[k]; if (!a || a[A_RS] || !['pass', 'long', 'through', 'cross'].includes(a[A_KIND]) || st.roster[a[A_P]]?.s !== side) return null;
+    const s0 = sample(a[A_TICK] - 1), f = s0?.a; if (!f || f[0] !== a[A_TICK] - 1 || f[0] <= from) return null;
+    const X = i => f[IDX0 + 2 * i], idx = [...Array(Math.min(22, (f.length - IDX0) / 2)).keys()].filter(i => st.roster[i] && X(i) > -90);
+    const gk = idx.find(i => st.roster[i].s !== side && st.roster[i].pos === 'G'); if (gk == null) return null;
+    const dir = X(gk) > W * 5 ? 1 : -1, opp = idx.filter(i => st.roster[i].s !== side).sort((p, q) => (X(q) - X(p)) * dir);
+    if (opp.length < 2 || (X(opp[1]) - W * 5) * dir < 0 || (X(sc) - f[2]) * dir <= 0) return null;   // own half, or behind the ball: no question of offside
+    const m = (X(sc) - X(opp[1])) * dir;
+    if (m > 0 || m < -(window.__rfTightM || 10)) return null;
+    return { tick: f[0], hold: 1.8, data: { line: X(opp[1]), ax: X(sc), ay: f[IDX0 + 2 * sc + 1], def: opp[1], att: sc, pas: a[A_P], dir, m } };
+  }
+  function startOffsideReplay(mo, hold = 2.4) {
+    const d = mo?.off, to = (mo?.tick || 0) - 1, from = to - 11;   // the engine decides before the step: the pass is frame tick − 1
+    if (!d || !(d.m >= 1) || st.rp || st.paused || st.free || st.playhead == null || !st.frames.length || from < st.frames[0][0]) return null;
+    for (const a of actsBetween(from - 1, to + 1)) st.actDone.delete(actKey(a));
+    st.rp = { from, to, ticksPerSec: 10, speed: 1, slowSpeed: 0.6, slowFrom: 5, resume: st.playhead, cut: true,
+      cam: { x: (toX(d.line / 10) + toX(d.ax / 10)) / 2, z: clamp(toZ(d.ay / 10) * 0.6, -14, 14) }, stop: { tick: to, hold, data: d } };
+    st.playhead = from; st.camSnap = false; st.lastOwner = -1;
+    for (const p of st.players) p.seen = false;   // a cut, not a run back to where they were
+    return new Promise(res => { st.rp.done = res; });
   }
 
   // ---------------------------------------------------------------- match playback
@@ -1567,6 +1646,8 @@ export function createStadium3D(container, opts = {}) {
   function endReplay() {
     const r = st.rp; if (!r) return;
     st.rp = null; st.camSnap = false; st.lastOwner = -1;
+    offsideGraphic(null);
+    if (r.cut) for (const p of st.players) p.seen = false;   // V22: cut back to the match (nobody sprints across the pitch)
     // back to where the match was, then catch up a little faster: jumping ahead could skip a goal
     st.playhead = Math.max(st.frames[0]?.[0] || 0, r.resume); st.catchUp = true;
     r.done?.();
@@ -1578,8 +1659,26 @@ export function createStadium3D(container, opts = {}) {
     for (const a of actsBetween(from - 1, to + 1)) st.actDone.delete(actKey(a));
     for (const t of [...st.dived]) if (t >= from - 5 && t <= to + 5) st.dived.delete(t);
     st.rp = { from, to, gx, ticksPerSec, speed: 0.8, slowSpeed: 0.45, slowFrom: Math.round(ticksPerSec * 1.6), resume: st.playhead ?? to };
+    const z = tightOnside(from, to);   // V22: "onside" graphic on the pass, inside the goal replay
+    if (z) { st.rp.stop = z; st.rp.cam = { x: (toX(z.data.line / 10) + toX(z.data.ax / 10)) / 2, z: clamp(toZ(z.data.ay / 10) * 0.6, -14, 14) }; }
     st.playhead = from; st.camSnap = false; st.lastOwner = -1;
     return new Promise(res => { st.rp.done = res; });
+  }
+  // V22 test hook (window.__rfForceOffside = 1): an offside moment made from the picture on screen, when somebody of the
+  // side with the ball stands beyond the second-last opponent. Play itself goes on: it only exercises flag, caption and replay.
+  function forceOffside() {
+    const s0 = sample(Math.floor(st.playhead ?? -1)); if (!s0 || st.rp) return;
+    const f = s0.a, X = i => f[IDX0 + 2 * i], own = f[5] >= 0 ? f[5] : st.lastOwner, side = st.roster[own]?.s;
+    if (side == null) return;
+    const on = i => st.roster[i] && X(i) > -90, idx = [...Array(Math.min(22, (f.length - IDX0) / 2)).keys()].filter(on);
+    const gk = idx.find(i => st.roster[i].s !== side && st.roster[i].pos === 'G'); if (gk == null) return;
+    const dir = X(gk) > W * 5 ? 1 : -1, opp = idx.filter(i => st.roster[i].s !== side).sort((a, b) => (X(b) - X(a)) * dir);
+    const line = dir > 0 ? Math.max(X(opp[1]), W * 5) : Math.min(X(opp[1]), W * 5);
+    const att = idx.filter(i => st.roster[i].s === side && i !== own && (X(i) - line) * dir >= 1).sort((a, b) => (X(a) - X(b)) * dir)[0];
+    if (att == null) return;
+    const mo = { tick: f[0] + 1, res: 'offside', text: `Fora de jogo de ${st.roster[att].nm}.`, pid: st.roster[att].id,
+      off: { line, ax: X(att), ay: f[IDX0 + 2 * att + 1], def: opp[1], att, pas: own, dir, m: (X(att) - line) * dir } };
+    st.moments.push(mo); (window.__rfForced ||= []).push(mo);
   }
   function stepMatch(dt, now) {
     const latest = latestTick();
@@ -1587,12 +1686,23 @@ export function createStadium3D(container, opts = {}) {
     // slow motion around shots: the shot and its outcome are shown close to real time, whatever the game speed
     const SH = st.hz / 10, near = st.playhead !== null && st.moments.some(mo => mo.res && !NOT_SHOT.has(mo.res) && st.playhead > mo.tick - 14 && st.playhead < mo.tick + 9);
     st.slow = lerp(st.slow || 1, near && !st.free ? clamp(1.25 / SH, 0.3, 1) : 1, Math.min(1, dt * 6));
+    if (window.__rfForceOffside) { window.__rfForceOffside = 0; forceOffside(); }
+    if (st.rp?.stop?.on) {   // V22: freeze frame of the offside graphic: nothing moves until it has been read
+      const r = st.rp, z = r.stop;
+      if (!z.shown) { z.shown = true; offsideGraphic(z.data); }
+      z.hold -= st.playDt ?? dt;
+      if (z.hold > 0 && st.frames.length && r.from >= st.frames[0][0]) return info;
+      r.stop = null; offsideGraphic(null); st.camSnap = false;
+      if (r.to <= z.tick) endReplay();
+    }
     if (st.rp) {   // V16: goal replay — the last seconds again, slower, from behind the goal
-      const r = st.rp, left = r.to - st.playhead;
+      const r = st.rp, left = r.to - st.playhead, z = r.stop;
       const sp = r.ticksPerSec * (left < r.slowFrom ? r.slowSpeed : r.speed);
       st.slow = sp / st.hz;   // animations time their kicks from hz × slow, so they stay in step with the replay speed
       st.playhead += (st.playDt ?? dt) * sp;
-      if (st.playhead >= r.to || !st.frames.length || r.from < st.frames[0][0]) endReplay();
+      if (!st.frames.length || r.from < st.frames[0][0]) endReplay();
+      else if (z && st.playhead >= z.tick) { st.playhead = z.tick; z.on = true; st.camSnap = false; }   // V22: this frame is drawn once more, exactly on the pass, then held
+      else if (st.playhead >= r.to) endReplay();
     }
     else if (st.paused) { /* replay seek */ }
     else if (st.free) st.playhead += (st.playDt ?? dt) * st.hz;
@@ -1680,7 +1790,11 @@ export function createStadium3D(container, opts = {}) {
       const booking = mo.res === 'card' || mo.res === 'red';
       if (!mo.res || st.shownMoment.has(mo.tick + mo.res) || mo.tick > st.playhead || mo.tick < st.playhead - 30) continue;
       st.shownMoment.add(mo.tick + mo.res);
-      if (mo.res === 'offside') { const k = st.roster.findIndex(r => r.id === mo.pid); raiseFlag(k >= 0 ? st.players[k].pos.x : toX(bx)); }
+      if (mo.res === 'offside') {
+        const k = st.roster.findIndex(r => r.id === mo.pid), at = k >= 0 ? st.players[k].pos : ball.position;
+        raiseFlag(at.x);
+        st.offCall = { tick: mo.tick }; refAct('Ref_Point', 10, at.clone());   // V22: the referee stops play and points to the spot
+      }
       const who = mo.pid ? st.players[st.roster.findIndex(r => r.id === mo.pid)] : null;
       if (mo.res === 'foul' && who) {
         { const falls = ['Tripping', 'Fall_Flat', 'SweepFall', 'KnockedDown'].filter(n => who.A[n]), n = falls[Math.floor(Math.random() * falls.length)] || 'Fall_Flat';
@@ -1736,6 +1850,10 @@ export function createStadium3D(container, opts = {}) {
       const a = now / 30000;
       desired.set(Math.sin(a) * 50, 13 + Math.sin(a * 1.7) * 2, Math.cos(a) * 33);
       look.set(-Math.sin(a) * 30, 7, -Math.cos(a) * 20);
+    } else if (st.rp?.cam && (st.rp.cut || st.rp.stop?.on)) {
+      // V22 offside graphic: high on the near side, standing on the offside line and looking straight along it
+      desired.set(st.rp.cam.x, 24, -(H / 2 + 26)); look.set(st.rp.cam.x, 0, st.rp.cam.z);
+      camera.fov = 26;
     } else if (st.rp) {
       // replay: high behind the goal that was scored in, a little to the side, following the ball
       const g = st.rp.gx;
@@ -1921,12 +2039,18 @@ export function createStadium3D(container, opts = {}) {
     roster() { return st.roster || []; },
     officials() { return st.officials.map(o => [o.role, +o.pos.x.toFixed(1), +o.pos.z.toFixed(1), o.cur]); },
     get failed() { return !!st.failed; },
-    seek(t) { st.playhead = t; st.paused = true; },
+    seek(t) { endReplay(); st.playhead = t; st.paused = true; },
     /** V16: replay ticks [from, to] from behind the goal; resolves when it ends. ticksPerSec = engine ticks per match second. */
     replay(from, to, ticksPerSec = 10) { return startReplay(from, to, ticksPerSec); },
+    /** V22: the offside moment again with the lines drawn (see startOffsideReplay); a promise, or null when not shown. */
+    offsideReplay(mo) { return startOffsideReplay(mo); },
     skipReplay() { endReplay(); },
     get replaying() { return !!st.rp; },
-    play(t) { st.playhead = t; st.paused = false; st.free = true; st.lastScore = null; st.lastOwner = -1; st.shownMoment.clear(); },
+    /** V22: true while the offside graphic is held on screen. */
+    get replayFrozen() { return !!st.rp?.stop?.on; },
+    /** V22: the call shown in the running replay: { m } = decimetres beyond the offside line (≤ 0: onside), or null. */
+    get replayCall() { const d = st.rp?.stop?.data; return d ? { m: d.m } : null; },
+    play(t) { endReplay(); st.playhead = t; st.paused = false; st.free = true; st.lastScore = null; st.lastOwner = -1; st.shownMoment.clear(); },
     /** Projects a world position (engine metres) to container pixels, for HTML labels. */
     project(x, y, z = 2.3) { const v = new THREE.Vector3(toX(x), z, toZ(y)).project(camera); const r = renderer.domElement.getBoundingClientRect(); return { x: (v.x + 1) / 2 * r.width, y: (1 - v.y) / 2 * r.height, visible: v.z < 1 }; },
     destroy() {

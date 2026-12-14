@@ -226,6 +226,17 @@
       for (const mo of st.moments) if (mo.res === 'offside' && !mo.flagged && mo.tick <= st.playhead && mo.tick > st.playhead - 20) {
         mo.flagged = true; const k = st.roster.findIndex(r => r.id === mo.pid); const ox = k >= 0 ? L(IDX0 + 2 * k) : bx;
         const o = st.refs?.find(q => q.role === (ox > W / 2 ? 'ar1' : 'ar2')); if (o) o.flag = 2.2;
+        if (mo.off?.m >= 1) st.offLine = { d: mo.off, t: 2.2 };   // V22: only when he really stood beyond the line as the ball was played
+      }
+      if (st.offLine) {
+        // V22: the offside line for a moment (blue through the second-last defender, red through the attacker, the gap shaded)
+        const q = st.offLine, k = clamp(q.t / 0.4, 0, 1), xl = px(q.d.line / 10), xa = px(q.d.ax / 10), y0 = py(0), y1 = py(H);
+        ctx.save(); ctx.globalAlpha = k;
+        ctx.fillStyle = 'rgba(255,42,42,.28)'; ctx.fillRect(Math.min(xl, xa), Math.min(y0, y1), Math.abs(xa - xl), Math.abs(y1 - y0));
+        ctx.lineWidth = Math.max(1.5, S * 0.2);
+        for (const [x, c] of [[xl, '#1e6bff'], [xa, '#ff2a2a']]) { ctx.strokeStyle = c; ctx.beginPath(); ctx.moveTo(x, y0); ctx.lineTo(x, y1); ctx.stroke(); }
+        ctx.restore();
+        if ((q.t -= dt) <= 0) st.offLine = null;
       }
       stepRefs(dt, bx, by, xs);
       for (const o of st.refs) drawRef(o);

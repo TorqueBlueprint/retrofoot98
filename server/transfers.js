@@ -152,8 +152,10 @@ function aiOffersForHumans(w) {
     const value = aiWorth(w, p);
     const buyers = w.clubs.filter(c => !isHuman(w, c.id) && c.id !== t.id && !refusal(p, c, t) && c.players.length < 24 && c.budget > value * 1.2 + 3000);
     const buyer = buyers[Math.floor(Math.random() * buyers.length)]; if (!buyer) continue;
-    const amount = r50(value * rnd(0.82, 1.12));
-    const o = { id: core.id(), buyerId: buyer.id, sellerId: t.id, playerId: p.id, playerName: p.name, kind: 'buy', amount, installments: 0, sellOn: 0, duration: 0, wageShare: 0, option: 0, status: 'pending', turn: 'seller', createdRound: w.roundsPlayed, expires: w.roundsPlayed + 2, ai: true, maxPay: r50(value * rnd(1.05, 1.4)), note: `O ${buyer.name} quer contratar ${p.name}.` };
+    // V22: an opening offer under the value and a ceiling a little over it (it went up to 1.4x: countering every
+    // offer sold players for a third more than any club would ask for them)
+    const amount = r50(value * rnd(0.8, 1));
+    const o = { id: core.id(), buyerId: buyer.id, sellerId: t.id, playerId: p.id, playerName: p.name, kind: 'buy', amount, installments: 0, sellOn: 0, duration: 0, wageShare: 0, option: 0, status: 'pending', turn: 'seller', createdRound: w.roundsPlayed, expires: w.roundsPlayed + 2, ai: true, maxPay: r50(value * rnd(0.98, 1.15)), note: `O ${buyer.name} quer contratar ${p.name}.` };
     w.offers.unshift(o); w.offers = w.offers.slice(0, 150);
     core.log(w, `📨 O ${buyer.name} fez uma proposta de ${fmt(amount)} contos por ${p.name} (${t.name}).`);
   }
@@ -163,7 +165,19 @@ function aiOffersForHumans(w) {
  * not bought back for a full fee: signing free agents and selling them on paid a 4th-division club years of income.
  */
 function aiWorth(w, p) {
-  return core.valuation(p) * (p.freeSigned !== undefined && w.season - p.freeSigned <= 1 ? 0.3 : 1);
+  const since = p.freeSigned !== undefined ? w.season - p.freeSigned : 99;
+  const v = core.valuation(p) * (since <= 1 ? 0.3 : p.callUp && since <= 3 ? 0.6 : 1);
+  // V22: cooling-off. For a season after a coach bought him, AI clubs know the fee and pay at most 10% over it:
+  // buying low and selling at once for the full value was a money machine. Held for a season, he is worth his value.
+  return flipping(w, p) ? Math.min(v, p.paid.a * FLIP_MARGIN) : v;
+}
+const FLIP_ROUNDS = 24, FLIP_MARGIN = 1.1;
+const flipping = (w, p) => !!p.paid && (w.roundsPlayed || 0) - p.paid.at < FLIP_ROUNDS;
+/** V22: the most an AI club pays for a player a coach lists for sale, and the chance per round at a given price. */
+const LIST_MAX = 1.05;
+function listedChance(worth, price) {
+  const r = price / Math.max(1, worth);
+  return r > LIST_MAX ? 0 : clamp(0.6 - (r - 0.85) * 2.4, 0.1, 0.6);
 }
 function expireOffers(w) {
   for (const o of w.offers) if (o.status === 'pending' && w.roundsPlayed - (o.createdRound ?? w.roundsPlayed) >= 3) { o.status = 'expired'; o.turn = 'none'; o.note = 'A proposta expirou sem resposta.'; }
@@ -296,7 +310,7 @@ function freeAgentsRound(w) {
 function seasonRelease(w, t, p) { addFree(w, p); }
 /** V21: players without a club grow older like everybody else (they stayed 30 for ever) and retire at 36. */
 function newSeason(w) {
-  for (const p of w.freeAgents || []) p.age++;
+  for (const p of w.freeAgents || []) { p.age++; require('./youth').decline(p); p.ask = Math.min(p.ask ?? Infinity, freeAgentAsk(p)); }
   w.freeAgents = (w.freeAgents || []).filter(p => p.age < 36);
 }
 /** Rescindir com um jogador: paga metade do que falta do contrato (salário × jornadas restantes ÷ 2). */
@@ -331,6 +345,7 @@ function exerciseOption(w, team, loanId) {
   // same rules as a normal transfer: 5% tax for a coach who sells, no instant resale to another coach
   if (isHuman(w, seller.id)) { const tax = Math.round(l.option * core.TRANSFER_TAX); seller.budget -= tax; core.ledger(w, seller, -tax, 'Taxa de transferência (5%): ' + pl.name); }
   if (isHuman(w, team.id)) pl.noResaleUntil = w.roundsPlayed + 6;
+  if (isHuman(w, team.id)) pl.paid = { a: l.option, at: w.roundsPlayed }; else delete pl.paid;   // V22: see aiWorth
   pl.protectedUntil = w.roundsPlayed + 4;
   pl.loan = null; w.loans = w.loans.filter(x => x !== l);
   pl.contract = Math.max(pl.contract ?? 2, 2);
@@ -369,4 +384,4 @@ function view(w, me) {
   };
 }
 
-module.exports = { aiWorth, newSeason, releasePlayer, exerciseOption, owedInstalments, minHumanPrice, aiOffersForHumans, WINDOWS, CAP, windowOpen, windowInfo, requireWindow, wageDemand, wageBill, wageCap, refusal, askingPrice, aiAsSeller, aiAsBuyer, aiTurn, buildOffer, respond, settle, signFree, ensureFreeAgents, seasonRelease, aiSeasonClearOut, afterLeagueRound, playerMarket, view, checkWages };
+module.exports = { aiWorth, flipping, listedChance, LIST_MAX, FLIP_ROUNDS, FLIP_MARGIN, newSeason, releasePlayer, exerciseOption, owedInstalments, minHumanPrice, aiOffersForHumans, WINDOWS, CAP, windowOpen, windowInfo, requireWindow, wageDemand, wageBill, wageCap, refusal, askingPrice, aiAsSeller, aiAsBuyer, aiTurn, buildOffer, respond, settle, signFree, ensureFreeAgents, seasonRelease, aiSeasonClearOut, afterLeagueRound, playerMarket, view, checkWages };

@@ -87,12 +87,26 @@ function develop(w) {
     }
   }
 }
+/**
+ * V22: one more year on a veteran. From 32 the level may drop (as before) and now the attributes the match engine reads
+ * drop with it: they stayed at their peak, so a 35-year-old played like he was 28. The legs go first: pace starts to
+ * fade at 30, whatever happens to the rest.
+ */
+function decline(p) {
+  if (p.age < 30) return;
+  const st = p.stats || {}, drop = (k, n) => { if (Number.isFinite(st[k])) st[k] = clamp(st[k] - n, 1, 50); };
+  if (p.age >= 32 || Math.random() < 0.5) drop('speed', 1);
+  if (p.age < 32 || Math.random() >= 0.6) return;
+  const n = 1 + (p.age >= 34 ? 1 : 0);
+  p.skill = Math.max(8, p.skill - n); p.pot = Math.min(p.pot ?? p.skill, p.skill);
+  for (const k of ['speed', 'pass', 'shot', 'defense', 'keeping']) drop(k, n);
+}
 /** Season change: new intake, veterans decline. */
 function newSeason(w) {
   if (w.youthSeason === w.season) return;
   w.youthSeason = w.season;
   for (const t of w.clubs) {
-    for (const p of t.players) if (p.age >= 32 && Math.random() < 0.6) { p.skill = Math.max(8, p.skill - 1 - (p.age >= 34 ? 1 : 0)); p.pot = Math.min(p.pot ?? p.skill, p.skill); }
+    for (const p of t.players) decline(p);
     intake(w, t);
   }
 }
@@ -151,4 +165,4 @@ function view(w, t) {
   return { academy: t.academy, academyCost: ACADEMY_COST[t.academy] ?? null, youth: (t.youth || []).map(y => ({ ...y, potStars: stars(y.pot), pot: undefined })), quota: scoutQuota(t), used: t.scoutUsed?.round === w.roundsPlayed ? t.scoutUsed.n : 0, cost: scoutCost(t) };
 }
 
-module.exports = { estimate, ensureWorld, ensureClub, upgradeAcademy, promote, release, develop, newSeason, scoutPlayer, maskClubs, knowledge, view, stars };
+module.exports = { decline, estimate, ensureWorld, ensureClub, upgradeAcademy, promote, release, develop, newSeason, scoutPlayer, maskClubs, knowledge, view, stars };

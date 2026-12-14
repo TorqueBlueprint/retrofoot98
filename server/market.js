@@ -90,21 +90,34 @@ function bid(w, t, auctionId, amount) {
   core.log(w, `🔨 ${t.name} licitou ${v.toLocaleString('pt-PT')} contos por ${a.playerName}${prev && prev !== t.id ? ` (ultrapassou o ${core.club(w, prev)?.name})` : ''}.`);
   return a;
 }
+/**
+ * V22: how AI clubs bid. Each auction has one ceiling for all of them (`aiLimit`, a share of what the player is worth
+ * to an AI club; now and then nobody is very interested and it is low: that is the bargain a patient coach finds).
+ * A coach in front with a low bid is answered almost every round, with a bid at a sensible level and not just the
+ * minimum step: before, the minimum bid won one auction in five at 55% of the value. Among themselves the AI clubs
+ * raise slowly, as before.
+ */
 function aiBids(w) {
+  const T = require('./transfers');
   for (const a of (w.auctions || []).filter(x => x.status === 'open')) {
     const f = findPlayer(w, a.playerId); if (!f) continue;
-    const value = require('./transfers').aiWorth(w, f.p);
+    const worth = T.aiWorth(w, f.p);
+    a.aiLimit ??= r50(worth * (Math.random() < QUIET_AUCTION ? 0.62 + Math.random() * 0.16 : 0.84 + Math.random() * 0.16));
+    const sellerClub = core.club(w, a.sellerId);
     for (let k = 0; k < 2; k++) {
       const next = minNext(a);
-      const sellerClub = core.club(w, a.sellerId);
-      const buyers = w.clubs.filter(c => !isHuman(w, c.id) && c.id !== a.sellerId && !require('./transfers').refusal(f.p, c, sellerClub) && c.players.length < 25 && c.budget > next + 1400);
+      if (next > a.aiLimit) break;
+      const human = a.bidderId && isHuman(w, a.bidderId);
+      if (Math.random() < (human ? 0.12 : 0.45)) break;
+      const buyers = w.clubs.filter(c => !isHuman(w, c.id) && c.id !== a.sellerId && c.id !== a.bidderId && !T.refusal(f.p, c, sellerClub) && c.players.length < 25 && c.budget > a.aiLimit + 1400);
       const buyer = buyers[Math.floor(Math.random() * buyers.length)]; if (!buyer) break;
-      const limit = value * (0.85 + Math.random() * 0.35);
-      if (next > limit || Math.random() < 0.45) break;
-      a.bid = next; a.bidderId = buyer.id; a.bids.unshift({ clubId: buyer.id, amount: next, at: Date.now(), ai: true }); a.bids = a.bids.slice(0, 30);
+      const amount = human ? Math.max(next, Math.min(a.aiLimit, r50(worth * (0.7 + Math.random() * 0.1)))) : next;
+      a.bid = amount; a.bidderId = buyer.id; a.bids.unshift({ clubId: buyer.id, amount, at: Date.now(), ai: true }); a.bids = a.bids.slice(0, 30);
     }
   }
 }
+const QUIET_AUCTION = 0.15;
+const r50 = x => Math.max(50, Math.round(x / 50) * 50);
 function aiList(w) {
   w.auctions ||= [];
   if (!require('./transfers').windowOpen(w)) return;
@@ -113,7 +126,13 @@ function aiList(w) {
   for (let k = 0; k < 2; k++) {
     const c = bots[Math.floor(Math.random() * bots.length)]; if (!c) return;
     const p = [...c.players].filter(x => !x.loan && !w.auctions.some(a => a.status === 'open' && a.playerId === x.id) && c.players.filter(q => q.pos === x.pos).length > core.SQUAD_MIN[x.pos]).sort(() => Math.random() - 0.5)[0]; if (!p) continue;
-    try { createAuction(w, c, p.id, Math.round(core.valuation(p) * 0.6 / 50) * 50, 2); } catch { /* skip */ }
+    try {
+      // V22: an AI club does not let a player go for the opening bid. The reserve is not shown (the auction list only
+      // says whether it was reached). Usually near the value; a club in debt, or one in a hurry, takes less.
+      const v = core.valuation(p), hurry = c.budget < 0 || Math.random() < QUIET_AUCTION;
+      const a = createAuction(w, c, p.id, r50(v * 0.6), 2);
+      a.reserve = r50(v * (hurry ? 0.66 + Math.random() * 0.12 : 0.82 + Math.random() * 0.13));
+    } catch { /* skip */ }
   }
 }
 /** End of a round: AI bids, then auctions that reached their deadline are settled. */
@@ -122,6 +141,12 @@ function settle(w, onWin) {
   for (const a of (w.auctions || []).filter(x => x.status === 'open' && x.endsAt <= w.roundsPlayed)) {
     const seller = core.club(w, a.sellerId), f = findPlayer(w, a.playerId);
     if (!f || f.c.id !== a.sellerId) { a.status = 'cancelled'; continue; }
+    // V22: below the reserve of an AI seller nobody takes the player home
+    if (a.reserve && a.bid && a.bid < a.reserve) {
+      a.status = 'unsold';
+      core.log(w, `🔨 Leilão de ${a.playerName}: a melhor licitação (${a.bid.toLocaleString('pt-PT')} contos) ficou abaixo do preço de reserva do ${seller?.name}. Não foi vendido.`);
+      continue;
+    }
     // highest valid bid wins; if the leader can no longer pay, the next distinct bidder is tried
     const tried = new Set(); let done = false;
     for (const b of [{ clubId: a.bidderId, amount: a.bid }, ...a.bids]) {
@@ -152,7 +177,8 @@ function cancel(w, t, auctionId) {
 }
 function view(w) {
   return (w.auctions || []).filter(a => a.status === 'open' || (Date.now() - a.createdAt < 3 * 86400000)).slice(0, 60)
-    .map(a => ({ ...a, minNext: minNext(a), bids: a.bids.slice(0, 8) }));
+    // V22: the reserve and the AI ceiling stay on the server; the list only says whether the reserve was reached
+    .map(({ reserve, aiLimit, ...a }) => ({ ...a, minNext: minNext(a), bids: a.bids.slice(0, 8), ...(reserve ? { reserveMet: a.bid >= reserve } : {}) }));
 }
 
 module.exports = { CLAUSE, clauseOf, setClause, payClause, createAuction, bid, settle, cancel, view, minNext };

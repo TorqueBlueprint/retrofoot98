@@ -60,7 +60,11 @@ test('V16: o motor emite ações de bola coerentes e o live-frames entrega-as co
     // every goal from a shot has its shot action (outcome 'goal') a moment before; the others are own goals or
     // balls that crossed the line off a deflection
     const shotGoals = acts.filter(a => SHOTS.has(a[2]) && a[12] === 'goal');
+    // V22: stepMatch plays the whole added time (up to ~300 ticks) in one call and live-frames sends at most the last
+    // 160 frames, so this reader (one read per step) misses a window there: only goals inside frames it received count
+    const have = new Set(frames.map(f => f[0]));
     for (const g of goals) {
+      if (!have.has(g.tick) || !have.has(g.tick - 80)) continue;
       const sh = shotGoals.find(a => a[0] <= g.tick && g.tick - a[0] < 60 && (a[4] === 0 ? 'home' : 'away') === g.side);
       if (!sh) assert.ok(/Autogolo/.test(g.text) || acts.some(a => a[0] <= g.tick && g.tick - a[0] < 80 && (a[4] === 0 ? 'home' : 'away') === g.side), `golo sem ação antes: ${g.text}`);
     }

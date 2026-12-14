@@ -44,7 +44,7 @@ const F = {
 // ---------------------------------------------------------------- helpers
 const clamp = (x, a, b) => x < a ? a : x > b ? b : x;
 const hyp = (x, y) => Math.sqrt(x * x + y * y);
-const r1 = x => Math.round(x * 10) / 10;
+const r1 = x => Math.round(x * 10) / 10, r2 = x => Math.round(x * 100) / 100;
 
 function rnd(e) { // mulberry32, state kept in e.rng
   let a = (e.rng = (e.rng + 0x6D2B79F5) | 0);
@@ -136,6 +136,12 @@ function create(teams, seed) {
   teams.forEach((t, s) => {
     for (const slot of slotsFor(t.formation, t.players)) e.players.push(makePlayer(e, s, slot, slot.p, slot.k + 1, t.instructions?.[slot.p.id]));
   });
+  // V22: the referee of the match: how readily he blows for a foul (strict) and reaches for a card (cards), the same
+  // man for the whole match; the live layer may appoint one (teams[0].referee). Stoppages (game seconds, per half)
+  // feed the added time he gives at the end of each half (addT, whole minutes, set when the 45/90 is reached).
+  const rf = teams[0]?.referee;
+  e.ref = { strict: r2(clamp(Number(rf?.strict) || 1 + gauss(e) * 0.3, 0.65, 1.4)), cards: r2(clamp(Number(rf?.cards) || 1 + gauss(e) * 0.3, 0.65, 1.4)) };
+  e.stop = [0, 0]; e.addT = [null, null]; e.gs = [0, 0]; e.fat = [1, 1];
   pickMarkTargets(e);
   setupKickoff(e, 0);
   return e;
@@ -160,7 +166,7 @@ function offsideLine(e, s) { // frame x of the second-last defender of the oppon
 
 function shapeTarget(e, p, ballF, ballFY, inPoss, offLine) {
   const t = e.tac[p.s];
-  const ms = t.m === 'Atacar' ? 0.09 : t.m === 'Defender' ? -0.1 : 0;
+  const ms = (t.m === 'Atacar' ? 0.09 : t.m === 'Defender' ? -0.1 : 0) + (e.gs ? e.gs[p.s] * 0.04 : 0); // V22: + game state
   const press = t.i === 'Alta' ? 0.04 : t.i === 'Baixa' ? -0.03 : 0;
   const line = (t.line === 'Subida' ? 0.075 : t.line === 'Recuada' ? -0.065 : 0) + (t.trap ? 0 : 0);
   let tx, ty;
@@ -183,12 +189,12 @@ function shapeTarget(e, p, ballF, ballFY, inPoss, offLine) {
     if (p.ins?.ay) ty += p.ins.ay;
     // V17: centre-forwards stretch the play: once the ball is out of the first phase they play on the
     // shoulder of the last defender (a few metres onside) instead of dropping 10+ m short of the line.
-    if (p.role === 'ST' && !p.ins?.stay && ballF > 0.3) tx = Math.max(tx, offLine - 0.04);
+    if (p.role === 'ST' && !p.ins?.stay && ballF > 0.3) tx = Math.max(tx, offLine - 0.03); // V22: 3 m onside (was 4)
     // V17: the ball-side full-back / wing-back supports an attack down his flank from ~15-20 m behind the
     // ball (ready to overlap) instead of staying ~30 m back.
     if ((p.role === 'FB' || p.role === 'WB') && !p.ins?.stay && t.m !== 'Defender' && ballF > 0.55 && (p.sy - 0.5) * (ballFY - 0.5) > 0 && Math.abs(ballFY - 0.5) > 0.15)
       tx = Math.max(tx, ballF - (p.role === 'WB' ? 0.14 : 0.18));
-    tx = Math.min(tx, Math.max(offLine - 0.01, ballF - 0.02));
+    tx = Math.min(tx, Math.max(offLine + (p.pos === 'A' ? 0.008 : -0.01), ballF - 0.02)); // V22: a forward may stray a step offside
   } else {
     const wing = p.role === 'W';            // wingers track back into midfield
     // V17: the defending block is built around ONE common back line. Every defender (full-backs and
@@ -288,8 +294,10 @@ function threat(e, s, x, y) {
 /** V14.4: is a dangerous move under way? The referee does not blow for half-time or full-time during one
  *  (shot in flight, ball still travelling into the goal, celebration, corner or free kick near the box,
  *  or an attack within 30 m of goal). The live layer gives it at most MAX_EXTRA game seconds. */
-const MAX_EXTRA = 180;
+const MAX_EXTRA = 540; // V22: up to 7 minutes of added time, then the move under way
 function dangerous(e) {
+  // V22: the added time is still being played
+  { const h = e.half - 1, add = e.addT ? e.addT[h] : null; if (add && e.clock < (h ? 5400 : 2700) + add * 60) return true; }
   if (e.shot || e.ghost || e.celebrate > 0) return true;
   const b = e.ball, r = e.restart;
   if (r) {
@@ -309,7 +317,8 @@ function goalAngle(gx, x, y) { // angle subtended by the goal mouth
 function baseXG(e, s, x, y) {
   const gx = goalX(e, s), d = hyp(gx - x, y - CY), ang = goalAngle(gx, x, y);
   if (d > 40) return 0.002;
-  return clamp(0.97 * Math.exp(-d / 7) * (0.3 + 0.7 * clamp(ang / 0.7, 0, 1)) + 0.003, 0.002, 0.8);
+  // V22: outside the box the chance falls away faster (a shot from 22 m goes in about 1 time in 25, from 28 m 1 in 50)
+  return clamp(0.97 * Math.exp(-d / 7 - Math.max(0, d - 16) / 10) * (0.3 + 0.7 * clamp(ang / 0.7, 0, 1)) + 0.003, 0.002, 0.8);
 }
 function nearestOpp(e, p, x = p.x, y = p.y) {
   let best = null, bd = 1e9;
@@ -470,21 +479,24 @@ function gainControl(e, p, how) {
   if (e.rsTaker && e.rsTaker.p !== idx) e.rsTaker = null;
   b.own = idx; b.last = p.s; b.lastP = idx; e.touch = 'site2'; b.z = 0; b.vz = 0; b.vx = p.vx; b.vy = p.vy;
   e.poss = p.s; p.gotAt = e.tick;
-  p.cd = Math.round((2 + Math.floor(rnd(e) * 3) + Math.round((1 - p.a.pas) * 3)) * (TEMPO[e.tac[p.s].tempo] || 1));
+  // V22: late on, the side chasing the game plays quicker and the side protecting a lead takes its time on the ball
+  p.cd = Math.round((2 + Math.floor(rnd(e) * 3) + Math.round((1 - p.a.pas) * 3)) * (TEMPO[e.tac[p.s].tempo] || 1) * (1 - 0.18 * (e.gs ? e.gs[p.s] : 0)));
   // header from a cross inside the box → immediate attempt
   if (how === 'header') { p.cd = 0; p.headerChance = true; }
 }
 
 // V21: a keeper with the ball in his hands keeps it for 3.5-5 s (longer when he went down for it: he has to get up)
 // before he plays it, as keepers do; before, it left his hands ~1 s after the catch
-function keeperHold(e, p, extra) { p.cd = 32 + extra + Math.floor(rnd(e) * 14); p.holdTill = e.tick + p.cd; }
+// V22: a little longer when his side is protecting a lead late in the game
+function keeperHold(e, p, extra) { p.cd = 32 + extra + Math.floor(rnd(e) * 14) + Math.round(Math.max(0, -(e.gs ? e.gs[p.s] : 0)) * 16); p.holdTill = e.tick + p.cd; }
 
 // ---------------------------------------------------------------- carrier decision
 function decide(e, p) {
   const s = p.s, b = e.ball, t = e.tac[s];
-  const att = t.m === 'Atacar' ? 1.08 : t.m === 'Defender' ? 0.9 : 1;
-  const risk = t.m === 'Atacar' ? 1.0 : t.m === 'Defender' ? 0.85 : 1;
-  const shootBias = (t.m === 'Atacar' ? 1.7 : t.m === 'Defender' ? 0.72 : 1) * (p.ins?.shoot > 0 ? 1.3 : p.ins?.shoot < 0 ? 0.65 : 1);
+  const gs = e.gs ? e.gs[s] : 0; // V22 game state: > 0 chasing the game late, < 0 protecting a lead
+  const att = (t.m === 'Atacar' ? 1.08 : t.m === 'Defender' ? 0.9 : 1) * (1 + 0.06 * gs);
+  const risk = (t.m === 'Atacar' ? 1.0 : t.m === 'Defender' ? 0.85 : 1) * (1 + 0.1 * gs);
+  const shootBias = (t.m === 'Atacar' ? 1.7 : t.m === 'Defender' ? 0.72 : 1) * (p.ins?.shoot > 0 ? 1.3 : p.ins?.shoot < 0 ? 0.65 : 1) * (1 + 0.25 * Math.max(0, gs));
   const direct = t.pass === 'Direto', short = t.pass === 'Curto';
   const ot = e.tac[other(s)];
   // a deep, compact block (Defender) closes shooting lanes; an opponent pushed up (Atacar) leaves space behind
@@ -496,6 +508,9 @@ function decide(e, p) {
   const opts = [];
   const lossCost = (x, y) => threat(e, other(s), x, y) * 0.85;
   const curF = fx(e, s, p.x);
+  // V22: keeping the ball has a value of its own (a safe pass to a free man recycles the attack instead of forcing
+  // it): more for a short-passing side, for the better eleven (it can afford patience) and for a side ahead late on
+  const patience = KEEP_V * (short ? 1.5 : direct ? 0.55 : 1) * Math.pow(strK(e, s), 4) * (1 - 0.6 * Math.min(0, gs)) * (t.tempo === 'Lento' ? 1.2 : 1);
 
   // shoot
   if (p.pos !== 'G') {
@@ -504,7 +519,10 @@ function decide(e, p) {
     if (xg > (t.m === 'Atacar' ? 0.008 : t.m === 'Defender' ? 0.02 : 0.012)) {
       const crowd = laneCrowd(e, s, b.x, b.y);
       const adj = xg * (0.8 + 0.6 * p.a.sho) * (1 - pres * 0.3) * Math.max(0.45, 1 - 0.09 * crowd);
-      opts.push({ k: 'shoot', ev: adj * block * (1.3 + 0.35 * p.a.sho) * (xg > 0.06 ? shootBias : Math.pow(shootBias, 0.8)) + (p.headerChance ? 0.2 : 0) });
+      // V22: from long range a player would rather keep the move going, the more so with bodies in the way: the shot
+      // from 25-30 m is the exception (a player told to shoot on sight still takes it on)
+      const dG = hyp(goalX(e, s) - b.x, CY - b.y), far = p.headerChance || p.ins?.shoot > 0 ? 1 : clamp(1 - (dG - LONG_D) / 16, 0.3, 1) * (dG > LONG_D ? Math.max(0.5, 1 - 0.2 * crowd) : 1);
+      opts.push({ k: 'shoot', ev: adj * far * (dG > 17 ? SHOOT_K : 1) * block * (1.3 + 0.35 * p.a.sho) * (xg > 0.06 ? shootBias : Math.pow(shootBias, 0.8)) + (p.headerChance ? 0.2 : 0) });
     }
   }
   p.headerChance = false;
@@ -518,19 +536,26 @@ function decide(e, p) {
     let rx = q.x + q.vx * T * 0.6, ry = q.y + q.vy * T * 0.6;
     rx = clamp(rx, 1, W - 1); ry = clamp(ry, 1, H - 1);
     const qF = fx(e, s, rx);
-    const offside = qF > offsideLine(e, s) && qF > curF && qF > 0.5;
-    if (offside && rnd(e) < 0.35 + 0.6 * p.a.pas) continue; // usually seen
+    // V22: offside is judged where the receiver STANDS when the ball is played (beyond the second-last defender and
+    // the ball, in the other half; level is onside), not where he will receive it: a run from an onside position is fair
+    const qNow = fx(e, s, q.x);
+    const offside = qNow > offsideLine(e, s) + 0.002 && qNow > curF && qNow > 0.5;
+    if (offside && rnd(e) < 0.03 + 0.15 * p.a.pas) continue; // sometimes seen (V22: less often, now that only men really offside count)
     const lofted = dist > 30;
     const v = lofted ? 19 : clamp(10 + dist * 0.3, 10, 26);
     let safe = laneSafety(e, s, b.x, b.y, rx, ry, v, lofted);
     safe *= clamp(1.05 - dist / (75 + 70 * p.a.pas), 0.25, 1);
     const recvPress = clamp(1 - (nearestOpp(e, q, rx, ry).d - 1) / 6, 0, 1);
+    if (lofted) safe *= 0.9 - 0.3 * recvPress; // V22: a long ball to a marked man is a duel in the air
     const gain = threat(e, s, rx, ry) * (1 - recvPress * 0.4);
     let style = 1;
     if (direct) style = qF > curF + 0.08 ? 1.3 : qF < curF ? 0.7 : 1;
     if (short) style = dist > 26 ? 0.45 : dist < 16 ? 1.15 : 1;
     const ev0 = safe * gain * (qF > curF ? att : 1) - (1 - safe) * lossCost((b.x + rx) / 2, (b.y + ry) / 2) * (1 / risk);
-    const ev = ev0 >= 0 ? ev0 * style : ev0 / style;
+    let ev = ev0 >= 0 ? ev0 * style : ev0 / style;
+    if (q.pos !== 'G') ev += patience * safe * safe * (1 - recvPress);
+    // V22 cut-back: from the byline inside the box the ball is pulled back to a man arriving around the penalty spot
+    if (curF > 0.88 && Math.abs(b.y - CY) > 6 && qF < curF && ev > 0 && Math.abs(ry - CY) < 9 && Math.abs(rx - goalX(e, s)) > 5 && Math.abs(rx - goalX(e, s)) < 17) ev *= 1.6;
     opts.push({ k: 'pass', q, rx, ry, ev, offside, lofted });
     // through ball into space for forward runners
     if ((q.pos === 'A' || q.role === 'W' || q.role === 'AM' || q.run > 0) && qF > curF + 0.05) {
@@ -555,7 +580,7 @@ function decide(e, p) {
       let nd = 0; for (const o of e.players) if (o.s !== s && !o.off && hyp(o.x - q.x, o.y - q.y) < 3.2) nd++;
       const win = clamp(0.62 / (1 + nd * 0.7) * (0.7 + 0.5 * q.a.sk), 0.05, 0.8);
       const hx = baseXG(e, s, q.x, q.y) * 0.62;
-      opts.push({ k: 'cross', q, rx: q.x + (goalX(e, s) - q.x) * 0.15, ry: q.y, ev: (win * hx * 1.05 * att + 0.004) * (t.width === 'Largo' ? 1.3 : t.width === 'Estreito' ? 0.7 : 1) });
+      opts.push({ k: 'cross', q, rx: q.x + (goalX(e, s) - q.x) * 0.15, ry: q.y, ev: (win * hx * 1.05 * att + 0.004) * CROSS_K * (t.width === 'Largo' ? 1.3 : t.width === 'Estreito' ? 0.7 : 1) });
     }
   }
   // dribble / carry
@@ -631,13 +656,13 @@ function aerialDuel(e) {
   const near = (side, r) => e.players.filter(p => p.s === side && !p.off && !p.inj && hyp(p.x - lx, p.y - ly) < r);
   const gk = e.players.find(p => p.s !== s && p.pos === 'G' && !p.off);
   // keeper comes for crosses dropping in the six-yard area
-  if (gk && Math.abs(lx - gx) < 6.5 && Math.abs(ly - CY) < 10 && hyp(gk.x - lx, gk.y - ly) < 5 && rnd(e) < 0.4 + 0.4 * gk.a.kee) {
+  if (gk && Math.abs(lx - gx) < 7.5 && Math.abs(ly - CY) < 10 && hyp(gk.x - lx, gk.y - ly) < 6.5 && rnd(e) < 0.45 + 0.4 * gk.a.kee) {
     gk.x = lx; gk.y = ly; dbg(e, 'cross_gk'); act(e, 'save', gk, 1, lx, ly, lx, ly, b.z, 0, 'claim.centre.high'); gainControl(e, gk); keeperHold(e, gk, 0); return;
   }
   const atk = near(s, 3), def = near(other(s), 3).filter(p => p.pos !== 'G');
   if (!atk.length && !def.length) { f.kind = 'cross-loose'; return; } // nobody there: drops loose
   const A = atk.reduce((m, p) => Math.max(m, 0.5 * p.a.sk + 0.3 * p.a.spd + 0.2 + (p.pos === 'A' ? 0.08 : 0)), 0);
-  const D = def.reduce((m, p) => m + 0.6 * p.a.def + 0.25 + (p.pos === 'D' ? 0.08 : 0), 0) * 1.05;
+  const D = def.reduce((m, p) => m + 0.6 * p.a.def + 0.25 + (p.pos === 'D' ? 0.08 : 0), 0) * AIR_D; // V22: defenders win most crosses
   const pa = atk.length ? A / (A + D) : 0;
   if (rnd(e) < pa) {
     const p = atk.sort((a, c) => hyp(a.x - lx, a.y - ly) - hyp(c.x - lx, c.y - ly))[0];
@@ -654,14 +679,22 @@ function aerialDuel(e) {
   dbg(e, 'cross_def');
   if (!d0) { f.kind = 'cross-loose'; return; }
   e.flight = null; b.last = d0.s; b.lastP = e.players.indexOf(d0); e.touch = 'site4';
-  if (rnd(e) < 0.42) { b.x = d0.x; b.y = d0.y; cornerOff(e, s, gx, d0.y); actOut(e, 'header', d0, 1, lx, ly, 1.9, 'corner'); return; }
+  if (rnd(e) < 0.52) { b.x = d0.x; b.y = d0.y; cornerOff(e, s, gx, d0.y); actOut(e, 'header', d0, 1, lx, ly, 1.9, 'corner'); return; }
   const d = dirOf(e, d0.s); b.vx = d * (9 + rnd(e) * 9); b.vy = (rnd(e) - 0.5) * 16; b.vz = 5; b.z = 1.8;
   act(e, 'header', d0, 1, lx, ly, lx + b.vx * 1.2, ly + b.vy * 1.2, apexOf(1.8, 5), hyp(b.vx, b.vy), 'clear');
 }
 
 // ---------------------------------------------------------------- shooting
-const GOAL_K = 1.72,   // V17: raised from 1.45 — tighter defending (V17 movement) and fewer cheap restarts lowered the goal rate
+// V22: finishing retuned to real conversion by distance (about 1 shot in 9, long shots seldom go in); the goals now
+// come from more shots, more of them inside the box, and many more are blocked on the way
+const GOAL_K = 1.75,
       HOME_K = [1.12, 0.92], STR_EXP = 0.45;
+const LONG_D = 20,     // m: beyond this a shot is a long shot (taken less and less often)
+      KEEP_V = 0.0012, // value of a safe pass to a free man (possession), in threat units
+      CROSS_K = 2.0,   // readiness to cross from wide
+      AIR_D = 1.45,    // weight of the defenders in an aerial duel
+      SHOOT_K = 1.45,  // readiness to try from outside the box (17 m and more) although it seldom goes in
+      BLOCK_K = 2.6;   // readiness of defenders to throw themselves in front of a shot
 function homeK(e, s) { return e.neutral ? 1 : HOME_K[s]; }
 function strK(e, s) { const a = e.str?.[s] || 20, b = e.str?.[other(s)] || 20; return clamp(Math.pow(a / b, STR_EXP), 0.55, 1.8); }
 function shoot(e, p, penalty, freeKick) {
@@ -671,16 +704,19 @@ function shoot(e, p, penalty, freeKick) {
   const header = !!p.wasHeader; p.wasHeader = false;
   const volley = !header && !penalty && b.z > 0.5;
   const crowd = penalty || freeKick ? 0 : laneCrowd(e, s, b.x, b.y);
-  let xg = penalty ? 0.76 : baseXG(e, s, b.x, b.y) * (header ? 0.62 : 1) * (freeKick ? 0.75 : 1) * (1 - pres * 0.3) * Math.max(0.45, 1 - 0.09 * crowd);
+  let xg = penalty ? 0.76 : baseXG(e, s, b.x, b.y) * (header ? 0.55 : 1) * (freeKick ? 0.5 : 1) * (1 - pres * 0.3) * Math.max(0.45, 1 - 0.09 * crowd);
   const raw = xg;
   // mentality: attacking sides commit more bodies forward (better chances, more exposed at the back)
   const MA = { Atacar: 1.2, Normal: 1, Defender: 0.86 }, MD = { Atacar: 1.12, Normal: 1, Defender: 0.74 };
   let adj = xg * (1.1 + 0.65 * p.a.sho) * (0.82 + 0.18 * p.en) * (keeper ? 1.4 - 0.44 * keeper.a.kee : 1.6) * (MA[e.tac[s].m] || 1) * (MD[e.tac[other(s)].m] || 1) * ((e.spirit?.[s] || 1) / (e.spirit?.[other(s)] || 1)) * (e.tac[s].width === 'Estreito' ? 0.93 : 1);
   // V15: finishing tuned to real goal rates, plus home ground and the gap in quality between the two elevens
   adj *= GOAL_K * homeK(e, s) * strK(e, s);
+  // V22: tired legs leave space (the defending side's average energy), and so does a side that has thrown men forward
+  // to chase the game; a side sitting on its lead gives less away
+  if (!penalty) { const gd = e.gs ? e.gs[other(s)] : 0; adj *= (1 + 0.8 * (1 - (e.fat ? e.fat[other(s)] : 1))) * (1 + (gd > 0 ? 0.12 : 0.07) * gd) * (1 + 0.06 * (e.gs ? e.gs[s] : 0)); }
   if ((p.brk || 0) > e.tick) adj *= 1.8; // through on goal after beating an offside trap
   { const dt = e.tac[other(s)]; if (dt.line === 'Subida') adj *= 1.12; if (dt.trap) adj *= 1.12; } // space left behind a high line
-  if (penalty) adj = clamp(0.64 + 0.2 * p.a.sho - (keeper ? 0.12 * keeper.a.kee : 0), 0.55, 0.88);
+  if (penalty) adj = clamp(0.74 + 0.2 * p.a.sho - (keeper ? 0.12 * keeper.a.kee : 0), 0.6, 0.9); // V22: about 3 in 4 go in (was ~62%)
   adj = clamp(adj, 0.003, 0.9);
   // block by defenders in the shooting lane
   let blocked = null;
@@ -691,11 +727,11 @@ function shoot(e, p, penalty, freeKick) {
       const u = ((o.x - b.x) * dx + (o.y - b.y) * dy) / (L * L);
       if (u < 0.02 || u > 0.93) continue;
       const dl = hyp(o.x - (b.x + dx * u), o.y - (b.y + dy * u));
-      const reach = 1.1 + (u < 0.3 ? 0.5 : 0);
-      if (dl < reach && rnd(e) < (0.15 + 0.2 * o.a.def) * (u < 0.5 ? 1.2 : 0.8) + (e.tac[o.s].m === 'Defender' ? 0.08 : 0)) { blocked = o; break; }
+      const reach = 1.5 + (u < 0.3 ? 0.4 : 0);
+      if (dl < reach && rnd(e) < (0.15 + 0.2 * o.a.def) * (u < 0.5 ? 1.2 : 0.8) * BLOCK_K + (e.tac[o.s].m === 'Defender' ? 0.08 : 0)) { blocked = o; break; }
     }
   }
-  const pOn = clamp(adj + 0.2 + 0.25 * p.a.sho - 0.12 * pres, adj + 0.06, 0.9);
+  const pOn = clamp(adj + 0.13 + 0.22 * p.a.sho - 0.12 * pres, adj + 0.06, 0.9); // V22: about 1 shot in 3 on target
   const r = rnd(e);
   let outcome = blocked ? 'blocked' : r < adj ? 'goal' : r < pOn ? 'saved' : 'off';
   if (outcome === 'saved' && !keeper) outcome = 'goal'; // keeper sent off: nobody in goal
@@ -728,7 +764,7 @@ function shoot(e, p, penalty, freeKick) {
     if (keeper && Math.abs(keeper.x - b.x) > 1 && Math.abs(gx - b.x) > Math.abs(gx - keeper.x)) yl = clamp(b.y + (keeper.y + o - b.y) * (gx - b.x) / (keeper.x - b.x), CY - GOAL_HALF + 0.3, CY + GOAL_HALF - 0.3);
     else ty = keeper ? keeper.y + o : CY;
   }
-  else if (outcome === 'off') { const over = rnd(e) < 0.45; yl = over ? CY + (rnd(e) - 0.5) * 6 : CY + (rnd(e) < 0.5 ? -1 : 1) * (GOAL_HALF + 0.5 + rnd(e) * 4); tz = over ? 3.4 + rnd(e) * 1.8 : 0.4; e._over = over; }
+  else if (outcome === 'off') { const over = rnd(e) < 0.45 || (Math.abs(gx - b.x) < 1.5 && Math.abs(b.y - CY) < GOAL_HALF + 0.5); yl = over ? CY + (rnd(e) - 0.5) * 6 : CY + (rnd(e) < 0.5 ? -1 : 1) * (GOAL_HALF + 0.5 + rnd(e) * 4); tz = over ? 3.4 + rnd(e) * 1.8 : 0.4; e._over = over; } // V22: on the line between the posts a miss can only go over
   else { ty = blocked.y; if (wallHit) tz = 0.9; }
   const tx = outcome === 'blocked' ? blocked.x : gx + (gx > W / 2 ? 1.5 : -1.5);
   // carry the line point on to the aim point behind the line (straight path from the ball)
@@ -768,7 +804,7 @@ function resolveShot(e) {
     event(e, 'shot', sh.wall ? `Livre de ${p.nm} bate na barreira.` : `Remate de ${p.nm} bloqueado por ${bl.nm}.`, s, p, false, 'block');
     e.shot = null;
     const bx = b.x, by = b.y, bz = b.z;
-    if (rnd(e) < (sh.wall ? 0.25 : 0.5)) { cornerOff(e, s, gx, b.y); actOut(e, 'block', bl, fr, bx, by, bz, 'corner'); return true; }
+    if (rnd(e) < (sh.wall ? 0.25 : 0.62)) { cornerOff(e, s, gx, b.y); actOut(e, 'block', bl, fr, bx, by, bz, 'corner'); return true; }
     const away = gx > W / 2 ? Math.PI : 0, ang = away + (rnd(e) - 0.5) * 2.6;
     b.vx = Math.cos(ang) * 7; b.vy = Math.sin(ang) * 7; b.vz = 2; b.last = bl.s; b.lastP = sh.blocker; e.touch = 'site6';
     act(e, 'block', bl, fr, bx, by, bx + b.vx * 0.6, by + b.vy * 0.6, apexOf(bz, 2), 7, 'loose');
@@ -787,7 +823,7 @@ function resolveShot(e) {
     if (hold) { act(e, 'save', gk, fr, bx, by, gk.x, gk.y, bz, 0, 'catch.' + how); b.last = gk.s; gainControl(e, gk); keeperHold(e, gk, Math.abs(lat) >= 0.9 || bz < 0.5 ? 20 : 0); e.lastPass = null; return true; }
     // parry: corner or loose ball
     b.last = gk.s; b.lastP = sh.keeper; e.touch = 'site7';
-    if (rnd(e) < 0.6) { cornerOff(e, s, gx, b.y); actOut(e, 'save', gk, fr, bx, by, bz, 'parry.' + how); }
+    if (rnd(e) < 0.5) { cornerOff(e, s, gx, b.y); actOut(e, 'save', gk, fr, bx, by, bz, 'parry.' + how); }
     else { const d = dirOf(e, s); b.vx = -d * (4 + rnd(e) * 5); b.vy = (rnd(e) - 0.5) * 14; b.vz = 1.5; b.x = gx - d * 1.2; act(e, 'save', gk, fr, bx, by, b.x + b.vx * 0.6, b.y + b.vy * 0.6, bz, hyp(b.vx, b.vy), 'parry.' + how); }
     return true;
   }
@@ -814,7 +850,7 @@ function scoreGoal(e, s, scorer, penalty, header, ownGoal) {
   { const ev = e.m.events[e.m.events.length - 1]; ev.xg = penalty ? 0.76 : ownGoal ? null : (e._goalXg ?? null); ev.scorerId = ownGoal ? null : scorer.id; ev.assistId = assist ? e.players[lp.from].id : null; e._goalXg = null; }
   startGhost(e);
   e.ball.vx *= 0.15; e.ball.vy *= 0.15; e.ball.vz = 0; e.ball.z = Math.min(e.ball.z, 1);
-  e.celebrate = 25;
+  e.celebrate = 25; refOf(e); e.stop[e.half - 1] += 45;
   e.restart = { type: 'kickoff', side: other(s), x: W / 2, y: CY, taker: -1, wait: 45 };
   e.lastPass = null;
 }
@@ -902,6 +938,9 @@ function setRestart(e, type, side, x, y, info) {
   b.x = rx; b.y = ry;
   const wait = { throw: 9, goalkick: 14, corner: 16, freekick: 12, penalty: 22, kickoff: 18 }[type] || 10;
   e.restart = { type, side, x: rx, y: ry, taker: -1, wait };
+  // V22: a side protecting a lead late in the game is in no hurry to restart
+  if (type !== 'corner' && type !== 'penalty' && e.gs && e.gs[side] < 0) e.restart.wait += Math.round(-e.gs[side] * 14);
+  if (type === 'corner') cornerRoutine(e, e.restart);
   if (info) Object.assign(e.restart, info);
   if (type === 'freekick') planFreeKick(e, e.restart);
   else if (type === 'penalty' && e.restart.foul) e.restart.wait = 36; // V21: the foul is seen (fall, whistle, card) before the spot kick
@@ -969,6 +1008,20 @@ function roundBall(r, p, t, slack = -0.2) {
   return { x: clamp(r.x + Math.cos(a) * rr, 0.5, W - 0.5), y: clamp(r.y + Math.sin(a) * rr, 0.5, H - 0.5) };
 }
 
+// V22 corner routines: swung to the near post, to the far post or onto the penalty spot, or played short to a
+// team-mate who comes to the corner (rt; sh = index of that team-mate)
+function cornerRoutine(e, r) {
+  const u = rnd(e);
+  r.rt = u < 0.36 ? 'near' : u < 0.7 ? 'far' : u < 0.85 ? 'centre' : 'short';
+  if (r.rt !== 'short') return;
+  let best = -1, bd = 1e9;
+  e.players.forEach((p, i) => {
+    if (p.s !== r.side || p.off || p.inj || p.pos === 'G' || p.pos === 'A' || p.role === 'CB') return;
+    const d = hyp(p.x - r.x, p.y - r.y); if (d < bd) { bd = d; best = i; }
+  });
+  r.sh = best; if (best < 0) r.rt = 'near';
+}
+
 function chooseTaker(e) {
   const r = e.restart, ps = teamPlayers(e, r.side).filter(p => !p.inj);
   const chosen = e.tac[r.side]?.setp?.[r.type === 'freekick' ? 'fk' : r.type === 'penalty' ? 'pen' : r.type];
@@ -1004,6 +1057,7 @@ function restartPositions(e, p, r, i) {
   }
   if (r.type === 'corner') {
     if (p.s === r.side) {
+      if (r.rt === 'short' && i === r.sh && i !== r.taker) return { x: r.x - d * 5.5, y: r.y + (r.y < CY ? 8 : -8) };
       if (p.pos === 'A' || (p.role === 'CB' && (p.k % 2 === 1 || e.tac[p.s].cornerCB)) || p.role === 'AM' || (p.role === 'CM' && p.k % 2 === 0))
         return { x: oppBox - d * (6 + (p.k % 4) * 2.5), y: CY + ((p.k * 37) % 17 - 8) };
       return null;
@@ -1051,19 +1105,23 @@ function takeRestart(e, p) {
   if (r.type === 'penalty') return shoot(e, p, true);
   if (r.type === 'freekick') {
     const xg = baseXG(e, p.s, r.x, r.y);
-    if (xg > 0.03 && hyp(goalX(e, p.s) - r.x, CY - r.y) < 30 && rnd(e) < 0.6 + p.a.sho * 0.3) return shoot(e, p, false, r.wall ? r : true);
+    if (xg > 0.02 && hyp(goalX(e, p.s) - r.x, CY - r.y) < 27 && rnd(e) < 0.4 + p.a.sho * 0.3) return shoot(e, p, false, r.wall ? r : true); // V22: 27 m, 0.4 (was 30 m, 0.6)
     if (r.wall) {
       // V21: from further out some are still struck at goal over the wall; the others are crossed into the box
-      if (r.shoot && rnd(e) < 0.2 + p.a.sho * 0.3) return shoot(e, p, false, r);
+      if (r.shoot && rnd(e) < 0.06 + p.a.sho * 0.14) return shoot(e, p, false, r);
       const gx = goalX(e, p.s), tgt = teamPlayers(e, p.s).filter(q => q !== p && Math.abs(q.x - gx) < 18 && Math.abs(q.y - CY) < 14);
       const q = tgt.length && rnd(e) < 0.8 ? tgt[Math.floor(rnd(e) * tgt.length)] : null;
       if (q) return kickBall(e, p, q.x, q.y, 'cross', q);
     }
   }
   if (r.type === 'corner') {
-    const tgt = teamPlayers(e, p.s).filter(q => q !== p && Math.abs(q.x - goalX(e, p.s)) < 15 && Math.abs(q.y - CY) < 12);
-    const q = tgt.length ? tgt[Math.floor(rnd(e) * tgt.length)] : null;
-    if (q) return kickBall(e, p, q.x, q.y, 'cross', q);
+    const gx = goalX(e, p.s), d = dirOf(e, p.s), nr = r.y < CY ? -1 : 1, sh = e.players[r.sh];
+    if (r.rt === 'short' && sh !== p && live(sh) && hyp(sh.x - r.x, sh.y - r.y) < 14) return kickBall(e, p, sh.x, sh.y, 'pass', sh);
+    // V22: the delivery goes to a zone and the nearest man in the box attacks it
+    const zone = r.rt === 'far' ? { x: gx - d * 6.5, y: CY - nr * 5 } : r.rt === 'centre' ? { x: gx - d * 10, y: CY + nr } : { x: gx - d * 5, y: CY + nr * 4.5 };
+    const tgt = teamPlayers(e, p.s).filter(q => q !== p && Math.abs(q.x - gx) < 15 && Math.abs(q.y - CY) < 12).sort((a, c) => hyp(a.x - zone.x, a.y - zone.y) - hyp(c.x - zone.x, c.y - zone.y));
+    const q = tgt.length ? tgt[tgt.length > 1 && rnd(e) < 0.3 ? 1 : 0] : null;
+    if (q) return kickBall(e, p, lerpN(q.x, zone.x, 0.7), lerpN(q.y, zone.y, 0.7), 'cross', q);
   }
   if (r.type === 'kickoff') {
     const mates = teamPlayers(e, p.s).filter(q => q !== p && q.pos !== 'G').sort((a, b2) => hyp(a.x - p.x, a.y - p.y) - hyp(b2.x - p.x, b2.y - p.y));
@@ -1087,9 +1145,23 @@ function takeRestart(e, p) {
   p.cd = 3; // short option chosen by the normal decision on the next ticks
 }
 
+/**
+ * V22: what the replay graphic needs, measured on the tick the ball is played (decimetres, pitch coordinates):
+ * line = x of the offside line (second-last opponent, never behind halfway), ax/ay = the attacker, def = index of that
+ * opponent, att/pas = attacker and passer, dir = attacking direction (+1 towards x = W), m = how far the attacker is
+ * beyond the line (negative when the flag went up for the run he was making, not for where he stood).
+ */
+function offsideData(e, passer, receiver) {
+  const s = passer.s, d = dirOf(e, s);
+  const opp = e.players.filter(p => p.s !== s && !p.off).sort((a, b) => fx(e, s, b.x) - fx(e, s, a.x));
+  const lineF = offsideLine(e, s), line = d > 0 ? lineF * W : (1 - lineF) * W;
+  const def = opp[1] && fx(e, s, opp[1].x) >= 0.5 ? e.players.indexOf(opp[1]) : -1; // -1: the halfway line is the limit
+  return { line: dm(line), ax: dm(receiver.x), ay: dm(receiver.y), def, att: e.players.indexOf(receiver), pas: e.players.indexOf(passer), dir: d, m: dm((receiver.x - line) * d) };
+}
 function offsideCall(e, passer, receiver) {
   e.m.offsides[sideKey(passer.s)]++;
   event(e, 'offside', `Fora de jogo de ${receiver.nm}.`, passer.s, receiver, true, 'offside');
+  e.m.events[e.m.events.length - 1].off = offsideData(e, passer, receiver);
   setRestart(e, 'freekick', other(passer.s), receiver.x, receiver.y);
 }
 
@@ -1098,9 +1170,10 @@ function tackle(e, d, c) {
   dbg(e, 'tackle');
   d.tk = 8 + Math.floor(rnd(e) * 4);
   const t = e.tac[d.s];
-  const foulBase = (t.i === 'Alta' ? 0.46 : t.i === 'Baixa' ? 0.26 : 0.36) * (1.25 - 0.45 * d.a.def) * (d.manMark ? 1.45 : 1) * (e.derby ? 1.25 : 1);
+  // V22: a strict referee blows for more of the contacts, a lenient one lets them go; a booked player holds back
+  const foulBase = (t.i === 'Alta' ? 0.46 : t.i === 'Baixa' ? 0.26 : 0.36) * (1.25 - 0.45 * d.a.def) * (d.manMark ? 1.45 : 1) * (e.derby ? 1.25 : 1) * refOf(e).strict * (d.yc ? 0.6 : 1);
   const drib = (c.a.sk + c.a.spd + c.a.pas) / 3;
-  const strGap = ((e.str?.[d.s] || 20) - (e.str?.[c.s] || 20)) * 0.004 + (e.neutral ? 0 : d.s === 0 ? 0.02 : -0.02);
+  const strGap = ((e.str?.[d.s] || 20) - (e.str?.[c.s] || 20)) * 0.007 + (e.neutral ? 0 : d.s === 0 ? 0.02 : -0.02);
   const pSucc = clamp(0.31 + ((e.spirit?.[d.s] || 1) - (e.spirit?.[c.s] || 1)) * 0.8 + 0.5 * (d.a.def - drib) + 0.3 * (d.en - c.en) + (t.i === 'Alta' ? 0.06 : t.i === 'Baixa' ? -0.03 : 0) + strGap, 0.1, 0.8);
   const r = rnd(e);
   if (r < pSucc) {
@@ -1112,7 +1185,7 @@ function tackle(e, d, c) {
     else { b.own = -1; const ang = rnd(e) * Math.PI * 2; b.vx = Math.cos(ang) * 4 + d.vx; b.vy = Math.sin(ang) * 4 + d.vy; b.last = d.s; b.lastP = e.players.indexOf(d); e.touch = 'site8'; e.flight = null; act(e, 'tackle', d, 0, bx, by, bx + b.vx * 0.6, by + b.vy * 0.6, 0, hyp(b.vx, b.vy), 'won.loose'); }
     return;
   }
-  if (r < pSucc + (foulBase + 0.05) * (inOwnBox(e, d) ? 0.55 : 1)) {
+  if (r < pSucc + (foulBase + 0.05) * (inOwnBox(e, d) ? 0.6 : 1)) { // V22: 0.6 (was 0.55): booked players foul less, penalties stay near 0.3 a match
     const b = e.ball;
     if (advantage(e, d, c)) { c.tk = 8; act(e, 'tackle', d, 0, b.x, b.y, b.x, b.y, 0, 0, 'lost'); act(e, 'dribble', c, 0, b.x, b.y, b.x + c.vx * 0.6, b.y + c.vy * 0.6, 0, hyp(c.vx, c.vy), 'beat'); }
     else { act(e, 'tackle', d, 0, b.x, b.y, c.x, c.y, 0, 0, 'foul'); foul(e, d, c); }
@@ -1125,7 +1198,7 @@ function tackle(e, d, c) {
 function advantage(e, d, c) {
   if (fx(e, c.s, c.x) < 0.55 || inOwnBox(e, d)) return false;
   for (const o of e.players) if (o.s === d.s && !o.off && o !== d && o.pos !== 'G' && hyp(o.x - c.x, o.y - c.y) < 8) return false;
-  if (rnd(e) > 0.4) return false;
+  if (rnd(e) > 0.4 / refOf(e).strict) return false; // V22: a lenient referee plays more advantage
   e.m.fouls[sideKey(d.s)]++;
   event(e, 'foul', `Falta de ${d.nm} sobre ${c.nm}: o árbitro dá a lei da vantagem.`, c.s, c);
   return true;
@@ -1138,12 +1211,17 @@ function foul(e, d, c) {
   const inBox = Math.abs(c.x - ownGoalX(e, d.s)) < BOX_D && Math.abs(c.y - CY) < BOX_HALF;
   event(e, 'foul', `${inBox ? 'Penálti! ' : ''}Falta de ${d.nm} sobre ${c.nm}.`, c.s, c, true, 'foul'); // quiet: used by the 3D view (the player falls, caption)
   const ev0 = m.events.length;
-  const card = rnd(e) < (t.i === 'Alta' ? 0.22 : 0.17) + (inBox ? 0.08 : 0); // V21: a little up, the fouls played on (advantage) bring no card
-  if (rnd(e) < 0.005) sendOff(e, d, `Cartão vermelho direto para ${d.nm}! Falta grave sobre ${c.nm}.`);
+  // V22: the referee's own readiness to book; a third foul by the same player is persistent fouling, a foul that
+  // stops a break in the other half is tactical; a second yellow is not given lightly
+  d.fl = (d.fl || 0) + 1;
+  const brk = fx(e, c.s, c.x) > 0.5 && !e.players.some(o => o.s === d.s && !o.off && o !== d && o.pos !== 'G' && hyp(o.x - c.x, o.y - c.y) < 10);
+  const card = rnd(e) < ((t.i === 'Alta' ? 0.22 : 0.17) + (inBox ? 0.08 : 0) + (d.fl >= 3 ? 0.12 : 0) + (brk ? 0.2 : 0)) * refOf(e).cards * (d.yc ? 0.55 : 1);
+  e.stop[e.half - 1] += 5;
+  if (rnd(e) < 0.004 * refOf(e).cards) sendOff(e, d, `Cartão vermelho direto para ${d.nm}! Falta grave sobre ${c.nm}.`);
   else if (card) {
     d.yc++;
     if (d.yc >= 2) sendOff(e, d, `Segundo amarelo para ${d.nm} — expulso!`);
-    else event(e, 'card', `Cartão amarelo para ${d.nm} (falta sobre ${c.nm}).`, d.s, d, false, 'card');
+    else { e.stop[e.half - 1] += 20; event(e, 'card', `Cartão amarelo para ${d.nm} (falta sobre ${c.nm}).`, d.s, d, false, 'card'); }
   }
   if (rnd(e) < 0.035 && !c.inj) e.pendingInjury = e.players.indexOf(c);
   // V21: who fouled whom and whether a card came out (index of the two players, tick of the foul)
@@ -1153,7 +1231,11 @@ function foul(e, d, c) {
   if (inBox) event(e, 'penalty-award', `Penálti para o ${e.teamNames[c.s]}! Falta de ${d.nm} sobre ${c.nm}.`, c.s, c, true);
 }
 
+const REF_DEFAULT = { strict: 1, cards: 1 };
+function refOf(e) { if (!e.stop) { e.stop = [0, 0]; e.addT = [null, null]; e.gs = [0, 0]; } return e.ref || REF_DEFAULT; } // matches saved before V22
+
 function sendOff(e, p, text) {
+  e.stop[e.half - 1] += 30;
   p.off = true; p.vx = p.vy = 0; p.offT = e.tick; // V21: still drawn for a moment (see frame): the red card is shown to someone
   event(e, 'red', text, p.s, p, false, 'red');
   if (e.ball.own === e.players.indexOf(p)) e.ball.own = -1;
@@ -1177,6 +1259,16 @@ function tick(e, m) {
   // ---------- clock
   e.clock += DT * CLOCK;
   if (e.celebrate > 0) e.celebrate--;
+  const ref = refOf(e);
+  if (e.tick === 1 && e.ref) event(e, 'whistle', ref.strict > 1.15 ? 'O árbitro de hoje é rigoroso: apita ao mínimo contacto.' : ref.strict < 0.87 ? 'O árbitro de hoje gosta de deixar jogar.' : 'O árbitro de hoje tem um critério equilibrado.');
+  gameState(e, m);
+  { // V22 added time: announced when the 45 / 90 minutes are up, from the stoppages of the half
+    const h = e.half - 1;
+    if (e.addT[h] === null && e.clock >= (h ? 5400 : 2700)) {
+      const n = clamp(Math.round(((h ? 60 : 25) + e.stop[h]) / 60), 1, h ? 7 : 4);
+      e.addT[h] = n; event(e, 'whistle', `O árbitro dá mais ${n} minuto${n > 1 ? 's' : ''} de compensação.`);
+    }
+  }
 
   // ---------- dead ball handling
   stepGhost(e);
@@ -1257,6 +1349,7 @@ function tick(e, m) {
     const cf = fx(e, ds, carrier.x); // carrier position in the defending side's frame (0 = own goal)
     // V15: low intensity still closes the ball down with one player everywhere (two near its own goal)
     let n = t.i === 'Alta' ? (cf > 0.45 ? 3 : 2) : t.i === 'Baixa' ? (cf < 0.4 ? 2 : 1) : (cf < 0.45 ? 2 : 1);
+    if (e.gs[ds] > 0.5 && n < 3) n++; // V22: chasing the game late, or a man up: one more man closes the ball down
     if (carrier.pos === 'G' && inOwnBox(e, carrier)) n = 0; // a keeper holding the ball is not challenged
     const cand = e.players.map((p, i) => ({ p, i })).filter(o => o.p.s === ds && !o.p.off && o.p.pos !== 'G')
       .sort((a, c) => hyp(a.p.x - carrier.x, a.p.y - carrier.y) - hyp(c.p.x - carrier.x, c.p.y - carrier.y));
@@ -1355,7 +1448,7 @@ function tick(e, m) {
     } else if (pressers.has(i) && carrier) {
       const gx = ownGoalX(e, p.s), dx = gx - carrier.x, dy = CY - carrier.y, d = hyp(dx, dy) || 1;
       moveTo(e, p, carrier.x + dx / d * 0.7, carrier.y + dy / d * 0.7, 1);
-      if (!p.tk && !carrier.tk && hyp(p.x - carrier.x, p.y - carrier.y) < 1.9 && rnd(e) < (e.tac[p.s].i === 'Alta' ? 0.56 : e.tac[p.s].i === 'Baixa' ? 0.22 : 0.36) * (inOwnBox(e, p) ? 0.55 : 1)) tackle(e, p, carrier);
+      if (!p.tk && !carrier.tk && hyp(p.x - carrier.x, p.y - carrier.y) < 1.9 && rnd(e) < (e.tac[p.s].i === 'Alta' ? 0.56 : e.tac[p.s].i === 'Baixa' ? 0.22 : 0.36) * (inOwnBox(e, p) ? 0.55 : 1) * (p.yc ? 0.8 : 1)) tackle(e, p, carrier);
     } else {
       const inPoss = possSide === p.s;
       let st = shapeTarget(e, p, ballF[p.s], ballFY[p.s], inPoss, offL[p.s]);
@@ -1387,12 +1480,12 @@ function tick(e, m) {
       if (inPoss && carrier) {
         const cF = fx(e, p.s, carrier.x);
         // forward runs in behind
-        const runP = (tt.m === 'Atacar' ? 0.022 : tt.m === 'Defender' ? 0.007 : 0.014) * (p.ins?.run > 0 ? 2.2 : p.ins?.run < 0 ? 0 : 1) * (tt.pass === 'Direto' ? 1.25 : 1);
+        const runP = (tt.m === 'Atacar' ? 0.022 : tt.m === 'Defender' ? 0.007 : 0.014) * (1 + 0.6 * e.gs[p.s]) * (p.ins?.run > 0 ? 2.2 : p.ins?.run < 0 ? 0 : 1) * (tt.pass === 'Direto' ? 1.25 : 1);
         const runner = !p.ins?.stay && (p.ins?.run > 0 || p.pos === 'A' || (tt.m !== 'Defender' && (p.role === 'W' || p.role === 'AM')) || (tt.m === 'Atacar' && (p.role === 'WB' || p.role === 'FB' || p.role === 'CM')));
         // V17: runs are timed on the last defender: the runner starts from an onside position, and only
         // when the carrier is facing play with a moment on the ball (not under heavy pressure) and is not
         // the keeper, so the run can actually be found instead of drifting offside.
-        if (p.run === 0 && runner && ballF[p.s] > 0.4 && carrier.pos !== 'G' && fx(e, p.s, p.x) <= offL[p.s] + 0.005 && carrierPres < 0.75 && rnd(e) < runP) {
+        if (p.run === 0 && runner && ballF[p.s] > 0.4 && carrier.pos !== 'G' && fx(e, p.s, p.x) <= offL[p.s] + 0.015 && carrierPres < 0.75 && rnd(e) < runP) {
           p.run = 14 + Math.floor(rnd(e) * 8);
           p.rx = wx(e, p.s, clamp(offL[p.s] + 0.07, 0, 0.93)); p.ry = clamp(p.y + (CY - p.y) * 0.25 + (rnd(e) - 0.5) * 8, 4, H - 4);
         }
@@ -1518,12 +1611,15 @@ function tick(e, m) {
       p.x -= nx * push * kp; p.y -= ny * push * kp; q.x += nx * push * (2 - kp); q.y += ny * push * (2 - kp);
     }
   }
+  const en = [0, 0, 0, 0];
   for (const p of e.players) {
     if (p.off) continue;
+    if (p.pos !== 'G') { en[p.s] += p.en; en[2 + p.s]++; }
     const sp = hyp(p.vx, p.vy);
     const ti = (e.tac[p.s].i === 'Alta' ? 1.8 : e.tac[p.s].i === 'Baixa' ? 0.65 : 1) * (e.tac[p.s].tempo === 'Rápido' ? 1.12 : e.tac[p.s].tempo === 'Lento' ? 0.92 : 1);
     p.en = clamp(p.en - DT * (0.00022 + 0.00112 * (sp / 8) * (sp / 8)) * ti * (1.25 - 0.45 * p.a.sk), 0.25, 1);
   }
+  e.fat = [en[2] ? en[0] / en[2] : 1, en[3] ? en[1] / en[3] : 1]; // V22: average energy of each side's outfield players
 
   // ---------- ball physics
   if (b.own >= 0) {
@@ -1562,8 +1658,10 @@ function tick(e, m) {
         if (d > reach || b.z > (p.pos === 'G' && inOwnBox(e, p) ? 2.7 : 2.6)) return;
         let pr = 1;
         const v = hyp(b.vx, b.vy);
-        if (e.flight && e.flight.side !== p.s) pr = (0.2 + 0.45 * p.a.def) * clamp(1.45 - v / 22, 0.3, 1) * (headH ? 0.75 : 1);
+        const air = e.flight && e.flight.lofted && e.flight.kind !== 'cross'; // V22: a long ball is a duel when a marker is there
+        if (e.flight && e.flight.side !== p.s) pr = (0.2 + 0.45 * p.a.def) * clamp(1.45 - v / 22, 0.3, 1) * (headH ? 0.75 : 1) * (air ? 1.7 : 1);
         else if (e.flight && e.flight.to !== i) pr = 0.6;
+        else if (air && nearestOpp(e, p).d < 1.6) pr = 0.6;
         if (p.pos === 'G' && inOwnBox(e, p) && e.flight && e.flight.side !== p.s) pr = 0.55 + 0.4 * p.a.kee;
         if (rnd(e) < pr && d < bd) { bd = d; best = i; }
       });
@@ -1574,7 +1672,7 @@ function tick(e, m) {
         const defHeader = b.z > 1.0 && f && f.side !== p.s && p.pos !== 'G';
         const fr = contactFrac(e, p, bx0, by0, p.pos === 'G' && inOwnBox(e, p) ? 1.6 : 1.05), cx = b.x, cy = b.y, cz = b.z;
         const opp = !!(f && f.side !== p.s);
-        if (defHeader && inOwnBox(e, p) && rnd(e) < 0.3) { b.x = p.x; b.y = p.y; cornerOff(e, other(p.s), ownGoalX(e, p.s), p.y); actOut(e, 'header', p, fr, cx, cy, cz, 'corner'); }
+        if (defHeader && inOwnBox(e, p) && rnd(e) < 0.42) { b.x = p.x; b.y = p.y; cornerOff(e, other(p.s), ownGoalX(e, p.s), p.y); actOut(e, 'header', p, fr, cx, cy, cz, 'corner'); }
         else if (defHeader) { // defensive header / clearance
           const d = dirOf(e, p.s); b.vx = d * (8 + rnd(e) * 8); b.vy = (rnd(e) - 0.5) * 12; b.vz = 4; b.last = p.s; b.lastP = best; e.touch = 'site9'; e.flight = null;
           act(e, 'header', p, fr, cx, cy, cx + b.vx * 0.9, cy + b.vy * 0.9, apexOf(cz, 4), hyp(b.vx, b.vy), 'clear');
@@ -1601,7 +1699,7 @@ function tick(e, m) {
   // ---------- pending injury: reported to the live layer
   if (e.pendingInjury !== undefined && e.pendingInjury !== null) {
     const p = e.players[e.pendingInjury]; e.pendingInjury = null;
-    if (p && !p.off) { p.inj = true; e.injuryNow = p.id; }
+    if (p && !p.off) { p.inj = true; e.injuryNow = p.id; refOf(e); e.stop[e.half - 1] += 60; }
   }
 
   if (e.dbg) { if (e.restart) dbg(e, 't_dead'); else { dbg(e, 't_live'); const cf = carrier ? fx(e, carrier.s, b.x) : -1; if (cf > 0.66) { dbg(e, 't_f3'); dbg(e, 's' + carrier.s + '_f3'); } if (cf > 0.84 && Math.abs(b.y - CY) < BOX_HALF) { dbg(e, 't_box'); dbg(e, 's' + carrier.s + '_box'); } if (!carrier && !e.flight) dbg(e, 't_loose'); if (e.flight) dbg(e, 't_flight'); } if (e.restart) dbg(e, 'rs_' + e.restart.type, 1 / 10); }
@@ -1613,6 +1711,21 @@ function tick(e, m) {
 }
 
 // V15: a player running with the ball over a line has taken it out of play
+// V22 game state: what the score and the clock ask of each side in the last half hour (e.gs[s], -1..1). A side that
+// is losing pushes on (block higher, quicker and riskier play, more runs), a side that is winning sits a little
+// deeper and takes its time; level late on, the clearly better eleven goes for it, and in a cup tie the weaker one
+// settles for penalties. A side with fewer men on the pitch drops deeper. Tactics still set the base behaviour.
+function gameState(e, m) {
+  const late = clamp((e.clock / 60 - 60) / 20, 0, 1), n = [0, 0];
+  for (const p of e.players) if (!p.off) n[p.s]++;
+  for (const s of [0, 1]) {
+    const diff = s === 0 ? m.hg - m.ag : m.ag - m.hg, k = strK(e, s);
+    let g = diff < 0 ? late * (diff <= -3 ? 0.35 : 1) : diff > 0 ? -late * (diff === 1 ? 0.7 : 0.4) : k > 1.04 ? 0.4 * late : m.cup && k < 0.96 ? -0.4 * late : 0;
+    g -= 0.35 * clamp(n[other(s)] - n[s], -1, 2);
+    e.gs[s] = clamp(g, -1, 1);
+  }
+}
+
 function carriedOut(e) {
   const b = e.ball;
   if (b.y < -0.4 || b.y > H + 0.4 || ((b.x < -0.4 || b.x > W + 0.4) && Math.abs(b.y - CY) > GOAL_HALF)) {
@@ -1654,7 +1767,7 @@ function substitute(e, side, outId, pl) {
   fresh.x = W / 2 + (side === 0 ? -3 : 3); fresh.y = e.half === 1 ? -1 : -1; fresh.yc = 0;
   const idx = e.players.indexOf(p);
   if (e.ball.own === idx) e.ball.own = -1;
-  e.players[idx] = fresh;
+  e.players[idx] = fresh; refOf(e); e.stop[e.half - 1] += 30;
 }
 
 function setTactics(e, side, a, b) {

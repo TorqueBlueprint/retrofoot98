@@ -19,7 +19,7 @@
   --line-soft: #243c5f;
   --chalk: #f2efe6;
   --muted: #9cb0cb;
-  --dim: #6f85a5;
+  --dim: #8fa3c0;   /* V22: was #6f85a5 (3.2:1 on the lighter panels); now at least 4.5:1 on every background */
   --amber: #ffb400;
   --amber-deep: #d99300;
   --turf: #4fae55;
@@ -913,3 +913,45 @@ html.immersive .stage:has(.scorer-card.in) .radar { opacity: 1; }
   .hint { margin-top: var(--sp-2); }
 }
 @media (max-width: 560px) { .nm-teams { display: grid; gap: var(--sp-2); } .nm-vs { display: none; } }
+
+/* ---------------------------------------------------------------- V22: landing, availability marks, accessibility basics */
+h1.logo { font-size: inherit; }
+.menu-cta { display: flex; flex-wrap: wrap; gap: 10px; margin: -8px 0 26px; }
+.menu-cta .btn.big { min-height: 56px; }
+.menu-cta .btn small { display: block; font-family: var(--body); font-weight: 500; font-size: 0.75rem; opacity: 0.85; }
+.menu-pane > .home-pitch { align-self: flex-end; width: min(520px, 100%); padding: 22px 24px; background: rgba(12, 23, 41, 0.78); border: 1px solid var(--line-soft); border-left: 3px solid var(--amber); border-radius: var(--radius); backdrop-filter: blur(6px); }
+.home-pitch .hp-kicker { font-family: var(--head); font-weight: 700; letter-spacing: 0.14em; text-transform: uppercase; color: var(--amber); font-size: var(--step--1); margin: 0 0 6px; }
+.home-pitch h2 { font-size: var(--step-3); margin-bottom: 14px; text-wrap: balance; }
+.home-pitch ul { list-style: none; margin: 0 0 14px; padding: 0; display: grid; gap: 10px; }
+.home-pitch li { display: grid; gap: 1px; padding-left: 14px; border-left: 2px solid var(--line); }
+.home-pitch li b { font-family: var(--head); font-size: var(--step-1); letter-spacing: 0.01em; }
+.home-pitch li span, .home-pitch .hp-foot { color: var(--muted); }
+.home-pitch .hp-foot { margin: 0; font-size: var(--step--1); }
+.kickoff-note { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; }
+.kickoff-note > div { flex: 1 1 260px; min-width: 0; }
+.kickoff-note p { margin: 0 0 2px; }
+.dot.unav i { background: #f3b5a8; border-color: var(--red); box-shadow: 0 0 0 2px var(--red); }
+.dot.unav span { text-decoration: line-through; }
+.bench-chip .card-r { margin-left: 2px; }
+.tabs { scrollbar-width: none; } .tabs::-webkit-scrollbar { display: none; }
+.tabs button, .seg button, .mobile-nav button, .menu-list button, .xi-role, .slot, .bench-chip { transition: background-color 0.12s, color 0.12s, transform 0.08s; }
+.tabs button:active, .seg button:active, .menu-list button:active, .prep button:active, .mobile-nav button:active, .sidenav button:active, .bench-chip:active, .slot:active { transform: scale(0.97); }
+.boot, .shell { min-height: 100dvh; }
+.sidenav { height: calc(100dvh - var(--topbar-h, 61px)); }
+.dialog { max-height: 92dvh; }
+/* the page must not jump sideways when one tab needs a scrollbar and the next does not */
+html { scrollbar-gutter: stable; }
+@media (max-width: 860px) {
+  .menu-screen { min-height: 100dvh; }
+  .menu-cta { margin: -6px 0 18px; } .menu-cta .btn { flex: 1 1 150px; }
+  .menu-pane > .home-pitch { align-self: flex-start; padding: 16px; }
+  .home-pitch h2 { font-size: var(--step-2); }
+}
+/* touch layouts: nothing you tap is under 40 px */
+@media (pointer: coarse), (max-width: 860px) {
+  .btn.small, .btn.tiny, .mobile-nav button, .seg button, .tabs button, .slot, .xi-role, .bench-chip, .sb-in, .tac-slots button, .hint button { min-height: 40px; }
+  select, input:not([type=checkbox]):not([type=radio]):not([type=range]) { min-height: 42px; }
+  .hint button { width: 40px; height: 40px; } .dialog > header button { min-width: 40px; }
+  .check { min-height: 40px; }
+  .linkish { display: inline-block; padding: 9px 0; min-width: 40px; }
+}

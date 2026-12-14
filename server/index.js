@@ -504,6 +504,8 @@ async function api(req, res, url) {
     if ('activeSlot' in b) team.activeSlot = Number.isInteger(b.activeSlot) && b.activeSlot >= 0 && b.activeSlot < 3 ? b.activeSlot : null;
     return ok();
   }
+  // V22: one click on the home screen: injured or suspended starters make way for the best fit player of the same position
+  if (act === 'lineup-fix') { const { team } = requirePlanning(w, u); const r = guard(() => live.fixLineup(w, team)); return ok({ result: r }); }
   if (act === 'ready') {
     if (w.stage === 'live') fail(409, 'A jornada está em curso.');
     const mm = game.member(w, u.id); if (!mm?.clubId) fail(400, 'Escolhe primeiro um clube.');

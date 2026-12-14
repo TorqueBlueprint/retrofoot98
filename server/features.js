@@ -292,9 +292,10 @@ function aiBuyListed(w) {
       // V21: a player bought a moment ago is not resold at once, and no AI club pays far above what he is worth
       // (a price of twice the value still found a buyer about one round in nine)
       if ((p.noResaleUntil || 0) > w.roundsPlayed) continue;
-      const value = require('./transfers').aiWorth(w, p), ratio = value * 1.15 / p.listPrice;
-      if (p.listPrice > value * 1.15) continue;
-      if (Math.random() > clamp(0.55 * ratio - 0.2, 0, 0.65)) continue;
+      // V22: priced by what he is really worth to them (transfers.aiWorth): never more than 5% over it, and the
+      // closer to that limit the longer it takes (up to 115% was bought two rounds in three)
+      const T = require('./transfers'), value = T.aiWorth(w, p);
+      if (Math.random() >= T.listedChance(value, p.listPrice)) continue;
       const buyers = w.clubs.filter(c => !w.members.some(m => m.clubId === c.id) && c.id !== t.id && p.skill <= caps[c.div] && c.budget >= p.listPrice + 1400 && c.players.length < 25);
       const buyer = buyers[Math.floor(Math.random() * buyers.length)]; if (!buyer) continue;
       const price = p.listPrice;

@@ -59,17 +59,18 @@ function showMenu(pane = menuPane) {
   const html = `<div class="menu-screen">
     <div class="menu-bg" id="menuBg" aria-hidden="true"></div>
     <nav class="menu-side" aria-label="Menu principal">
-      <div class="logo"><span>RetroFoot</span><em>'98</em><small>Gestão de futebol à moda antiga, com o jogo em 3D.</small></div>
+      <h1 class="logo"><span>RetroFoot</span><em>'98</em><small>Pega num clube da 4.ª Divisão, monta a equipa e vê os jogos em 3D.</small></h1>
+      ${ctaHTML(last)}
       <ul class="menu-list">
         ${last ? item('continue', 'Continuar', `${esc(last.name)} · jornada ${last.round + 1}`) : ''}
         ${item('solo', 'Um jogador', S.config.localGuest ? 'Carreira neste PC. Os amigos jogam à vez.' : 'Carreira só tua (com conta).')}
         ${S.config.web ? '' : item('online', 'Online', 'Mundos com amigos, cada um no seu PC.')}
-        ${item('ranking', 'Ranking', 'Os melhores treinadores deste servidor.')}
+        ${item('ranking', 'Ranking', S.config.web ? 'Os treinadores com mais títulos.' : 'Os melhores treinadores deste servidor.')}
         ${item('help', 'Como jogar', 'O essencial em dois minutos.')}
       </ul>
       <div class="menu-foot">
-        ${S.user ? `<span>${S.user.local ? 'A jogar neste PC sem conta' : 'Sessão: <b>' + esc(S.user.name) + '</b>'} · <button class="linkish" data-act="logout">Sair</button></span>` : '<span>Sem sessão iniciada.</span>'}
-        <span>Versão ${esc(S.config.version || '')}${S.config.web ? ' · versão de navegador: as carreiras ficam guardadas neste navegador' : ''} · nomes fictícios, patch editável</span>
+        ${S.user ? `<span>${S.user.local ? 'A jogar neste PC sem conta' : 'Sessão: <b>' + esc(S.user.name) + '</b>'} · <button class="linkish" data-act="logout">Sair</button></span>` : S.config.web || S.config.localGuest ? '' : '<span>Sem sessão iniciada.</span>'}
+        <span>${S.config.web ? 'Grátis, sem conta: as carreiras ficam guardadas neste navegador. ' : ''}Clubes e jogadores com nomes fictícios · versão ${esc(S.config.version || '')}</span>
       </div>
     </nav>
     <section class="menu-pane" id="menuPane">${paneHTML()}</section>
@@ -86,7 +87,20 @@ function paneHTML() {
   if (menuPane === 'online') return onlinePane();
   if (menuPane === 'ranking') { setTimeout(loadRanking, 0); return `<div class="sheet"><h2>Ranking de treinadores</h2><p class="lead">Somam-se todos os mundos deste servidor: títulos × 30, taças × 20, vitórias × 2, conquistas × 5 e reputação ÷ 5.</p><div id="rankBox">A carregar…</div></div>`; }
   if (menuPane === 'help') return helpPane();
-  return '';
+  return homePane();
+}
+// V22: the first thing a visitor sees has to say what the game is and offer one obvious way in
+function ctaHTML(last) {
+  const fresh = `<button class="btn ${last ? '' : 'primary'} big" data-act="menu" data-pane="solo">Novo jogo</button>`;
+  return `<div class="menu-cta">${last ? `<button class="btn primary big" data-act="menu" data-pane="continue"><span>Continuar<small>${esc(last.name)} · jornada ${last.round + 1}</small></span></button>` : ''}${fresh}</div>`;
+}
+function homePane() {
+  const pts = [
+    ['Tu decides', 'O onze, a tática, o treino e as contratações são contigo. Os jogadores fazem o resto em campo.'],
+    ['O jogo vê-se', 'Cada jornada é jogada ao vivo, em 3D ou em 2D. Mudas a tática e fazes substituições a meio.'],
+    ['Uma carreira inteira', '32 clubes, 4 divisões, taças e mercado. Sobe de divisão e recebe convites de clubes maiores.']
+  ];
+  return `<div class="home-pitch"><p class="hp-kicker">Época 1998/99 · gestão de futebol</p><h2>Do fundo da 4.ª Divisão ao título.</h2><ul>${pts.map(([t, d]) => `<li><b>${t}</b><span>${d}</span></li>`).join('')}</ul><p class="hp-foot">Dez minutos por jornada. Um tutorial de cinco passos mostra-te o essencial.</p></div>`;
 }
 function authForm(reason) {
   return `<div class="sheet"><h2>${reason}</h2><p class="lead">Cria uma conta com um nome de treinador. Os teus amigos fazem o mesmo e entram no teu mundo com o código de convite.</p>
@@ -363,7 +377,12 @@ on('world', ({ prev, next }) => {
 document.addEventListener('focusout', () => setTimeout(() => { if (pendingRender && !editing()) { pendingRender = false; renderScreen(true); } }, 50));
 on('conn', () => { const c = document.querySelector('.conn'); if (c) c.className = 'conn ' + S.conn; });
 on('stage', ({ from, to, next }) => {
-  if (to === 'live') { S.screen = 'jogo'; renderShell(); toast(next.live?.cupName ? `${next.live.cupName}: a eliminatória começou!` : `Começou a jornada ${next.round + 1}!`); }
+  if (to === 'live') {
+    S.screen = 'jogo'; renderShell();
+    // V22 (UI-2): the server swapped an injured or suspended starter: say who and why, right away
+    const id = myClub()?.id, m = (next.live?.matches || []).find(x => x.home === id || x.away === id), sw = (m?.swaps?.[m.home === id ? 'home' : 'away'] || []).filter(x => x.inId);
+    toast(sw.length ? sw.map(x => `${x.outName} está ${x.why === 'susp' ? 'castigado' : 'lesionado'}: entra ${x.inName}.`).join(' ') : next.live?.cupName ? `${next.live.cupName}: a eliminatória começou!` : `Começou a jornada ${next.round + 1}!`, sw.length ? 'err' : '');
+  }
   if (from === 'live' && to === 'prepare') {
     S.screen = 'resumo';
     // on one PC the round always starts with the host's turn

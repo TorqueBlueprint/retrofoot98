@@ -1,7 +1,7 @@
 /* Ecrãs da equipa: plantel e onze (quadro tático), tática fina e treino. */
 import { S, esc, num, money, POS, actions, forms, changes, emit, myClub, ext, locked, posChip, valueOf, run, post, toast, modal, closeModal } from '../core.js';
 import { register, panel, head, tabs, empty } from './registry.js';
-import { playerCell } from './club.js';
+import { playerCell, unavailable, availTag, kickoffNotice } from './club.js';
 
 const ORDER = 'GDMA';
 const sortSquad = list => [...list].sort((a, b) => ORDER.indexOf(a.pos) - ORDER.indexOf(b.pos) || b.skill - a.skill);
@@ -16,8 +16,8 @@ function draft() {
 function bestEleven(t, formation) {
   const counts = S.world.formations[formation];
   const ids = [];
-  ['G', 'D', 'M', 'A'].forEach((pos, i) => ids.push(...t.players.filter(p => p.pos === pos && !(p.injury > 0) && !p.loanOut).sort((a, b) => b.skill * (0.85 + 0.15 * (p => (p.fitness ?? 100) / 100)(b)) - a.skill * (0.85 + 0.15 * (a.fitness ?? 100) / 100)).slice(0, counts[i]).map(p => p.id)));
-  // fill gaps with anyone of the position (even injured)
+  ['G', 'D', 'M', 'A'].forEach((pos, i) => ids.push(...t.players.filter(p => p.pos === pos && !unavailable(p)).sort((a, b) => b.skill * (0.85 + 0.15 * (p => (p.fitness ?? 100) / 100)(b)) - a.skill * (0.85 + 0.15 * (a.fitness ?? 100) / 100)).slice(0, counts[i]).map(p => p.id)));
+  // fill gaps with anyone of the position (even injured or suspended)
   ['G', 'D', 'M', 'A'].forEach((pos, i) => { let have = ids.filter(id => t.players.find(p => p.id === id).pos === pos).length; for (const p of t.players.filter(p => p.pos === pos && !ids.includes(p.id))) { if (have >= counts[i]) break; ids.push(p.id); have++; } });
   return ids;
 }
@@ -60,7 +60,7 @@ function squadTable(t, d, pickable) {
   const rows = sortSquad(t.players).map(p => {
     const xi = d.lineup.includes(p.id);
     const cond = p.fitness ?? 100;
-    const state = p.injury > 0 ? `<span class="tag red">lesão ${p.injury}j</span>` : p.loan ? `<span class="tag">emprestado</span>` : p.listPrice ? `<span class="tag amber">à venda</span>` : '';
+    const state = unavailable(p) ? availTag(p) : p.loan ? `<span class="tag">emprestado</span>` : p.listPrice ? `<span class="tag amber">à venda</span>` : '';
     return `<tr class="${pickable ? 'clickable' : ''} ${xi ? 'mine' : ''} ${pickable && d.sel === p.id ? 'sel' : ''}" ${pickable ? `data-act="pick" data-id="${p.id}"` : ''}><td>${xi ? '<b class="amber">11</b>' : ''}</td><td>${playerCell(p, t.captainId === p.id ? ' · capitão' : t.viceId === p.id ? ' · subcapitão' : '')}</td><td>${posChip(p)}</td><td class="num"><b>${p.skill}</b></td><td class="num cond ${cond < 80 ? 'low' : ''}">${cond}%</td><td class="num">${num(valueOf(p))}</td><td class="num">${p.contract ?? '—'}</td><td>${state}</td></tr>`;
   }).join('');
   return `<div class="table-wrap"><table><thead><tr><th></th><th>Jogador</th><th>Pos.</th><th class="num">Força</th><th class="num">Condição</th><th class="num">Valor</th><th class="num">Contrato</th><th></th></tr></thead><tbody>${rows}</tbody></table></div>`;
@@ -71,11 +71,11 @@ register('plantel', {
     const t = myClub(); if (!t) return empty('Escolhe um clube primeiro.');
     const d = draft(), lock = locked(), x = ext();
     const lead = x.leadership || {}, capOpts = sel => t.players.map(p => `<option value="${p.id}" ${sel === p.id ? 'selected' : ''}>${esc(p.name)} · liderança ${lead[p.id] ?? '?'}</option>`).join('');
-    const ph = x.physio || {}, injured = t.players.filter(p => p.injury > 0);
+    const ph = x.physio || {}, injured = t.players.filter(p => p.injury > 0), banned = t.players.filter(p => p.susp > 0);
     return head('Plantel', 'Todos os teus jogadores. O onze titular e a tática escolhem-se no ecrã Tática.', `<button class="btn primary" data-act="go" data-screen="tatica">Escolher o onze</button>`) +
       `<div class="cols wide-left"><div>${panel(`Plantel · ${t.players.length} jogadores`, squadTable(t, d, false), '', true)}</div><div>
         ${panel('Capitães', `<div class="stack"><label class="field"><span>Capitão</span><select id="capSel" ${lock ? 'disabled' : ''}>${capOpts(t.captainId)}</select></label><label class="field"><span>Subcapitão</span><select id="viceSel" ${lock ? 'disabled' : ''}>${capOpts(t.viceId)}</select></label><button class="btn small" data-act="save-captains" ${lock ? 'disabled' : ''}>Guardar capitães</button></div>`)}
-        ${panel('Departamento médico', `<p class="muted">Fisioterapia recupera a condição física de todo o plantel, uma vez por jornada.</p><button class="btn small" data-act="physio" data-kind="team" ${ph.done || lock ? 'disabled' : ''}>${ph.done ? 'Fisioterapia feita' : 'Fisioterapia · ' + money(ph.cost)}</button>${injured.map(p => `<div class="row between" style="margin-top:8px"><span>${esc(p.name)} · ${p.injury} jornada(s)</span><button class="btn small ghost" data-act="physio" data-kind="treat" data-id="${p.id}" ${lock ? 'disabled' : ''}>Tratar · ${money(ph.treat?.[p.id])}</button></div>`).join('')}`)}
+        ${panel('Departamento médico', `<p class="muted">Fisioterapia recupera a condição física de todo o plantel, uma vez por jornada.</p><button class="btn small" data-act="physio" data-kind="team" ${ph.done || lock ? 'disabled' : ''}>${ph.done ? 'Fisioterapia feita' : 'Fisioterapia · ' + money(ph.cost)}</button>${injured.map(p => `<div class="row between" style="margin-top:8px"><span>${esc(p.name)} · ${p.injury} jornada(s)</span><button class="btn small ghost" data-act="physio" data-kind="treat" data-id="${p.id}" ${lock ? 'disabled' : ''}>Tratar · ${money(ph.treat?.[p.id])}</button></div>`).join('')}${banned.map(p => `<div class="row between" style="margin-top:8px"><span>${esc(p.name)} · castigado, falha ${p.susp} jogo(s)</span><span class="tag red">cartão vermelho</span></div>`).join('')}`)}
       </div></div>`;
   }
 });
@@ -375,14 +375,14 @@ function elevenListHTML(t, sq, lock) {
   const spots = boardSpots(t, sq);
   const rows = spots.map(({ p, x, y }) => {
     const cond = p.fitness ?? 100, lvl = cond < 60 ? 'low' : cond < 80 ? 'mid' : '';
-    const same = t.players.filter(q => q.pos === p.pos && !q.loanOut).sort((a, b) => b.skill - a.skill);
-    const opts = same.map(q => `<option value="${q.id}" ${q.id === p.id ? 'selected' : ''}>${esc(q.name)} · ${q.skill}${q.injury > 0 ? ' · lesionado' : ''}${sq.lineup.includes(q.id) && q.id !== p.id ? ' · titular' : ''}</option>`).join('');
-    const tag = p.injury > 0 ? '<span class="tag red">lesão</span>' : '';
+    const same = t.players.filter(q => q.pos === p.pos).sort((a, b) => b.skill - a.skill);
+    const opts = same.map(q => `<option value="${q.id}" ${q.id === p.id ? 'selected' : ''}>${esc(q.name)} · ${q.skill}${q.injury > 0 ? ' · lesionado' : q.susp > 0 ? ' · castigado' : ''}${sq.lineup.includes(q.id) && q.id !== p.id ? ' · titular' : ''}</option>`).join('');
+    const tag = availTag(p, true);
     const role = roleOf(tacDraft().instructions, p, x, y);
     return `<div class="xi-row ${sq.sel === p.id ? 'sel' : ''}"><span class="xi-slot pos-${p.pos}">${slotLabel(p, x, y)}</span><select class="xi-pick" data-change="xi-pick" data-id="${p.id}" aria-label="Jogador para ${slotLabel(p, x, y)}" ${lock ? 'disabled' : ''}>${opts}</select><button class="xi-role" data-act="role-open" data-id="${p.id}" ${lock ? 'disabled' : ''} title="Escolher a função">${role.n} ▾</button>${starsHTML(roleStars(t, p, role, p.pos))}<span class="cbar ${lvl}" title="Condição ${cond}%"><i style="width:${Math.max(0, Math.min(100, cond))}%"></i></span><b class="xi-sk" title="Força">${p.skill}</b>${tag}</div>`;
   }).join('');
-  const bench = sortSquad(t.players.filter(p => !sq.lineup.includes(p.id) && !p.loanOut));
-  const chips = bench.map(p => `<button class="bench-chip ${sq.sel === p.id ? 'sel' : ''}" data-act="pick" data-id="${p.id}" ${lock ? 'disabled' : ''} title="${esc(p.name)} · força ${p.skill} · condição ${p.fitness ?? 100}%">${posChip(p)}<span>${esc(shortNm(p))}</span><b>${p.skill}</b>${p.injury > 0 ? '<i class="inj">+</i>' : ''}</button>`).join('');
+  const bench = sortSquad(t.players.filter(p => !sq.lineup.includes(p.id)));
+  const chips = bench.map(p => `<button class="bench-chip ${sq.sel === p.id ? 'sel' : ''}" data-act="pick" data-id="${p.id}" ${lock ? 'disabled' : ''} title="${esc(p.name)} · força ${p.skill} · condição ${p.fitness ?? 100}%${p.injury > 0 ? ' · lesionado' : p.susp > 0 ? ' · castigado' : ''}">${posChip(p)}<span>${esc(shortNm(p))}</span><b>${p.skill}</b>${p.injury > 0 ? '<i class="inj" aria-label="lesionado">+</i>' : p.susp > 0 ? '<i class="card-r" aria-label="castigado"></i>' : ''}</button>`).join('');
   return `<div class="xi-list">${rows}</div><h4 class="xi-h">Suplentes e restantes <span class="muted">· toca num e depois num titular para trocar</span></h4><div class="bench-chips">${chips}</div>`;
 }
 changes['xi-pick'] = el => {
@@ -405,7 +405,7 @@ function phaseBoardHTML(t, sq, d) {
     const att = { x: clampP(sp.x + ax, 5, 95), y: clampP(sp.y + ay, 5, 90) };
     return { ...sp, def, att, moves: Math.hypot(att.x - def.x, att.y - def.y) > 2 };
   });
-  const dot = (p, pos, ghost) => `<button class="dot ${p.pos} ${ghost ? 'ghost' : ''} ${sq.sel === p.id ? 'sel' : ''} ${(p.fitness ?? 100) < 80 ? 'tired' : ''}" style="left:${pos.x}%;top:${pos.y}%" ${ghost ? 'tabindex="-1" aria-hidden="true"' : `data-act="pick" data-id="${p.id}"`} title="${esc(p.name)} · força ${p.skill}"><i>${p.skill}</i><span>${esc(shortNm(p))}</span></button>`;
+  const dot = (p, pos, ghost) => `<button class="dot ${p.pos} ${ghost ? 'ghost' : ''} ${sq.sel === p.id ? 'sel' : ''} ${(p.fitness ?? 100) < 80 ? 'tired' : ''} ${unavailable(p) ? 'unav' : ''}" style="left:${pos.x}%;top:${pos.y}%" ${ghost ? 'tabindex="-1" aria-hidden="true"' : `data-act="pick" data-id="${p.id}"`} title="${esc(p.name)} · força ${p.skill}${p.injury > 0 ? ' · lesionado' : p.susp > 0 ? ' · castigado' : ''}"><i>${p.skill}</i><span>${esc(shortNm(p))}</span></button>`;
   let lines = '', dots = '';
   if (phase === 'ambos') {
     lines = pts.filter(q => q.moves).map(q => `<line x1="${q.def.x}" y1="${q.def.y}" x2="${q.att.x}" y2="${q.att.y}" marker-end="url(#phHead)"/>`).join('');
@@ -455,9 +455,9 @@ function adviceList(t, sq, d) {
   if ((x.line === 'Subida' || x.trap) && slowCB.length) out.push({ lvl: 'warn', txt: `${slowCB.length > 1 ? 'Os centrais' : 'O central'} ${slowCB.map(q => q.p.name.split(' ').slice(-1)[0]).join(' e ')} ${slowCB.length > 1 ? 'são lentos' : 'é lento'} para jogar com ${x.trap ? 'a armadilha de fora de jogo' : 'a linha subida'}. Uma bola nas costas e o avançado fica isolado.` });
   for (const q of xi) {
     const cond = q.p.fitness ?? 100;
-    if (q.p.injury > 0) out.push({ lvl: 'bad', txt: `${q.p.name} está lesionado e está no onze.` });
+    if (unavailable(q.p)) out.push({ lvl: 'bad', txt: `${q.p.name} está ${q.p.susp > 0 ? 'castigado' : 'lesionado'} e está no onze: não vai poder jogar.` });
     else if (cond < 75) {
-      const alt = t.players.filter(b => !sq.lineup.includes(b.id) && b.pos === q.p.pos && !(b.injury > 0) && (b.fitness ?? 100) >= 90 && b.skill >= q.p.skill - 3).sort((a, b) => b.skill - a.skill)[0];
+      const alt = t.players.filter(b => !sq.lineup.includes(b.id) && b.pos === q.p.pos && !unavailable(b) && (b.fitness ?? 100) >= 90 && b.skill >= q.p.skill - 3).sort((a, b) => b.skill - a.skill)[0];
       out.push({ lvl: 'warn', txt: `${q.p.name} está cansado (${cond}%).${alt ? ` ${alt.name} (força ${alt.skill}) está fresco no banco.` : ''}` });
     }
     const st = roleStars(t, q.p, q.role, q.p.pos);
@@ -569,7 +569,7 @@ register('tatica', {
     }
     return head('Tática', 'O onze, as instruções, as bolas paradas e o plano B, tudo num sítio. Só conta depois de carregar em Guardar.') +
       (lock ? '<div class="notice">Estás pronto para a jornada. Para mudar a equipa, carrega no botão em cima e volta a preparar.</div>' : '') +
-      slotsHTML(t, sq, lock) + bar + metersHTML(tacMeters(t, sq, d)) + (issue ? `<div class="notice red">${esc(issue)}</div>` : '') + adviceHTML(adviceList(t, sq, d)) + tabs('tatica', TAC_TABS, tab) + body;
+      kickoffNotice() + slotsHTML(t, sq, lock) + bar + metersHTML(tacMeters(t, sq, d)) + (issue ? `<div class="notice red">${esc(issue)}</div>` : '') + adviceHTML(adviceList(t, sq, d)) + tabs('tatica', TAC_TABS, tab) + body;
   }
 });
 actions['tac-undo'] = () => { S.drafts.squad = null; S.drafts.tac = null; S.drafts.slot = null; emit('rerender'); toast('Voltaste à tática guardada.'); };
