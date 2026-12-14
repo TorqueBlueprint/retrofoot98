@@ -1,7 +1,7 @@
 /* V21 · Primeiro dia guiado: cinco passos curtos (o que é o jogo, como corre uma jornada, onde está o essencial),
  * que se podem saltar a qualquer momento e rever em "Como jogar". Mais as dicas de uma linha nos ecrãs complexos.
  * Nunca prende o jogador: um clique fora do cartão fecha o tutorial. */
-import { S, esc, actions, changes, emit, myClub, closeModal, toast } from './core.js?v=mxmdgdd8';
+import { S, esc, actions, changes, emit, myClub, closeModal, toast } from './core.js?v=mxn9n7r9';
 
 const KEY = 'rf14-tutorial';
 function load() { try { return JSON.parse(localStorage.getItem(KEY)) || {}; } catch { return {}; } }
@@ -55,6 +55,13 @@ function place() {
   const top = Math.max(0, r.top - pad), bottom = Math.min(vh, r.bottom + pad);
   Object.assign(hole.style, { display: 'block', left: r.left - pad + 'px', top: top + 'px', width: r.width + pad * 2 + 'px', height: bottom - top + 'px' });
   // beside a tall target (the side menu), otherwise under it, otherwise over it
+  // V22: on a phone the card goes to the half of the screen the target is not in, so it never covers what it points at
+  if (vw < 640) {
+    const below = (r.top + r.bottom) / 2 < vh / 2, room = below ? vh - bottom - 16 : top - 16;
+    const py = room >= ch ? (below ? bottom + 10 : top - ch - 10) : below ? vh - ch - 10 : 10;
+    Object.assign(card.style, { left: '12px', top: Math.max(8, py) + 'px', width: cw + 'px', transform: 'none' });
+    return;
+  }
   let x = r.right + 18, y = Math.max(12, r.top);
   if (x + cw > vw - 12) { x = Math.min(Math.max(12, r.left), vw - cw - 12); y = r.bottom + 16; }
   if (y + ch > vh - 12) y = r.top - ch - 16;
