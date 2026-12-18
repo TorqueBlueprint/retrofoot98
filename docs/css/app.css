@@ -19,7 +19,7 @@
   --line-soft: #243c5f;
   --chalk: #f2efe6;
   --muted: #9cb0cb;
-  --dim: #6f85a5;
+  --dim: #8fa3c0;   /* V22: was #6f85a5 (3.2:1 on the lighter panels); now at least 4.5:1 on every background */
   --amber: #ffb400;
   --amber-deep: #d99300;
   --turf: #4fae55;
@@ -168,7 +168,7 @@ tr.clickable { cursor: pointer; }
 .coach-rows .row input { flex: 1; }
 
 /* ---------------------------------------------------------------- game shell */
-.shell { display: grid; grid-template-columns: 236px 1fr; grid-template-rows: auto 1fr; min-height: 100vh; }
+.shell { display: grid; grid-template-columns: 224px 1fr; grid-template-rows: auto 1fr; min-height: 100vh; }
 .topbar { grid-column: 1 / -1; display: flex; align-items: center; gap: 16px; padding: 10px 18px; background: var(--slate); border-bottom: 1px solid var(--line); position: sticky; top: 0; z-index: 20; }
 .topbar .club-id { display: flex; align-items: center; gap: 12px; min-width: 0; }
 .topbar .club-id h1 { font-size: var(--step-2); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
@@ -184,12 +184,22 @@ tr.clickable { cursor: pointer; }
 .continue.waiting, .continue.waiting:hover:not(:disabled), .continue.waiting:active { background: var(--panel-2); color: var(--chalk); border-color: var(--line); }
 .conn { width: 9px; height: 9px; border-radius: 50%; background: var(--dim); flex: none; }
 .conn.live { background: var(--turf); } .conn.poll { background: var(--amber); }
-.sidenav { background: var(--slate); border-right: 1px solid var(--line); padding: 14px 0 20px; overflow-y: auto; position: sticky; top: var(--topbar-h, 61px); height: calc(100vh - var(--topbar-h, 61px)); }
-.sidenav h4 { font-family: var(--head); font-weight: 600; color: var(--dim); font-size: var(--step-0); padding: 12px 18px 4px; }
-.sidenav button { display: flex; width: 100%; align-items: center; gap: 10px; padding: 8px 18px; background: transparent; border: 0; border-left: 3px solid transparent; text-align: left; cursor: pointer; color: var(--muted); font-size: var(--step-0); }
-.sidenav button.on { color: var(--chalk); border-left-color: var(--amber); background: rgba(255, 180, 0, 0.06); font-weight: 600; }
-.sidenav button .badge { margin-left: auto; background: var(--amber); color: #1a1200; font-weight: 700; font-size: 0.72rem; border-radius: 999px; padding: 0 7px; }
-.sidenav .back { margin-top: 18px; border-top: 1px solid var(--line-soft); padding-top: 10px; }
+/* V21: six sections with an icon and a line saying what is inside; the pages of a section are the tabs over the content */
+.sidenav { background: var(--slate); border-right: 1px solid var(--line); padding: 12px 10px 14px; overflow-y: auto; position: sticky; top: var(--topbar-h, 61px); height: calc(100vh - var(--topbar-h, 61px)); display: flex; flex-direction: column; gap: 4px; }
+.sidenav button { display: flex; width: 100%; align-items: center; gap: 12px; min-height: 54px; padding: 8px 12px; background: transparent; border: 0; border-radius: var(--radius); text-align: left; cursor: pointer; color: var(--muted); position: relative; }
+.sidenav svg { width: 24px; height: 24px; flex: none; fill: none; stroke: currentColor; stroke-width: 1.7; stroke-linecap: round; stroke-linejoin: round; }
+.sidenav .nav-txt { min-width: 0; display: grid; }
+.sidenav .nav-txt b { font-family: var(--head); font-weight: 700; font-size: var(--step-1); letter-spacing: 0.02em; line-height: 1.15; color: var(--chalk); }
+.sidenav .nav-txt small { color: var(--dim); font-size: 0.75rem; line-height: 1.25; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.sidenav button.on { background: var(--panel-2); color: var(--amber); box-shadow: inset 3px 0 0 var(--amber); }
+.sidenav button.on .nav-txt small { color: var(--muted); }
+.sidenav button .badge { margin-left: auto; background: var(--amber); color: #1a1200; font-weight: 700; font-size: 0.72rem; border-radius: 999px; padding: 0 7px; flex: none; }
+.sidenav .live-nav { color: #ff8a73; margin-bottom: 6px; border: 1px solid rgba(255, 138, 115, 0.35); }
+.sidenav .live-nav svg { animation: livepulse 1.6s ease-in-out infinite; }
+.sidenav .back { margin-top: auto; border-top: 1px solid var(--line-soft); padding-top: 8px; display: grid; gap: 2px; }
+.sidenav .back button { min-height: 38px; }
+.sidenav .back svg { width: 20px; height: 20px; }
+.sidenav .back .nav-txt b { font-family: var(--body); font-weight: 500; font-size: var(--step-0); letter-spacing: 0; color: var(--muted); }
 .content { padding: 22px 26px 60px; min-width: 0; }
 .page-head { display: flex; align-items: flex-end; justify-content: space-between; gap: 16px; flex-wrap: wrap; margin-bottom: 18px; }
 .page-head p { color: var(--muted); margin: 6px 0 0; max-width: 70ch; }
@@ -528,8 +538,14 @@ table.lp .cards { white-space: nowrap; } table.lp .cards i { margin-right: 3px; 
 @media (hover: hover) and (pointer: fine) {
   .btn:hover:not(:disabled) { border-color: var(--muted); }
   .btn.primary:hover:not(:disabled) { background: #ffc633; }
+  td .btn.primary:hover:not(:disabled) { background: rgba(255, 180, 0, 0.14); }
   tbody tr:hover td { background: rgba(255, 255, 255, 0.025); }
-  .sidenav button:hover { color: var(--chalk); background: rgba(255, 255, 255, 0.03); }
+  .sidenav button:hover:not(.on) { background: rgba(255, 255, 255, 0.04); }
+  .sidenav .back button:hover .nav-txt b { color: var(--chalk); }
+  .subnav button:hover:not(.on) { color: var(--chalk); border-color: var(--line); }
+  .prep button:hover { background: var(--panel-2); }
+  .prep button:hover i { color: var(--amber); transform: translateX(2px); }
+  .hint button:hover { color: var(--chalk); }
   .menu-list button:hover { background: rgba(255, 255, 255, 0.05); border-left-color: var(--amber); }
 }
 .btn { transition: transform 100ms ease-out, background-color 100ms; }
@@ -787,3 +803,155 @@ button.sb-p { font: inherit; color: inherit; border: 1px solid transparent; text
 .pitch-board .slot-ball { position: absolute; transform: translate(-50%, -50%); width: 26px; height: 26px; border-radius: 50%; border: 2px dashed rgba(190, 255, 190, 0.85); background: rgba(80, 200, 120, 0.25); cursor: pointer; padding: 0; z-index: 2; }
 .pitch-board .slot-ball::after { content: '+'; color: #dfffe6; font-weight: 800; font-size: 14px; line-height: 22px; }
 @media (hover: hover) and (pointer: fine) { .pitch-board .slot-ball:hover { background: rgba(80, 200, 120, 0.55); } }
+
+/* ================================================================ V21 · menus, home, first day and polish */
+:root { --sp-1: 4px; --sp-2: 8px; --sp-3: 12px; --sp-4: 16px; --sp-5: 24px; --sp-6: 32px; }
+
+/* section tabs (the same strip the phone already had, now on every size) */
+.mobile-nav[hidden] { display: none; }
+.subnav-title { display: none; }
+@media (min-width: 861px) {
+  .mobile-nav.subnav { display: flex; align-items: center; gap: var(--sp-1); margin: -22px -26px var(--sp-5); padding: var(--sp-2) 26px; background: var(--slate); border-bottom: 1px solid var(--line); position: sticky; top: var(--topbar-h, 61px); z-index: 15; overflow-x: auto; scrollbar-width: none; }
+  .subnav-title { display: block; flex: none; font-family: var(--head); font-weight: 700; font-size: var(--step--1); letter-spacing: 0.12em; text-transform: uppercase; color: var(--dim); padding-right: var(--sp-3); margin-right: var(--sp-2); border-right: 1px solid var(--line); }
+  .subnav button { flex: none; display: inline-flex; align-items: center; gap: 6px; min-height: 36px; padding: 0 14px; background: transparent; border: 1px solid transparent; border-radius: 999px; font-family: var(--head); font-weight: 600; font-size: var(--step-1); letter-spacing: 0.02em; color: var(--muted); cursor: pointer; white-space: nowrap; }
+  .subnav button.on { background: var(--panel-2); border-color: var(--line); color: var(--chalk); box-shadow: inset 0 -2px 0 var(--amber); }
+  .subnav .badge { background: var(--amber); color: #1a1200; border-radius: 999px; font-family: var(--body); font-size: 0.7rem; padding: 0 6px; font-weight: 700; }
+  .subnav .only-phone { display: none; }
+}
+/* between phone and wide desktop the side menu becomes a rail of icons with their names */
+@media (min-width: 861px) and (max-width: 1100px) {
+  .shell { grid-template-columns: 84px 1fr; }
+  .sidenav { padding: 10px 6px; }
+  .sidenav button { flex-direction: column; gap: 3px; padding: 8px 2px; min-height: 58px; text-align: center; }
+  .sidenav .nav-txt small { display: none; }
+  .sidenav .nav-txt b, .sidenav .back .nav-txt b { font-family: var(--body); font-weight: 600; font-size: 0.72rem; letter-spacing: 0; }
+  .sidenav button .badge { position: absolute; top: 4px; right: 12px; }
+}
+
+/* home: the next match first, with the one thing to do */
+.next-match { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: var(--sp-5); align-items: center; padding: var(--sp-5); margin-bottom: var(--sp-4); border: 1px solid var(--turf-deep); border-radius: var(--radius); overflow: hidden;
+  background: linear-gradient(180deg, rgba(12, 23, 41, 0.35), rgba(12, 23, 41, 0.78)), repeating-linear-gradient(90deg, #2c6e36 0 64px, #2a6532 64px 128px); box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.04), 0 8px 22px rgba(0, 0, 0, 0.25); }
+.nm-kicker { font-family: var(--head); font-weight: 700; font-size: var(--step-0); letter-spacing: 0.12em; text-transform: uppercase; color: var(--amber); }
+.nm-teams { display: flex; align-items: center; gap: var(--sp-4); margin-top: var(--sp-3); flex-wrap: wrap; }
+.nm-side { display: flex; align-items: center; gap: var(--sp-3); min-width: 0; }
+.nm-side b { font-family: var(--head); font-weight: 800; font-size: var(--step-2); line-height: 1.05; text-shadow: 0 2px 0 rgba(0, 0, 0, 0.35); }
+.nm-vs { font-family: var(--head); font-weight: 800; font-size: var(--step-1); color: var(--chalk); opacity: 0.6; text-transform: uppercase; }
+.nm-note { margin: var(--sp-3) 0 0; color: #d6e2d2; }
+.nm-cta { display: grid; gap: var(--sp-2); min-width: 250px; }
+.nm-cta .btn.big { font-size: var(--step-2); padding: 12px 20px; min-width: 0; box-shadow: 0 4px 0 var(--amber-deep); }
+.nm-cta .btn.big small { display: block; font-family: var(--body); font-weight: 500; font-size: 0.72rem; opacity: 0.8; }
+.nm-cta .btn.big.waiting { background: var(--panel-2); color: var(--chalk); border-color: var(--line); box-shadow: none; }
+.nm-cta .btn.big:active:not(:disabled) { box-shadow: 0 1px 0 var(--amber-deep); }
+.nm-cta .btn:not(.primary) { background: rgba(12, 23, 41, 0.72); }
+.prep { list-style: none; margin: 0; padding: 0; }
+.prep li + li { border-top: 1px solid var(--line-soft); }
+.prep button { display: grid; grid-template-columns: 24px minmax(0, 1fr) auto; align-items: center; gap: var(--sp-3); width: 100%; min-height: 56px; padding: var(--sp-2) 14px; background: transparent; border: 0; text-align: left; cursor: pointer; }
+.prep li:last-child button { border-radius: 0 0 var(--radius) var(--radius); }
+.prep b { display: block; font-weight: 600; }
+.prep small { display: block; color: var(--muted); font-size: var(--step--1); }
+.prep .st { width: 24px; height: 24px; border-radius: 50%; display: grid; place-items: center; font-family: var(--head); font-weight: 800; font-size: 0.9rem; border: 2px solid var(--line); }
+.prep .ok .st { background: var(--turf-deep); border-color: var(--turf-deep); color: #fff; }
+.prep .warn .st { background: var(--red); border-color: var(--red); color: #fff; }
+.prep .warn small { color: #ffb3a6; }
+.prep i { font-style: normal; font-size: 1.3rem; line-height: 1; color: var(--dim); transition: transform 120ms ease-out; }
+.figures.compact { grid-template-columns: 1fr 1fr; }
+.panel > header .tag { flex: none; }
+.opp-report { margin: 0; padding: 0; background: none; border: 0; }
+
+/* one-line tips */
+.hint { display: flex; align-items: baseline; gap: var(--sp-3); margin: 0 0 var(--sp-4); padding: var(--sp-2) var(--sp-3); border: 1px dashed var(--line); border-radius: var(--radius-s); color: var(--muted); max-width: 110ch; }
+.hint > b { flex: none; font-family: var(--head); font-weight: 700; font-size: var(--step--1); letter-spacing: 0.1em; text-transform: uppercase; color: var(--amber); }
+.hint span b { color: var(--chalk); font-weight: 600; }
+.hint button { margin-left: auto; flex: none; align-self: center; width: 30px; height: 30px; background: none; border: 0; border-radius: var(--radius-s); color: var(--dim); font-size: 1.3rem; line-height: 1; cursor: pointer; }
+html.immersive .hint { display: none; }
+@media (orientation: landscape) and (max-height: 520px) { html:has(#stage):not(.imm-off) .hint { display: none; } }
+
+/* first-day tour and "Como jogar" */
+.tour-card > p { margin: 0 0 var(--sp-3); }
+.tour-top { display: flex; align-items: center; justify-content: space-between; gap: var(--sp-3); margin-bottom: var(--sp-2); }
+.tour-dots { display: flex; gap: 5px; }
+.tour-dots i { width: 18px; height: 4px; border-radius: 2px; background: var(--line); }
+.tour-dots i.past { background: var(--amber-deep); }
+.tour-dots i.on { background: var(--amber); }
+.tour-actions { margin-top: var(--sp-4); }
+.tour-skip { justify-content: flex-end; }
+.tour-week { list-style: none; margin: 0 0 var(--sp-3); padding: 0; display: grid; grid-template-columns: repeat(3, 1fr); gap: var(--sp-2); }
+.tour-week li { background: var(--night); border: 1px solid var(--line-soft); border-top: 3px solid var(--amber); border-radius: var(--radius-s); padding: var(--sp-2) 10px; }
+.tour-week b { display: block; font-family: var(--head); font-size: var(--step-1); }
+.tour-week span { display: block; color: var(--muted); font-size: var(--step--1); line-height: 1.35; }
+.help .lead { color: var(--muted); }
+.help h4 { margin: var(--sp-4) 0 var(--sp-2); font-size: var(--step-1); }
+.help-map { display: grid; grid-template-columns: auto 1fr; gap: 6px var(--sp-4); margin: 0 0 var(--sp-4); }
+.help-map dt { font-family: var(--head); font-weight: 700; color: var(--amber); }
+.help-map dd { margin: 0; color: var(--chalk); }
+
+/* polish: headings and tables; an action repeated on every row is outlined, so the screen keeps a single solid amber button */
+td .btn.primary { background: transparent; color: var(--amber); border-color: var(--amber-deep); }
+.page-head h1 { letter-spacing: 0.015em; }
+.panel > header { min-height: 46px; }
+:where(tbody tr:nth-child(even)) td { background: rgba(255, 255, 255, 0.018); }
+thead th { position: relative; text-transform: uppercase; font-size: var(--step--1); letter-spacing: 0.06em; color: var(--dim); }
+
+/* card 45: the scorer card sits over the radar, never on it; on a phone there is no room for both, so the radar steps aside while the card is up */
+.stage:has(.radar) .scorer-card { left: 12px; bottom: 158px; }
+@media (max-width: 860px) { .stage:has(.radar) .scorer-card { bottom: 113px; } }
+@media (max-width: 700px) {
+  .stage:has(.radar) .scorer-card { left: 2%; bottom: 4%; }
+  .radar { transition: opacity 200ms ease-out; }
+  .stage:has(.scorer-card.in) .radar { opacity: 0; }
+  .hint[data-hint=jogo] { display: none; } /* the phone has no room to spare over the pitch */
+}
+html.immersive .stage:has(.radar) .scorer-card { left: calc(10px + env(safe-area-inset-left, 0px)); bottom: 106px; }
+html.immersive .stage:has(.scorer-card.in) .radar { opacity: 1; }
+@media (orientation: landscape) and (max-height: 520px) { html:has(#stage):not(.imm-off) .stage:has(.radar) .scorer-card { left: calc(10px + env(safe-area-inset-left, 0px)); bottom: 106px; } html:has(#stage):not(.imm-off) .stage:has(.scorer-card.in) .radar { opacity: 1; } }
+
+@media (max-width: 860px) {
+  .next-match { grid-template-columns: minmax(0, 1fr); padding: var(--sp-4); gap: var(--sp-4); }
+  .nm-side b { font-size: var(--step-1); }
+  .nm-cta { min-width: 0; }
+  .tour-week { grid-template-columns: 1fr; }
+  .hint { margin-top: var(--sp-2); }
+}
+@media (max-width: 560px) { .nm-teams { display: grid; gap: var(--sp-2); } .nm-vs { display: none; } }
+
+/* ---------------------------------------------------------------- V22: landing, availability marks, accessibility basics */
+h1.logo { font-size: inherit; }
+.menu-cta { display: flex; flex-wrap: wrap; gap: 10px; margin: -8px 0 26px; }
+.menu-cta .btn.big { min-height: 56px; }
+.menu-cta .btn small { display: block; font-family: var(--body); font-weight: 500; font-size: 0.75rem; opacity: 0.85; }
+.menu-pane > .home-pitch { align-self: flex-end; width: min(520px, 100%); padding: 22px 24px; background: rgba(12, 23, 41, 0.78); border: 1px solid var(--line-soft); border-left: 3px solid var(--amber); border-radius: var(--radius); backdrop-filter: blur(6px); }
+.home-pitch .hp-kicker { font-family: var(--head); font-weight: 700; letter-spacing: 0.14em; text-transform: uppercase; color: var(--amber); font-size: var(--step--1); margin: 0 0 6px; }
+.home-pitch h2 { font-size: var(--step-3); margin-bottom: 14px; text-wrap: balance; }
+.home-pitch ul { list-style: none; margin: 0 0 14px; padding: 0; display: grid; gap: 10px; }
+.home-pitch li { display: grid; gap: 1px; padding-left: 14px; border-left: 2px solid var(--line); }
+.home-pitch li b { font-family: var(--head); font-size: var(--step-1); letter-spacing: 0.01em; }
+.home-pitch li span, .home-pitch .hp-foot { color: var(--muted); }
+.home-pitch .hp-foot { margin: 0; font-size: var(--step--1); }
+.kickoff-note { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; }
+.kickoff-note > div { flex: 1 1 260px; min-width: 0; }
+.kickoff-note p { margin: 0 0 2px; }
+.dot.unav i { background: #f3b5a8; border-color: var(--red); box-shadow: 0 0 0 2px var(--red); }
+.dot.unav span { text-decoration: line-through; }
+.bench-chip .card-r { margin-left: 2px; }
+.tabs { scrollbar-width: none; } .tabs::-webkit-scrollbar { display: none; }
+.tabs button, .seg button, .mobile-nav button, .menu-list button, .xi-role, .slot, .bench-chip { transition: background-color 0.12s, color 0.12s, transform 0.08s; }
+.tabs button:active, .seg button:active, .menu-list button:active, .prep button:active, .mobile-nav button:active, .sidenav button:active, .bench-chip:active, .slot:active { transform: scale(0.97); }
+.boot, .shell { min-height: 100dvh; }
+.sidenav { height: calc(100dvh - var(--topbar-h, 61px)); }
+.dialog { max-height: 92dvh; }
+/* the page must not jump sideways when one tab needs a scrollbar and the next does not */
+html { scrollbar-gutter: stable; }
+@media (max-width: 860px) {
+  .menu-screen { min-height: 100dvh; }
+  .menu-cta { margin: -6px 0 18px; } .menu-cta .btn { flex: 1 1 150px; }
+  .menu-pane > .home-pitch { align-self: flex-start; padding: 16px; }
+  .home-pitch h2 { font-size: var(--step-2); }
+}
+/* touch layouts: nothing you tap is under 40 px */
+@media (pointer: coarse), (max-width: 860px) {
+  .btn.small, .btn.tiny, .mobile-nav button, .seg button, .tabs button, .slot, .xi-role, .bench-chip, .sb-in, .tac-slots button, .hint button { min-height: 40px; }
+  select, input:not([type=checkbox]):not([type=radio]):not([type=range]) { min-height: 42px; }
+  .hint button { width: 40px; height: 40px; } .dialog > header button { min-width: 40px; }
+  .check { min-height: 40px; }
+  .linkish { display: inline-block; padding: 9px 0; min-width: 40px; }
+}

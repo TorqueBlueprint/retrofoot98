@@ -22,7 +22,7 @@
 // Test helpers: window.__rfAnim_att = {} collects counters (see note()); window.__rfAttBaseline = true makes the
 // hooks only measure (the shared defaults play), to compare before/after.
 
-import { ensureClips, awayFromBall, tackleClip, headerClip, touchClip, giveWay, reach, look, turnStep, steadyGait } from './outfield.js?v=mxn9n7r9';
+import { ensureClips, awayFromBall, tackleClip, headerClip, touchClip, giveWay, reach, look, turnStep, steadyGait } from './outfield.js?v=mxtekv6f';
 
 const F = 1;                                   // action field: fraction of the tick
 const actTime = a => a[0] - 1 + (a[F] || 0);

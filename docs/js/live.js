@@ -1,8 +1,8 @@
 /* RetroFoot '98 V14 · jogo ao vivo.
  * O servidor simula; aqui mostra-se o jogo em 3D (ou 2D), o relato sincronizado com a imagem, as estatísticas,
  * os comandos do treinador (tática, substituições, intervalo) e os resultados dos outros jogos. */
-import { S, esc, num, speedSlider, actions, changes, on, emit, myClub, club, clubName, crest, matchKits, shortName, run, post, toast, isLocal, standingsOf, ext, posChip, safeColor } from './core.js?v=mxetmqw8';
-import { register, panel, empty } from './screens/registry.js?v=mxetmqw8';
+import { S, esc, num, speedSlider, actions, changes, on, emit, myClub, club, clubName, crest, matchKits, shortName, run, post, toast, isLocal, standingsOf, ext, posChip, safeColor } from './core.js?v=mxtekv6f';
+import { register, panel, empty } from './screens/registry.js?v=mxtekv6f';
 
 const L = window.__rfLive = { view: null, kind: null, matchId: null, since: 0, timer: null, inflight: false, shownTick: 0, shownClock: 0, shownScore: null, struct: '', evKey: '', pick: null, seen: {}, lastFetch: 0 };
 const ICON = { goal: '⚽', penalty: '⚽', 'penalty-award': '🎯', 'penalty-miss': '✖', card: '🟨', red: '🟥', injury: '✚', sub: '⇄', subwait: '⏳', tactics: '♟', shot: '◎', whistle: '📣', offside: '⚑', play: '·', pass: '·' };
@@ -223,7 +223,7 @@ function playersHTML(m, only) {
       const subBtn = canSub ? `<td class="sub-cell">${onPitch ? `<button type="button" class="btn small ${pickId === p.id ? 'primary' : 'ghost'}" data-act="sb-pick" data-id="${pickId === p.id ? '' : p.id}">${pickId === p.id ? 'Cancelar' : 'Trocar'}</button>` : ''}</td>` : '';
       let subRow = '';
       if (canSub && pickId === p.id) {
-        const bench = t.players.filter(q => !lineup.includes(q.id) && !outs.has(q.id) && !(q.injury > 0) && q.pos === p.pos).sort((a, b) => b.skill - a.skill);
+        const bench = t.players.filter(q => !lineup.includes(q.id) && !outs.has(q.id) && !(q.injury > 0) && !(q.susp > 0) && q.pos === p.pos).sort((a, b) => b.skill - a.skill);
         subRow = `<tr class="sub-row"><td colspan="9"><span class="muted">Entra para o lugar de <b>${esc(p.name)}</b>:</span> ${bench.map(q => `<button type="button" class="sb-in" data-act="sb-sub" data-out="${p.id}" data-in="${q.id}">${posChip(q)}<span>${esc(q.name)}</span><b>${q.skill}</b></button>`).join('') || '<span class="muted">Não há suplentes para esta posição.</span>'}</td></tr>`;
       }
       return `<tr class="${outs.has(p.id) || off.has(p.id) ? 'gone' : ''} ${pickId === p.id ? 'picking' : ''}"><td>${posChip(p)}</td><td class="nm">${esc(p.name)} ${state}</td><td class="num c-force">${p.skill}</td><td class="cond-cell"><span class="cbar ${lvl}"><i style="width:${Math.max(0, Math.min(100, cond))}%"></i></span><b>${cond}%</b></td><td class="num">${goals || ''}</td><td class="num">${shots || ''}</td><td class="cards">${cards}</td><td class="num"><span class="sb-rt ${(rts[p.id] ?? 64) >= 80 ? 'top' : (rts[p.id] ?? 64) >= 70 ? 'good' : (rts[p.id] ?? 64) < 60 ? 'bad' : ''}">${((rts[p.id] ?? 64) / 10).toFixed(1)}</span></td>${subBtn}</tr>${subRow}`;
@@ -232,7 +232,7 @@ function playersHTML(m, only) {
     const pend = mine ? (m.pendingSubs || []).filter(x => x.side === side).map(x => `<div class="sub-pend">⏳ <b>${esc(t.players.find(q => q.id === x.inId)?.name || '')}</b> entra para o lugar de <b>${esc(t.players.find(q => q.id === x.outId)?.name || '')}</b> quando a bola sair.</div>`).join('') : '';
     const subHead = mine ? `<div class="sub-head"><b>Substituições ${nSubs}/3</b> <span class="muted">${canSub ? '· carrega em Trocar (⇄) no jogador que sai' : '· já fizeste as três'}</span></div>${pend}` : `<div class="sub-head muted">Equipa adversária · só para ver</div>`;
     const benchList = t.players.filter(q => !lineup.includes(q.id) && !outs.has(q.id)).sort((a, b) => ({ G: 0, D: 1, M: 2, A: 3 })[a.pos] - ({ G: 0, D: 1, M: 2, A: 3 })[b.pos]);
-    const benchHTML = benchList.length ? `<div class="sub-bench"><span class="muted">Suplentes:</span> ${benchList.map(q => `<span class="bench-mini">${posChip(q)} ${esc(q.name.split(' ').slice(-1)[0])} <b>${q.skill}</b>${q.injury > 0 ? ' <i class="inj">+</i>' : ''}</span>`).join('')}</div>` : '';
+    const benchHTML = benchList.length ? `<div class="sub-bench"><span class="muted">Suplentes:</span> ${benchList.map(q => `<span class="bench-mini">${posChip(q)} ${esc(q.name.split(' ').slice(-1)[0])} <b>${q.skill}</b>${q.injury > 0 ? ' <i class="inj" title="Lesionado">+</i>' : q.susp > 0 ? ' <i class="card-r" title="Castigado: não pode entrar"></i>' : ''}</span>`).join('')}</div>` : '';
     return `<div class="lp-team">${subHead}<div class="table-wrap"><table class="lp"><thead><tr><th>Pos.</th><th>Jogador</th><th class="num c-force" title="Força">Força</th><th>Cansaço</th><th class="num" title="Golos">G</th><th class="num" title="Remates">Rem.</th><th>Cartões</th><th class="num" title="Nota do jogo">Nota</th>${canSub ? '<th></th>' : ''}</tr></thead><tbody>${rows}</tbody></table></div>${benchHTML}</div>`;
   };
   return `<div class="lp-wrap one">${team(only || 'home')}</div><p class="muted" style="padding:6px 14px 12px">A barra mostra a condição física: cheia é fresco, vermelha é muito cansado.</p>`;
@@ -307,7 +307,7 @@ function controlsHTML(m, side) {
   const urgent = playing.find(p => m.phase === 'injury' && m.injured.includes(p.id));
   const tired = [...playing].filter(p => p.pos !== 'G').sort((a, b) => (m.condition?.[a.id] ?? 100) - (m.condition?.[b.id] ?? 100))[0];
   const chosen = L.subOut && playing.some(p => p.id === L.subOut) ? playing.find(p => p.id === L.subOut) : urgent || tired || playing[0];
-  const bench = club_.players.filter(p => !ids.includes(p.id) && !used.has(p.id) && !(p.injury > 0) && p.pos === chosen?.pos);
+  const bench = club_.players.filter(p => !ids.includes(p.id) && !used.has(p.id) && !(p.injury > 0) && !(p.susp > 0) && p.pos === chosen?.pos);
   const canSub = m.substitutions[side] < 3;
   return `${m.phase === 'halftime' ? `<div class="notice"><b>Intervalo.</b> Ajusta a equipa e começa a 2.ª parte (há um limite de tempo).</div><button class="btn primary block" data-act="half-go" ${m.halfReady?.[side] ? 'disabled' : ''}>${m.halfReady?.[side] ? 'À espera do adversário…' : 'Começar a 2.ª parte'}</button><hr style="border:0;border-top:1px solid var(--line-soft);margin:14px 0">` : ''}
     ${m.phase === 'injury' ? `<div class="notice red">${m.pausedSide === side ? '<b>Jogador lesionado.</b> Tens 30 segundos para escolher quem entra (no separador da tua equipa, por baixo do campo). Se não escolheres, entra um da mesma posição, ou outro qualquer se não houver.' : 'O adversário está a receber assistência.'}</div>` : ''}
@@ -337,7 +337,7 @@ async function mount() {
   let made = false;
   if (want === '3d') {
     try {
-      const mod = await import('./stadium3d.js?v=mxetmqw8');
+      const mod = await import('./stadium3d.js?v=mxtekv6f');
       if (seq !== mountSeq || document.getElementById('stage') !== stage) return;
       if (mod.webglAvailable()) {
         // V15: the home club's stadium (its level) and a crowd that fits its size and the division
@@ -506,7 +506,7 @@ function contrastOn(hex) {
   return (r * 299 + g * 587 + b * 114) / 1000 > 150 ? '#111' : '#fff';
 }
 function onFrame(f) {
-  if (L.view?.replaying) { const lab = document.getElementById('ownerLabel'); if (lab) lab.hidden = true; const pm = document.getElementById('pMarks'); if (pm && pm.innerHTML) pm.innerHTML = ''; return; }   // a replay: score, clock, commentary and bar stay where the match is
+  if (L.view?.replaying) { offsideCaption(); const lab = document.getElementById('ownerLabel'); if (lab) lab.hidden = true; const pm = document.getElementById('pMarks'); if (pm && pm.innerHTML) pm.innerHTML = ''; return; }   // a replay: score, clock, commentary and bar stay where the match is
   L.shownClock = f.clock; L.shownTick = f.playhead;
   const m = watched(); if (!m) return;
   const running = m.phase === 'first' || m.phase === 'second' || ((m.phase === 'finished' || m.phase === 'halftime') && !caughtUp(m));
@@ -575,7 +575,37 @@ function showMoment(text, sub = '', goal = false, icon = '') {
   el.innerHTML = `${icon ? `<span class="moment-card">${icon}</span>` : ''}${esc(text)}${sub ? `<small>${esc(sub)}</small>` : ''}`;
   el.className = 'moment'; void el.offsetWidth; el.className = 'moment show' + (goal ? ' goal' : '');
 }
-function onMoment(mo) { if (RES[mo.res] && mo.res !== 'goal') showMoment(RES[mo.res]); }
+function onMoment(mo) { if (mo.res === 'foul') foulCaption(mo); else if (mo.res === 'offside') offsideCalled(mo); else if (RES[mo.res] && mo.res !== 'goal') showMoment(RES[mo.res]); }
+// V21: a foul is named on the pitch ("Falta — X sobre Y"); a card for it is announced a moment later, when it is shown
+function foulCaption(mo) {
+  const mm = String(mo.text || '').match(/Falta de (.+) sobre (.+)\.$/);
+  L.foulAt = performance.now();
+  showMoment(/^Penálti/.test(mo.text || '') ? 'Penálti!' : 'Falta!', mm ? `${mm[1]} sobre ${mm[2]}` : '');
+}
+// V22: an offside is named on the pitch, then (3D, replays on) shown again with the lines drawn, like on television
+const metresFeet = dm => { const n = v => (v < 10 ? v.toFixed(1).replace(/\.0$/, '') : String(Math.round(v))).replace('.', ','); return `${(dm / 10).toFixed(1).replace('.', ',')} m (${n(dm / 10 * 3.281)} ft)`; };
+function offsideCalled(mo) {
+  showMoment('Fora de jogo', (String(mo.text || '').match(/Fora de jogo de (.+)\.$/) || [])[1] || '');
+  clearTimeout(L.offT);
+  if (L.kind !== '3d' || !L.view?.offsideReplay || !replaysOn()) return;
+  const id = L.matchId;
+  L.offT = setTimeout(() => {   // first the flag and the referee's signal, then the replay
+    const v = L.view; if (!v?.offsideReplay || L.matchId !== id || v.replaying || !replaysOn() || performance.now() < (L.rpDue || 0)) return;   // never in the way of a goal replay
+    const p = v.offsideReplay(mo); if (!p) return;
+    const tag = document.getElementById('replayTag'); if (tag) tag.hidden = false;
+    const cap = document.getElementById('caption'); if (cap) cap.hidden = true;
+    L.cap = null; L.offCap = `FORA DE JOGO · ${metresFeet(mo.off.m)}`; L.offCol = '#c8102e';
+    p.then(() => { const t = document.getElementById('replayTag'); if (t) t.hidden = true; const c = document.getElementById('caption'); if (c && L.offCap) { c.hidden = true; c.dataset.html = ''; } L.offCap = null; L.capTick = null; });
+  }, 1300);
+}
+// the verdict and the margin, while the picture is frozen on the pass
+function offsideCaption() {
+  const el = document.getElementById('caption'); if (!el || !L.offCap) return;
+  const on = !!L.view?.replayFrozen;
+  if (on && el.hidden) { el.textContent = L.offCap; el.dataset.html = ''; el.style.setProperty('--cap', L.offCol); el.style.setProperty('--capText', '#fff'); }
+  el.hidden = !on;
+}
+const afterFoul = show => { if (performance.now() - (L.foulAt || -1e9) < 1200) setTimeout(show, 1900); else show(); };
 function onGoal(side) { const m = watched(); if (m) showMoment('Golo!', club(side ? m.away : m.home)?.name, true); }
 // V16: lower-third card with the scorer (kit colour, number, name, assist), a moment after "Golo!"
 const replaysOn = () => localStorage.getItem('rf14-replays') !== '0';
@@ -584,13 +614,15 @@ function scheduleReplay(m, e) {
   clearTimeout(L.rpT);
   if (L.kind !== '3d' || !L.view?.replay || !replaysOn()) return;
   const id = L.matchId;
+  L.rpDue = performance.now() + 6800;
   L.rpT = setTimeout(() => {
     const v = L.view; if (!v?.replay || L.matchId !== id || v.replaying) return;
     const p = v.replay(e.tick - 45, e.tick + 10, 10); if (!p) return;
     const tag = document.getElementById('replayTag'); if (tag) tag.hidden = false;
     const cap = document.getElementById('caption'); if (cap) cap.hidden = true;
     L.cap = null;
-    p.then(() => { const t = document.getElementById('replayTag'); if (t) t.hidden = true; L.capTick = null; });
+    const call = v.replayCall; L.offCap = call ? `EM JOGO · ${call.m ? metresFeet(-call.m) : 'em linha'}` : null; L.offCol = '#15803d';   // V22: tight onside call on the pass
+    p.then(() => { const t = document.getElementById('replayTag'); if (t) t.hidden = true; const c = document.getElementById('caption'); if (c && L.offCap) { c.hidden = true; c.dataset.html = ''; } L.offCap = null; L.capTick = null; });
   }, 6800);
 }
 function showScorer(m, e, vis) {
@@ -629,8 +661,8 @@ function refreshEvents(m) {
     if (e.type === 'goal') { showScorer(m, e, vis); continue; }
     if (e.type === 'sub') { const mm = e.text.match(/sai (.+), entra (.+)\.$/); showMoment('Substituição', mm ? `Sai ${mm[1]} · entra ${mm[2]}` : e.text); }
     else if (e.type === 'injury') { const mm = e.text.match(/Lesão de ([^.]+)\./); showMoment('Jogador lesionado', `${mm ? mm[1] : ''} (${team})`); }
-    else if (e.type === 'red') showMoment('Expulsão!', e.text.replace(/^[^A-Za-zÀ-ú]+/, ''), false, cardIcon(e));
-    else { const mm = e.text.match(/para ([^(.]+)/); showMoment('Cartão amarelo', mm ? `${mm[1].trim()} (${team})` : e.text, false, cardIcon(e)); }
+    else if (e.type === 'red') afterFoul(() => showMoment('Expulsão!', e.text.replace(/^[^A-Za-zÀ-ú]+/, ''), false, cardIcon(e)));
+    else { const mm = e.text.match(/para ([^(.]+)/); afterFoul(() => showMoment('Cartão amarelo', mm ? `${mm[1].trim()} (${team})` : e.text, false, cardIcon(e))); }
   }
 }
 function patch() {
@@ -657,7 +689,7 @@ actions.cam = el => { localStorage.setItem('rf14-cam', el.dataset.cam); L.view?.
 actions['live-view'] = el => { localStorage.setItem('rf14-view', el.dataset.v); destroyView(); emit('rerender'); };
 actions.watch = el => { L.pick = el.dataset.id || null; destroyView(); L.matchId = null; emit('rerender'); };
 actions['tac-panel'] = () => { const p = document.getElementById('tacPanel'); if (p) { p.hidden = !p.hidden; if (!p.hidden) p.innerHTML = tacPanelHTML(); } };
-actions.replays = (el) => { const on = !replaysOn(); localStorage.setItem('rf14-replays', on ? '1' : '0'); const b = el?.closest?.('button') || document.querySelector('[data-act=replays]'); if (b) { b.classList.toggle('on', on); b.textContent = `Repetições ${on ? 'sim' : 'não'}`; } if (!on) { clearTimeout(L.rpT); L.view?.skipReplay?.(); } };
+actions.replays = (el) => { const on = !replaysOn(); localStorage.setItem('rf14-replays', on ? '1' : '0'); const b = el?.closest?.('button') || document.querySelector('[data-act=replays]'); if (b) { b.classList.toggle('on', on); b.textContent = `Repetições ${on ? 'sim' : 'não'}`; } if (!on) { clearTimeout(L.rpT); clearTimeout(L.offT); L.view?.skipReplay?.(); } };
 actions['skip-replay'] = () => { L.view?.skipReplay?.(); };
 actions.radar = () => { const on = localStorage.getItem('rf14-radar') !== '0'; localStorage.setItem('rf14-radar', on ? '0' : '1'); const cv = document.getElementById('radar'); if (cv) cv.remove(); else { const c = document.createElement('canvas'); c.className = 'radar'; c.id = 'radar'; c.width = 210; c.height = 136; document.getElementById('stage')?.appendChild(c); } };
 // tactics: every change is sent at once (debounced) and both panels show the same choice

@@ -18,7 +18,7 @@
 //  - frustration after a shot of his goes wide/over or is saved.
 // Switch off with window.__midOff = true (for before/after measurements). Measurements: window.__rfAnim_mid = {}.
 
-import { ensureClips, awayFromBall, tackleClip, headerClip, touchClip, planned, giveWay, reach, look, turnStep } from './outfield.js?v=mxn9n7r9';
+import { ensureClips, awayFromBall, tackleClip, headerClip, touchClip, planned, giveWay, reach, look, turnStep } from './outfield.js?v=mxtekv6f';
 
 const KICK_KINDS = new Set(['pass', 'long', 'through', 'cross', 'clear', 'throw', 'shot', 'header', 'volley', 'pen']);
 // contact moments of the extra clips used here (measured on the clips: knee/foot highest, foot fastest)

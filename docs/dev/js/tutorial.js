@@ -1,7 +1,7 @@
 /* V21 · Primeiro dia guiado: cinco passos curtos (o que é o jogo, como corre uma jornada, onde está o essencial),
  * que se podem saltar a qualquer momento e rever em "Como jogar". Mais as dicas de uma linha nos ecrãs complexos.
  * Nunca prende o jogador: um clique fora do cartão fecha o tutorial. */
-import { S, esc, actions, changes, emit, myClub, closeModal, toast } from './core.js?v=mxn9n7r9';
+import { S, esc, actions, changes, emit, myClub, closeModal, toast } from './core.js?v=mxtekv6f';
 
 const KEY = 'rf14-tutorial';
 function load() { try { return JSON.parse(localStorage.getItem(KEY)) || {}; } catch { return {}; } }

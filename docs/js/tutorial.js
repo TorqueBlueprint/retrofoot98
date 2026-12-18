@@ -1,181 +1,161 @@
-/* Tutorial guiado: mostra, ecrã a ecrã, tudo o que o treinador pode fazer.
- * Está dividido em partes; pode saltar-se por completo, por partes antes de começar ou a meio. */
-import { S, esc, actions } from './core.js?v=mxetmqw8';
+/* V21 · Primeiro dia guiado: cinco passos curtos (o que é o jogo, como corre uma jornada, onde está o essencial),
+ * que se podem saltar a qualquer momento e rever em "Como jogar". Mais as dicas de uma linha nos ecrãs complexos.
+ * Nunca prende o jogador: um clique fora do cartão fecha o tutorial. */
+import { S, esc, actions, changes, emit, myClub, closeModal, toast } from './core.js?v=mxtekv6f';
 
 const KEY = 'rf14-tutorial';
-const nav = k => `.sidenav [data-screen="${k}"], .mobile-nav [data-screen="${k}"]`;
+function load() { try { return JSON.parse(localStorage.getItem(KEY)) || {}; } catch { return {}; } }
+function save(st) { try { localStorage.setItem(KEY, JSON.stringify(st)); } catch { /* no storage: the tour just shows again */ } }
+// saves from before V21 ({ asked, parts, done: [] }) count as finished: those players already know the game
+const finished = st => !!st.done || !!st.asked;
 
-export const PARTS = [
-  { key: 'base', title: 'O essencial', steps: [
-    { screen: 'inicio', target: '.club-id', title: 'O teu clube', text: 'Aqui em cima tens sempre o clube, a divisão, a época e a jornada em que vais.' },
-    { screen: 'inicio', target: '.balance', title: 'O saldo', text: 'O dinheiro do clube. Os salários saem a cada jornada; as receitas vêm da bilheteira, dos patrocínios e das vendas. Com saldo negativo a direção fica nervosa.' },
-    { screen: 'inicio', target: '.continue', title: 'Continuar', text: 'Quando a equipa estiver pronta, carrega aqui para jogar a jornada. Com amigos no mesmo PC, este botão passa a vez ao seguinte.' },
-    { screen: 'inicio', target: '.sidenav', title: 'O menu', text: 'Todos os ecrãs do jogo estão aqui, por grupos: o clube, a equipa, o mercado, as competições e o mundo. Vamos ver cada um.' },
-    { screen: 'inicio', target: '#screen', title: 'Início', text: 'O resumo da semana: o próximo jogo, a posição na tabela, as propostas que tens por responder e as últimas notícias.' }
-  ] },
-  { key: 'clube', title: 'O clube', steps: [
-    { screen: 'carreira', target: nav('carreira'), title: 'Carreira', text: 'A tua reputação de treinador. As vitórias fazem-na subir e trazem convites de clubes maiores; as derrotas fazem-na descer. No modo Carreira, se cair demasiado, és despedido.' },
-    { screen: 'financas', target: nav('financas'), title: 'Finanças', text: 'Receitas, despesas e o extrato jornada a jornada. Aqui mexes no preço dos bilhetes, aumentas o estádio e escolhes patrocinadores.' },
-    { screen: 'staff', target: nav('staff'), title: 'Staff', text: 'Contrata treinador adjunto, médico, preparador físico e outros. Cada nível ajuda a equipa, mas custa um salário por jornada.' },
-    { screen: 'formacao', target: nav('formacao'), title: 'Formação e olheiros', text: 'A escola de formação dá-te jovens no início de cada época. Os olheiros fazem relatórios sobre jogadores de outros clubes, para saberes quanto valem antes de comprar.' }
-  ] },
-  { key: 'equipa', title: 'A equipa', steps: [
-    { screen: 'plantel', target: nav('plantel'), title: 'Plantel', text: 'Todos os teus jogadores, com força, condição física, valor e contrato. Também escolhes o capitão e tratas os lesionados.' },
-    { screen: 'tatica', target: nav('tatica'), title: 'Tática', text: 'Tudo num só ecrã: o onze, a formação, a mentalidade e a intensidade em cima; depois os separadores Onze, Instruções, Bolas paradas e Plano B. Carrega em Guardar no fim.' },
-    { screen: 'treino', target: nav('treino'), title: 'Treino', text: 'Define o que a equipa treina entre jornadas. Treino forte melhora os jogadores, mas cansa e aumenta o risco de lesões.' }
-  ] },
-  { key: 'mercado', title: 'O mercado', steps: [
-    { screen: 'mercado', target: nav('mercado'), title: 'Procurar jogadores', text: 'Pesquisa jogadores de todos os clubes por posição, idade, força e preço, e faz propostas. Os clubes pedem caro pelos titulares.' },
-    { screen: 'negociacoes', target: nav('negociacoes'), title: 'Negociações', text: 'As propostas em curso, feitas por ti e para ti. Podes aceitar, recusar ou fazer uma contraproposta. Se esticares demasiado a corda, o outro clube perde a paciência.' },
-    { screen: 'livres', target: nav('livres'), title: 'Agentes livres', text: 'Jogadores sem clube. Não custam transferência, só o salário que pedem.' },
-    { screen: 'leiloes', target: nav('leiloes'), title: 'Leilões e cláusulas', text: 'Licita por jogadores em leilão ou paga a cláusula de rescisão para levar um jogador sem negociar.' },
-    { screen: 'vender', target: nav('vender'), title: 'Vender jogadores', text: 'Põe jogadores à venda, por empréstimo ou em leilão. Os clubes da IA fazem propostas. Atenção às janelas de transferências: fora delas o mercado fecha.' }
-  ] },
-  { key: 'comps', title: 'As competições', steps: [
-    { screen: 'classificacao', target: nav('classificacao'), title: 'Classificações', text: 'As tabelas das quatro divisões. Os primeiros sobem e os últimos descem no fim da época.' },
-    { screen: 'jornada', target: nav('jornada'), title: 'Jornada e resultados', text: 'O calendário, os resultados de cada jornada e as estatísticas dos jogos.' },
-    { screen: 'tacas', target: nav('tacas'), title: 'Taças', text: 'As taças a eliminar. Um empate decide-se nos penáltis.' },
-    { screen: 'honra', target: nav('honra'), title: 'Quadro de honra', text: 'Os campeões de cada época, os teus troféus e as conquistas que vais desbloqueando.' }
-  ] },
-  { key: 'mundo', title: 'O mundo', steps: [
-    { screen: 'noticias', target: nav('noticias'), title: 'Notícias', text: 'Tudo o que acontece: transferências, despedimentos, lesões, recordes.' },
-    { screen: 'opcoes', target: nav('opcoes'), title: 'Opções', text: 'A velocidade dos jogos, 3D ou 2D, as janelas de transferências e os amigos que jogam neste PC. Também podes repetir este tutorial aqui.' },
-    { screen: 'inicio', target: '.continue', title: 'Pronto!', text: 'Já conheces o essencial. Quando quiseres, carrega em Continuar para jogar a primeira jornada. No primeiro jogo ao vivo mostro-te os comandos do estádio.' }
-  ] },
-  { key: 'live', title: 'O jogo ao vivo', live: true, steps: [
-    { target: '.stage', title: 'O estádio', text: 'O teu jogo em 3D. Os outros resultados da jornada aparecem por baixo, ao vivo.' },
-    { target: '.speed', title: 'Velocidade', text: 'Arrasta para acelerar ou abrandar o jogo, a qualquer momento.' },
-    { target: '#camSeg', title: 'Câmaras', text: 'TV, Alto, Baliza e Perto. Os remates e as defesas aparecem em câmara lenta.' },
-    { target: '[data-act="radar"]', title: 'Radar', text: 'Mostra ou esconde o radar com a posição de todos os jogadores.' },
-    { target: '.tac-toggle', title: 'Tática rápida', text: 'Muda a tática sem sair do estádio: mais ataque, mais defesa ou pressão alta.' },
-    { target: '#controls', title: 'Banco do treinador', text: 'Os ajustes táticos ao pormenor e as substituições: até três por jogo. Ao intervalo tens mais tempo para mexer na equipa.' }
-  ] }
+const WEEK = `<ol class="tour-week"><li><b>1 · Preparar</b><span>Escolhes o onze, a tática e o treino. Podes ir ao mercado.</span></li><li><b>2 · Jogar</b><span>Vês o jogo ao vivo e mexes na equipa a meio.</span></li><li><b>3 · Resultados</b><span>A tabela mexe, o dinheiro entra e sai. E volta ao início.</span></li></ol>`;
+const STEPS = [
+  { title: () => `Bem-vindo ao ${myClub()?.name || 'clube'}`, html: () => `<p>És o treinador. Tu decides quem joga, como joga e quem se compra; os jogadores fazem o resto em campo.</p><p>O objetivo: ganhar jogos, subir de divisão e fazer nome${S.world?.mode === 'career' ? ' — com maus resultados a direção despede-te' : ''}.</p>` },
+  { title: () => 'Como corre uma jornada', html: () => `<p>O jogo anda jornada a jornada, sempre nestes três tempos:</p>${WEEK}` },
+  { target: '.next-match, .prep-panel', title: () => 'Começa sempre pelo Início', html: () => '<p>Aqui está o próximo jogo e, por baixo, a lista do que convém ver antes: o onze, a tática, as lesões, o treino e o mercado. Cada linha leva-te ao sítio certo.</p>' },
+  { target: '.sidenav, .tabbar', title: () => 'O menu tem seis secções', html: () => '<p><b>Equipa</b> é onde vais mais vezes (onze, tática, treino). <b>Mercado</b> para comprar e vender, <b>Clube</b> para o dinheiro e o staff, <b>Competições</b> para as tabelas. Dentro de cada secção, as páginas estão em separadores no topo.</p>' },
+  { target: '.topbar .continue', title: () => 'Pronto? Joga a jornada', html: () => '<p>Este botão está sempre aqui em cima. Carrega nele quando a equipa estiver pronta.</p><p class="muted">Podes rever isto quando quiseres em <b>Como jogar</b>, no menu.</p>' }
 ];
 
-function load() { try { return JSON.parse(localStorage.getItem(KEY)) || null; } catch { return null; } }
-function save(st) { try { localStorage.setItem(KEY, JSON.stringify(st)); } catch { /* sem armazenamento */ } }
-const state = () => load() || { asked: false, parts: [], done: [] };
-
-let run = null; // { part, step }
+let run = null; // { step }
 let box = null;
+const visible = el => el.getClientRects().length > 0; // offsetParent is null for fixed bars, so ask for boxes instead
+const targetOf = step => step.target && [...document.querySelectorAll(step.target)].find(visible);
 
-function partsToRun(live) {
-  const st = state();
-  return PARTS.filter(p => !!p.live === live && st.parts.includes(p.key) && !st.done.includes(p.key));
-}
-function markDone(key) { const st = state(); if (!st.done.includes(key)) st.done.push(key); save(st); }
-
-// ---------------------------------------------------------------- drawing
 function ensureBox() {
   if (box && document.body.contains(box)) return box;
   box = document.createElement('div');
   box.className = 'tour';
-  box.innerHTML = '<div class="tour-hole"></div><div class="tour-card" role="dialog" aria-live="polite"></div>';
+  box.innerHTML = '<div class="tour-hole"></div><div class="tour-card" role="dialog" aria-live="polite" aria-label="Tutorial"></div>';
   document.body.appendChild(box);
   return box;
 }
-function close() { run = null; box?.remove(); box = null; window.removeEventListener('resize', place); window.removeEventListener('scroll', place, true); }
+function close() {
+  run = null; box?.remove(); box = null;
+  window.removeEventListener('resize', place); window.removeEventListener('scroll', place, true);
+}
+function finish(skipped) {
+  save({ ...load(), done: true, step: 0 });
+  close();
+  if (skipped) toast('Tutorial fechado. Está sempre em "Como jogar", no menu.');
+}
 
 function place() {
   if (!run || !box) return;
-  const step = PARTS[run.part].steps[run.step];
   const hole = box.querySelector('.tour-hole'), card = box.querySelector('.tour-card');
-  const el = step.target && [...document.querySelectorAll(step.target)].find(e => e.offsetParent !== null);
-  const vw = innerWidth, vh = innerHeight;
-  if (el) {
-    const r = el.getBoundingClientRect(), pad = 6;
-    Object.assign(hole.style, { display: 'block', left: r.left - pad + 'px', top: r.top - pad + 'px', width: r.width + pad * 2 + 'px', height: Math.min(r.height + pad * 2, vh) + 'px' });
-    const cw = Math.min(360, vw - 24), ch = card.offsetHeight || 200;
-    let x = r.right + 16, y = r.top;
-    if (x + cw > vw - 12) { x = Math.min(Math.max(12, r.left), vw - cw - 12); y = r.bottom + 14; }
-    if (y + ch > vh - 12) y = Math.max(12, r.top - ch - 14);
-    if (y < 12) y = 12;
-    Object.assign(card.style, { left: x + 'px', top: y + 'px', width: cw + 'px', transform: 'none' });
-  } else {
+  const el = targetOf(STEPS[run.step]);
+  const vw = innerWidth, vh = innerHeight, cw = Math.min(400, vw - 24);
+  if (!el) {
     hole.style.display = 'none';
-    Object.assign(card.style, { left: '50%', top: '50%', width: Math.min(380, vw - 24) + 'px', transform: 'translate(-50%,-50%)' });
+    Object.assign(card.style, { left: '50%', top: '50%', width: cw + 'px', transform: 'translate(-50%,-50%)' });
+    return;
   }
+  const r = el.getBoundingClientRect(), pad = 6, ch = card.offsetHeight || 220;
+  const top = Math.max(0, r.top - pad), bottom = Math.min(vh, r.bottom + pad);
+  Object.assign(hole.style, { display: 'block', left: r.left - pad + 'px', top: top + 'px', width: r.width + pad * 2 + 'px', height: bottom - top + 'px' });
+  // beside a tall target (the side menu), otherwise under it, otherwise over it
+  // V22: on a phone the card goes to the half of the screen the target is not in, so it never covers what it points at
+  if (vw < 640) {
+    const below = (r.top + r.bottom) / 2 < vh / 2, room = below ? vh - bottom - 16 : top - 16;
+    const py = room >= ch ? (below ? bottom + 10 : top - ch - 10) : below ? vh - ch - 10 : 10;
+    Object.assign(card.style, { left: '12px', top: Math.max(8, py) + 'px', width: cw + 'px', transform: 'none' });
+    return;
+  }
+  let x = r.right + 18, y = Math.max(12, r.top);
+  if (x + cw > vw - 12) { x = Math.min(Math.max(12, r.left), vw - cw - 12); y = r.bottom + 16; }
+  if (y + ch > vh - 12) y = r.top - ch - 16;
+  if (y < 12) y = Math.max(12, vh - ch - 12);
+  Object.assign(card.style, { left: x + 'px', top: y + 'px', width: cw + 'px', transform: 'none' });
 }
 
-function show(dir = 1) {
-  const part = PARTS[run.part];
-  // no jogo ao vivo alguns comandos só existem no 3D: salta os que não estão no ecrã
-  while (part.live && part.steps[run.step]?.target && !document.querySelector(part.steps[run.step].target)) {
-    run.step += dir;
-    if (run.step < 0) { run.step = 0; dir = 1; }
-    if (run.step >= part.steps.length) { markDone(part.key); return nextPart(true); }
-  }
-  const step = part.steps[run.step];
-  if (step.screen && S.screen !== step.screen && S.world) actions.go?.({ dataset: { screen: step.screen } });
-  const queue = partsToRun(!!part.live), pos = queue.findIndex(p => p.key === part.key);
-  const b = ensureBox(), card = b.querySelector('.tour-card');
-  const last = run.step === part.steps.length - 1;
-  card.innerHTML = `<small class="tour-where">${esc(part.title)} · ${run.step + 1} de ${part.steps.length}${queue.length > 1 ? ` · parte ${pos + 1} de ${queue.length}` : ''}</small>
-    <h3>${esc(step.title)}</h3><p>${esc(step.text)}</p>
+function show() {
+  const step = STEPS[run.step], n = STEPS.length, first = run.step === 0, last = run.step === n - 1;
+  save({ ...load(), step: run.step });
+  if (S.world && S.screen !== 'inicio' && myClub()) actions.go?.({ dataset: { screen: 'inicio' } });
+  const card = ensureBox().querySelector('.tour-card');
+  card.innerHTML = `<div class="tour-top"><span class="tour-dots" aria-hidden="true">${STEPS.map((_, i) => `<i class="${i === run.step ? 'on' : i < run.step ? 'past' : ''}"></i>`).join('')}</span><small class="tour-where">Passo ${run.step + 1} de ${n}</small></div>
+    <h3>${esc(step.title())}</h3>${step.html()}
     <div class="tour-actions">
-      <button class="btn small ghost" data-tour="prev" ${run.step === 0 ? 'disabled' : ''}>Anterior</button>
-      <button class="btn small primary" data-tour="next">${last ? (queue.length > pos + 1 ? 'Próxima parte' : 'Terminar') : 'Seguinte'}</button>
+      ${first ? '<button class="btn small ghost" data-tour="skip-all">Saltar tutorial</button>' : '<button class="btn small ghost" data-tour="prev">Anterior</button>'}
+      <button class="btn small primary" data-tour="next">${last ? 'Vamos a isso' : first ? 'Mostra-me' : 'Seguinte'}</button>
     </div>
-    <div class="tour-skip">${!last ? '<button class="linkish" data-tour="skip-part">Saltar esta parte</button>' : ''}<button class="linkish" data-tour="skip-all">Sair do tutorial</button></div>`;
-  requestAnimationFrame(() => { const el = step.target && document.querySelector(step.target); el?.scrollIntoView?.({ block: 'nearest' }); place(); });
+    ${first || last ? '' : '<div class="tour-skip"><button class="linkish" data-tour="skip-all">Sair do tutorial</button></div>'}`;
+  place();
+  requestAnimationFrame(() => { targetOf(step)?.scrollIntoView?.({ block: 'nearest' }); place(); });
   card.querySelector('[data-tour="next"]').focus({ preventScroll: true });
 }
-
-function nextPart(live) {
-  const q = partsToRun(live);
-  if (!q.length) return close();
-  run = { part: PARTS.indexOf(q[0]), step: 0 };
-  show();
-}
-function start(live) {
+function start(step = 0) {
+  run = { step: Math.max(0, Math.min(STEPS.length - 1, step)) };
   window.addEventListener('resize', place);
   window.addEventListener('scroll', place, true);
-  nextPart(live);
+  show();
 }
 
 document.addEventListener('click', ev => {
-  const b = ev.target.closest('[data-tour]'); if (!b || !run) return;
-  const part = PARTS[run.part], live = !!part.live;
+  if (!run) return;
+  const b = ev.target.closest('[data-tour]');
+  // a click anywhere else means the player wants to get on with the game
+  if (!b) { if (!ev.target.closest('.tour-card')) finish(false); return; }
   const a = b.dataset.tour;
-  if (a === 'prev' && run.step > 0) { run.step--; show(-1); }
-  else if (a === 'next') { if (run.step < part.steps.length - 1) { run.step++; show(); } else { markDone(part.key); nextPart(live); } }
-  else if (a === 'skip-part') { markDone(part.key); nextPart(live); }
-  else if (a === 'skip-all') { const st = state(); st.done = PARTS.map(p => p.key); save(st); close(); }
-});
+  if (a === 'prev' && run.step > 0) { run.step--; show(); }
+  else if (a === 'next') { if (run.step < STEPS.length - 1) { run.step++; show(); } else finish(false); }
+  else if (a === 'skip-all') finish(true);
+}, true);
 document.addEventListener('keydown', ev => {
   if (!run) return;
-  if (ev.key === 'Escape') box?.querySelector('[data-tour="skip-all"]')?.click();
+  if (ev.key === 'Escape') finish(true);
   else if (ev.key === 'ArrowRight') box?.querySelector('[data-tour="next"]')?.click();
   else if (ev.key === 'ArrowLeft') box?.querySelector('[data-tour="prev"]')?.click();
 });
 
-// ---------------------------------------------------------------- the first question: all, some parts or none
-function ask() {
-  const b = ensureBox(), card = b.querySelector('.tour-card');
-  b.querySelector('.tour-hole').style.display = 'none';
-  card.innerHTML = `<h3>Queres um tutorial?</h3><p>Mostro-te tudo o que podes fazer no jogo, ecrã a ecrã. Escolhe as partes que queres ver. Podes saltar qualquer parte a meio.</p>
-    <div class="tour-parts">${PARTS.map(p => `<label class="check"><input type="checkbox" value="${p.key}" checked> ${esc(p.title)}${p.live ? ' <small class="muted">(no primeiro jogo)</small>' : ''}</label>`).join('')}</div>
-    <div class="tour-actions"><button class="btn small ghost" data-ask="no">Saltar tutorial</button><button class="btn small primary" data-ask="yes">Começar</button></div>`;
-  Object.assign(card.style, { left: '50%', top: '50%', width: Math.min(400, innerWidth - 24) + 'px', transform: 'translate(-50%,-50%)' });
-  card.querySelector('[data-ask="yes"]').focus();
-  card.onclick = ev => {
-    const a = ev.target.closest('[data-ask]')?.dataset.ask; if (!a) return;
-    const parts = a === 'yes' ? [...card.querySelectorAll('input:checked')].map(i => i.value) : [];
-    card.onclick = null;
-    save({ asked: true, parts, done: [] });
-    box.remove(); box = null;
-    if (parts.length) start(false);
-  };
+/** Called after every screen is drawn: the first time a coach reaches the home screen the tour opens (or picks up where it stopped). */
+export function tutorialCheck() {
+  if (run || !S.world || S.screen !== 'inicio' || S.world.stage === 'live' || !myClub()) return;
+  const st = load();
+  if (finished(st)) return;
+  setTimeout(() => { if (!run && S.screen === 'inicio' && document.querySelector('.shell') && !finished(load())) start(load().step || 0); }, 400);
+}
+actions['tutorial-restart'] = () => {
+  closeModal(); close();
+  save({ ...load(), done: false, asked: false, step: 0 });
+  if (S.screen !== 'inicio') actions.go({ dataset: { screen: 'inicio' } });
+  setTimeout(() => { if (!run) start(0); }, 300);
+};
+
+// ---------------------------------------------------------------- "Como jogar" (side menu)
+export function helpHTML() {
+  return `<div class="help"><p class="lead">És o treinador: preparas a equipa, vês o jogo e geres o clube, jornada a jornada.</p>${WEEK}
+    <h4>Onde está cada coisa</h4>
+    <dl class="help-map"><dt>Início</dt><dd>O próximo jogo e a lista do que falta ver antes de jogar.</dd>
+      <dt>Equipa</dt><dd>O onze e a tática, o plantel (lesões, contratos) e o treino.</dd>
+      <dt>Mercado</dt><dd>Procurar jogadores, negociar, agentes livres, leilões e vendas.</dd>
+      <dt>Clube</dt><dd>Finanças e estádio, staff, formação e olheiros, e a tua carreira.</dd>
+      <dt>Competições</dt><dd>Classificações, resultados, taças e o quadro de honra.</dd>
+      <dt>Mundo</dt><dd>Notícias, conversa e as opções (3D ou 2D, velocidade, amigos neste PC).</dd></dl>
+    <p class="muted">O botão âmbar <b>Continuar</b>, em cima à direita, joga a jornada. O dinheiro é em contos (a moeda de 1998).</p>
+    <div class="row end"><button class="btn ghost" data-act="hints-reset">Voltar a mostrar as dicas</button><button class="btn primary" data-act="tutorial-restart">Rever o tutorial</button></div></div>`;
 }
 
-/** Chamado depois de cada ecrã ser desenhado. */
-export function tutorialCheck() {
-  if (run || !S.world) return;
-  if (box && document.body.contains(box)) return; // a pergunta está aberta
-  const mine = S.world.members?.some(m => m.clubId && (m.userId === S.user?.id || m.owner === S.user?.id));
-  if (!mine) return;
-  const st = state();
-  if (!st.asked) { if (S.screen === 'inicio') setTimeout(() => { if (!run && !box) ask(); }, 400); return; }
-  if (S.screen === 'jogo' && partsToRun(true).length) setTimeout(() => { if (!run && S.screen === 'jogo' && document.querySelector('.stage')) start(true); }, 1500);
+// ---------------------------------------------------------------- one-line tips on the complex screens
+const HINTS = {
+  tatica: 'Sem tempo? <b>Melhor onze</b> escolhe os titulares por ti. Para trocar dois jogadores, toca num e depois no outro. Nada conta enquanto não carregares em <b>Guardar</b>.',
+  plantel: 'Toca no nome de um jogador para ver a ficha completa. A condição física baixa com os jogos e os treinos fortes; um jogador cansado rende menos.',
+  treino: 'Há um treino por jornada. Intensidade alta dá mais evolução, mas a equipa chega mais cansada ao jogo.',
+  mercado: 'Os valores são estimativas dos olheiros. Abre um jogador para lhe fazer uma proposta; a resposta do clube aparece em <b>Negociações</b>.',
+  negociacoes: 'Cada proposta pode ser aceite, recusada ou devolvida com outro valor. Quem estica demasiado a corda fica sem negócio.',
+  financas: 'Os salários saem todas as jornadas e a bilheteira só entra nos jogos em casa. Com saldo negativo pagas juros e a direção perde a paciência.',
+  jogo: 'Por baixo do campo mudas a velocidade e a câmara. <b>Tática</b>, sobre o relvado, mexe na equipa a meio do jogo; as substituições estão no separador da tua equipa.'
+};
+const HKEY = 'rf14-hints';
+function hintState() { try { return JSON.parse(localStorage.getItem(HKEY)) || {}; } catch { return {}; } }
+/** The tip of a screen, or '' when it has none, was closed, or tips are switched off. Text is ours (no world data), so it goes in as HTML. */
+export function hintHTML(screen) {
+  const st = hintState();
+  if (!HINTS[screen] || st.off || st[screen]) return '';
+  return `<p class="hint" data-hint="${screen}"><b>Dica</b><span>${HINTS[screen]}</span><button data-act="hint-x" data-hint="${screen}" aria-label="Esconder esta dica" title="Esconder esta dica">×</button></p>`;
 }
-actions['tutorial-restart'] = () => { localStorage.removeItem(KEY); close(); actions.go({ dataset: { screen: 'inicio' } }); };
+export const hintsOn = () => !hintState().off;
+actions['hint-x'] = el => { const st = hintState(); st[el.dataset.hint] = 1; try { localStorage.setItem(HKEY, JSON.stringify(st)); } catch { /* ignore */ } el.closest('.hint')?.remove(); };
+actions['hints-reset'] = () => { try { localStorage.removeItem(HKEY); } catch { /* ignore */ } closeModal(); emit('rerender'); toast('As dicas voltam a aparecer nos ecrãs.'); };
+changes.hints = el => { const st = hintState(); if (el.checked) delete st.off; else st.off = 1; try { localStorage.setItem(HKEY, JSON.stringify(st)); } catch { /* ignore */ } };

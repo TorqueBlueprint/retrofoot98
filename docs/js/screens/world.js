@@ -1,6 +1,7 @@
 /* Mundo: notícias, conversa e rivalidades (online), opções do mundo e dos treinadores no mesmo PC. */
-import { S, api, esc, season, speedSlider, actions, forms, changes, emit, isLocal, ext, timeAgo, run, post, toast, confirmBox, clubName } from '../core.js?v=mxetmqw8';
-import { register, panel, head, empty } from './registry.js?v=mxetmqw8';
+import { S, api, esc, season, speedSlider, actions, forms, changes, emit, isLocal, ext, timeAgo, run, post, toast, confirmBox, clubName } from '../core.js?v=mxtekv6f';
+import { hintsOn } from '../tutorial.js?v=mxtekv6f';
+import { register, panel, head, empty } from './registry.js?v=mxtekv6f';
 
 register('noticias', {
   label: 'Notícias', title: 'Notícias',
@@ -34,7 +35,8 @@ register('opcoes', {
     return head('Opções', esc(w.name)) +
       `<div class="cols">${panel('Visualização dos jogos', `<div class="stack"><div class="seg">${[['3d', 'Estádio 3D'], ['2d', 'Campo 2D (mais leve)']].map(([k, l]) => `<button class="${view === k ? 'on' : ''}" data-act="view-mode" data-v="${k}">${l}</button>`).join('')}</div><p class="muted">O 3D precisa de uma placa gráfica razoável. Em computadores antigos ou telemóveis o 2D é mais fluido. Esta opção fica guardada neste navegador.</p>
           <span class="muted">Qualidade do 3D</span><div class="seg">${[['alta', 'Alta'], ['media', 'Média'], ['baixa', 'Baixa']].map(([k, l]) => `<button class="${gfxNow() === k ? 'on' : ''}" data-act="gfx-mode" data-v="${k}">${l}</button>`).join('')}</div><p class="muted">Alta: sombras de contacto e brilho dos projetores. Baixa: sem efeitos, para PCs fracos e telemóveis.</p>
-         <button class="btn small" data-act="tutorial-restart">Repetir o tutorial</button>
+         <label class="check"><input type="checkbox" data-change="hints" ${hintsOn() ? 'checked' : ''}> Dicas de uma linha nos ecrãs mais complexos</label>
+         <div class="row"><button class="btn small" data-act="tutorial-restart">Rever o tutorial</button><button class="btn small ghost" data-act="help">Como jogar</button></div>
         <label class="check"><input type="checkbox" data-change="menu3d" ${localStorage.getItem('rf14-no3d') === '1' ? '' : 'checked'}> Estádio 3D no fundo do menu principal</label></div>`)}
       ${panel('Regras deste mundo', `<div class="stack">
         ${speedSlider()}<p class="muted">Também se muda durante o jogo, na barra por cima do campo. 1x é o tempo real dos jogadores; 2x a 3x é o normal.</p>

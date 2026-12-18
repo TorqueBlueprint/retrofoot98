@@ -226,6 +226,17 @@
       for (const mo of st.moments) if (mo.res === 'offside' && !mo.flagged && mo.tick <= st.playhead && mo.tick > st.playhead - 20) {
         mo.flagged = true; const k = st.roster.findIndex(r => r.id === mo.pid); const ox = k >= 0 ? L(IDX0 + 2 * k) : bx;
         const o = st.refs?.find(q => q.role === (ox > W / 2 ? 'ar1' : 'ar2')); if (o) o.flag = 2.2;
+        if (mo.off?.m >= 1) st.offLine = { d: mo.off, t: 2.2 };   // V22: only when he really stood beyond the line as the ball was played
+      }
+      if (st.offLine) {
+        // V22: the offside line for a moment (blue through the second-last defender, red through the attacker, the gap shaded)
+        const q = st.offLine, k = clamp(q.t / 0.4, 0, 1), xl = px(q.d.line / 10), xa = px(q.d.ax / 10), y0 = py(0), y1 = py(H);
+        ctx.save(); ctx.globalAlpha = k;
+        ctx.fillStyle = 'rgba(255,42,42,.28)'; ctx.fillRect(Math.min(xl, xa), Math.min(y0, y1), Math.abs(xa - xl), Math.abs(y1 - y0));
+        ctx.lineWidth = Math.max(1.5, S * 0.2);
+        for (const [x, c] of [[xl, '#1e6bff'], [xa, '#ff2a2a']]) { ctx.strokeStyle = c; ctx.beginPath(); ctx.moveTo(x, y0); ctx.lineTo(x, y1); ctx.stroke(); }
+        ctx.restore();
+        if ((q.t -= dt) <= 0) st.offLine = null;
       }
       stepRefs(dt, bx, by, xs);
       for (const o of st.refs) drawRef(o);
@@ -235,6 +246,30 @@
         if (xa <= -90 || xb <= -90) continue;
         const info = st.roster[i];
         drawPlayer(L(IDX0 + 2 * i), L(IDX0 + 2 * i + 1), info ? info.s : (i < 11 ? 0 : 1), info, i === own);
+      }
+      // V21: fouls read at a glance: "FALTA!" over the spot, the fouled player ringed while he is down, the card held
+      // over the booked player, and the 9.15 m circle the opponents must leave while the free kick waits
+      for (const fo of st.moments) {
+        if (fo.seen2d || fo.tick > st.playhead || fo.tick < st.playhead - 25) continue;
+        if (fo.res === 'foul') { fo.seen2d = true; const pen = /^Penálti/.test(fo.text || ''); st.caption = { text: pen ? 'PENÁLTI!' : 'FALTA!', at: now, long: true }; st.foul = { tick: fo.tick, pid: fo.pid, circle: !pen }; }
+        else if (fo.res === 'card' || fo.res === 'red') { fo.seen2d = true; st.booked = { tick: fo.tick, pid: fo.pid, red: fo.res === 'red' }; }
+      }
+      const at2d = id => { const k = st.roster.findIndex(r => r.id === id); return k >= 0 && a[IDX0 + 2 * k] > -90 && b[IDX0 + 2 * k] > -90 ? [px(L(IDX0 + 2 * k)), py(L(IDX0 + 2 * k + 1))] : null; };
+      if (st.foul) {
+        const since = st.playhead - st.foul.tick, still = own < 0 && Math.hypot(b[2] - a[2], b[3] - a[3]) < 2;
+        if (since < 0 || since > 160 || (since > 12 && !still)) st.foul = null;
+        else {
+          const q = since < 34 ? at2d(st.foul.pid) : null;
+          ctx.save(); ctx.strokeStyle = 'rgba(255,255,255,.85)'; ctx.lineWidth = Math.max(1.5, S * 0.22); ctx.setLineDash([S * 0.7, S * 0.5]);
+          if (q) { ctx.beginPath(); ctx.arc(q[0], q[1], S * 2.1, 0, Math.PI * 2); ctx.stroke(); }
+          if (st.foul.circle && since > 8 && still) { ctx.strokeStyle = 'rgba(255,255,255,.4)'; ctx.beginPath(); ctx.arc(px(bx), py(by), 9.15 * S, 0, Math.PI * 2); ctx.stroke(); }
+          ctx.restore();
+        }
+      }
+      if (st.booked) {
+        const since = st.playhead - st.booked.tick, q = since >= 20 && since < 45 ? at2d(st.booked.pid) : null;
+        if (since < 0 || since >= 45) st.booked = null;
+        else if (q) { ctx.save(); ctx.fillStyle = st.booked.red ? '#e02020' : '#ffd400'; ctx.strokeStyle = 'rgba(0,0,0,.75)'; ctx.lineWidth = Math.max(1, S * 0.15); ctx.beginPath(); ctx.rect(q[0] - S * 0.8, q[1] - S * 5, S * 1.6, S * 2.3); ctx.fill(); ctx.stroke(); ctx.restore(); }
       }
       st.trail.push([bx, by, bz]); if (st.trail.length > 6) st.trail.shift();
       if (own >= 0) st.trail.length = 0;
@@ -254,8 +289,8 @@
         const mo = st.moments.find(x => x.res && !['foul', 'offside', 'injury', 'card', 'red'].includes(x.res) && x.tick <= st.playhead && x.tick > st.playhead - 25 && !x.shown);
         if (mo) { mo.shown = true; if (st.cam && now - st.cam.at < 1500) { st.cam.label = RES_LABEL[mo.res] || ''; st.cam.at = now; } st.caption = { text: RES_LABEL[mo.res], at: now }; }
         if (st.cam && now - st.cam.at < 1600) drawGoalCam(st.cam, now); else if (st.cam && now - st.cam.at >= 1600) st.cam = null;
-        if (st.caption && st.caption.text && st.caption.text !== 'GOLO!' && now - st.caption.at < 1400) {
-          ctx.save(); ctx.globalAlpha = 1 - (now - st.caption.at) / 1400; ctx.fillStyle = '#ffd36b'; ctx.strokeStyle = 'rgba(0,0,0,.7)'; ctx.lineWidth = S * 0.4;
+        if (st.caption && st.caption.text && st.caption.text !== 'GOLO!' && now - st.caption.at < (st.caption.long ? 2200 : 1400)) {
+          ctx.save(); ctx.globalAlpha = Math.min(1, (1 - (now - st.caption.at) / (st.caption.long ? 2200 : 1400)) * (st.caption.long ? 2.5 : 1)); ctx.fillStyle = '#ffd36b'; ctx.strokeStyle = 'rgba(0,0,0,.7)'; ctx.lineWidth = S * 0.4;
           ctx.font = `900 ${Math.round(S * 2.6)}px Arial, sans-serif`; ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
           const cx = px(clamp(bx, 15, W - 15)), cy = clamp(py(by) - 6 * S, py(H - 4), py(4)); // 6 m above the ball on screen
           ctx.strokeText(st.caption.text, cx, cy); ctx.fillText(st.caption.text, cx, cy); ctx.restore();

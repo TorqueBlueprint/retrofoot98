@@ -11,21 +11,23 @@
 //  - picks the kick by distance and running speed: planted side-foot pass, quick jab on the move, in-stride kick,
 //    full strike for long balls, switches, crosses and shots; set pieces (corner, free kick, kick-off) from a standstill;
 //  - the body turns to face the target before the foot meets the ball;
-//  - standing poke tackles (a slide only for some fouls and for desperate tackles at speed);
+//  - tackles (V21, shared in outfield.js): a poke or a standing tackle when slow, a stab in stride or a slide at pace;
 //  - Spin only when he really beats a man (the engine's 'dribble' = 'beat'), and not again for a while;
 //  - checks his shoulders (head turns) before a pass reaches him and now and then while his team has the ball;
 //  - bursts (Idle_Sprint) and sharp stops (Run_Stop) when offering for the ball, but not every few ticks;
 //  - frustration after a shot of his goes wide/over or is saved.
 // Switch off with window.__midOff = true (for before/after measurements). Measurements: window.__rfAnim_mid = {}.
 
+import { ensureClips, awayFromBall, tackleClip, headerClip, touchClip, planned, giveWay, reach, look, turnStep } from './outfield.js?v=mxtekv6f';
+
 const KICK_KINDS = new Set(['pass', 'long', 'through', 'cross', 'clear', 'throw', 'shot', 'header', 'volley', 'pen']);
 // contact moments of the extra clips used here (measured on the clips: knee/foot highest, foot fastest)
 const MID_CONTACT = { Knee_Ball: 0.5, Trap_D: 1.27, Kick_B: 0.43 };
 // clips played standing: when the engine carries him off at pace they give way to running legs
 const MID_STANDING = new Set(['Knee_Ball', 'Trap_D', 'Trap_C', 'Receive_Ball', 'Header_Stand', 'Soccer_Pass']);
-const KICK_CLIPS = new Set(['Soccer_Pass', 'Strike', 'Strike_Run', 'Kick_Soccerball', 'Kick_B', 'Penalty_Kick', 'Penalty_B', 'Throw_In', 'Header_Stand', 'Header_Jump', 'Header_A', 'Soccer_Header']);
-const RECV_CLIPS = new Set(['Receive_Ball', 'Trap_C', 'Trap_D', 'Knee_Ball', 'Header_Stand']);
-const TACKLE_CLIPS = new Set(['Kick_B', 'Kick_Soccerball', 'Soccer_Tackle', 'Slide_Tackle']);
+const KICK_CLIPS = new Set(['Pass_Run', 'Soccer_Pass', 'Strike', 'Strike_Run', 'Kick_Soccerball', 'Kick_B', 'Penalty_Kick', 'Penalty_B', 'Throw_In', 'Header_Stand', 'Header_Jump', 'Header_A', 'Soccer_Header', 'Volley']);
+const RECV_CLIPS = new Set(['Receive_Ball', 'Recv_Foot', 'Chest', 'Trap_C', 'Trap_D', 'Knee_Ball', 'Header_Stand']);
+const TACKLE_CLIPS = new Set(['Poke', 'Tackle_Stand', 'Pass_Run', 'Kick_Soccerball', 'Slide_Tackle']);
 const MOVING = new Set(['Walk2', 'Jog_Forward', 'Run', 'Sprint', 'Dribble', 'Jog_Backward', 'Strafe_Left', 'Strafe_Right', 'Strafe_Walk_L', 'Strafe_Walk_R', 'Jog_Diag_FL', 'Jog_Diag_FR', 'Jog_Diag_BL', 'Jog_Diag_BR']);
 const OWN_FEET = new Set(['Strike_Run', 'Run_Turn_180', 'Turn_L90', 'Turn_R90', 'Slide_Tackle', 'Run_Stop', 'Idle_Sprint', 'Soccer_Tackle', 'Header_Jump', 'Spin']);
 const IDX0 = 8, A_SPEED = 10;
@@ -73,8 +75,9 @@ function decide(p, a, ctx) {
   const plan = { t, kind, clip: undefined, face: null, faceAfter: null, why: '' };
 
   if (KICK_KINDS.has(kind)) {
-    if (kind === 'header' || kind === 'pen' || kind === 'throw' || rs === 'throw' || rs === 'pen') return plan; // shared defaults
+    if (kind === 'pen' || kind === 'throw' || rs === 'throw' || rs === 'pen') return plan; // shared defaults
     plan.face = dist > 0.5 ? dirYaw : null;
+    if (kind === 'header') { plan.clip = headerClip(p, a, ctx); plan.why = 'header'; return plan; }   // V21: by the height of the ball
     const shot = kind === 'shot' || kind === 'volley';
     const big = shot || kind === 'long' || kind === 'cross' || kind === 'clear' || apex > 1.5 || dist > 25;
     if (rs === 'corner') { plan.clip = ['Strike', 0.95, 'Kick_Soccerball', 0.5]; plan.why = 'corner'; }
@@ -100,15 +103,13 @@ function decide(p, a, ctx) {
     const nx = nextOwn(ctx, a), gap = nx ? (actT(nx) - t) / rate : 9;
     if (nx && KICK_KINDS.has(nx[2])) { const ddx = (nx[7] - nx[5]) / 10, ddy = (nx[8] - nx[6]) / 10; if (Math.hypot(ddx, ddy) > 1) plan.faceAfter = Math.atan2(ddx, ddy); }
     const ballV = (a[A_SPEED] || 0) / 10;
-    if (nx && KICK_KINDS.has(nx[2]) && gap < 0.55) { plan.clip = null; plan.why = 'one-touch'; return plan; }   // first time: the pass is the touch
-    if (v > 2.6) { plan.clip = null; plan.why = 'in-stride'; return plan; }                                     // touch taken on the run
-    const fits = d => gap > d / ts + 0.12;                                                                      // the clip ends before his next move
-    if (apex > 1.7) { plan.clip = fits(1.0) ? ['Header_Stand', 1.0, 'Knee_Ball', 0.85] : null; plan.why = 'head'; return plan; }
-    if (apex > 0.9) { plan.clip = fits(1.7) ? ['Trap_D', 1.7, 'Knee_Ball', 0.85] : fits(0.85) ? ['Knee_Ball', 0.85, 'Receive_Ball', 1.25] : null; plan.why = 'high'; return plan; }
-    if (apex > 0.35) { plan.clip = fits(0.85) ? ['Knee_Ball', 0.85, 'Receive_Ball', 1.25] : null; plan.why = 'thigh'; return plan; }
-    // a ground pass: the receive with a swivel only for a firm ball to a (nearly) still player, and not every time
-    if (v < 1.6 && (ballV > 6 || o === 'heavy') && fits(1.25) && now() - S(p).lastRecv > 4) { plan.clip = ['Receive_Ball', 1.25, null, 0]; plan.why = 'ground'; return plan; }
-    plan.clip = null; plan.why = 'ground-plain'; return plan;
+    // V21: the touch by the height the ball arrives at (head, chest, thigh, inside of the foot); none in stride or first time
+    const c = touchClip(p, a, ctx);
+    plan.why = c ? c[0] : 'plain';
+    // a firm ground pass to a (nearly) still player, now and then: the receive with a swivel
+    const swivel = c && c[0] === 'Recv_Foot' && v < 1.6 && (ballV > 6 || o === 'heavy') && gap > 1.25 / ts + 0.12 && now() - S(p).lastRecv > 4;
+    plan.clip = swivel ? planned(p, a, ['Receive_Ball', 1.25, 'Recv_Foot', 0.75]) : c;
+    return plan;
   }
 
   if (kind === 'dribble') {
@@ -120,44 +121,17 @@ function decide(p, a, ctx) {
   }
 
   if (kind === 'tackle') {
+    // V21: poke, standing tackle, stab in stride or slide (outfield.js); in stride he keeps facing his run
+    plan.clip = tackleClip(p, a, ctx); plan.why = plan.clip[0];
     const me = posAt(ctx, p.i, t);
-    if (me) plan.face = Math.atan2(a[5] / 10 - me.x, a[6] / 10 - me.y);
-    // there is no standing-tackle clip (all the tackle clips go to ground): a quick poke of the foot at the ball
-    const slide = (o === 'foul' && v > 3 && a[0] % 2 === 0) || (o === 'won.out' && v > 3.5 && a[0] % 3 === 0);
-    // at full pace he just takes the ball in his stride (a standing poke would skate across the grass)
-    plan.clip = slide ? ['Slide_Tackle', 1.2, 'Soccer_Tackle', 1.2] : v < 3.2 ? ['Kick_B', 0.55, 'Kick_Soccerball', 0.55] : null;
-    plan.why = slide ? 'slide' : plan.clip ? 'poke' : 'run-through';
+    if (me && plan.clip[0] !== 'Pass_Run') plan.face = Math.atan2(a[5] / 10 - me.x, a[6] / 10 - me.y);
     return plan;
   }
   return plan;   // block, save...: shared defaults
 }
 
 // ---------------------------------------------------------------- head turns (shoulder checks)
-// The mixer overwrites the bones every frame, so the head turn is added right after the mixer's own update.
-function headRig(p, ctx) {
-  const s = S(p);
-  if (s.head === undefined) {
-    s.head = null; s.neck = null;
-    p.model.traverse(o => { if (!o.isBone) return; if (!s.head && /Head$/.test(o.name)) s.head = o; if (!s.neck && /Neck$/.test(o.name)) s.neck = o; });
-    if (s.head && p.mixer && !p.mixer.__midWrapped) {
-      // the mixer only writes a bone when its animated value changes, so last frame's turn is taken off first
-      // (otherwise a still pose would keep adding it up)
-      const up = p.mixer.update.bind(p.mixer), axis = new ctx.THREE.Vector3(0, 1, 0), q = new ctx.THREE.Quaternion();
-      const baseH = new ctx.THREE.Quaternion(), baseN = new ctx.THREE.Quaternion(); let turned = false;
-      p.mixer.update = dt => {
-        if (turned) { s.head.quaternion.copy(baseH); if (s.neck) s.neck.quaternion.copy(baseN); turned = false; }
-        const r = up(dt), ang = s.headAng || 0;
-        if (Math.abs(ang) > 1e-3) {
-          baseH.copy(s.head.quaternion); if (s.neck) baseN.copy(s.neck.quaternion); turned = true;
-          s.head.quaternion.multiply(q.setFromAxisAngle(axis, ang * 0.6)); if (s.neck) s.neck.quaternion.multiply(q.setFromAxisAngle(axis, ang * 0.4));
-        }
-        return r;
-      };
-      p.mixer.__midWrapped = true;
-    }
-  }
-  return s.head;
-}
+// (V21: the head itself is turned by look() in outfield.js, which also follows the ball; here only the scans)
 function startScan(s, side, amp, dur) { s.scan = { t0: now(), dur, amp: side * amp }; }
 function stepScan(s) {
   if (!s.scan) { s.headAng = 0; return; }
@@ -230,7 +204,8 @@ export default {
   clipForAct(p, a, ctx) {
     if (off()) return undefined;
     for (const k in MID_CONTACT) if (ctx.CONTACT[k] == null) ctx.CONTACT[k] = MID_CONTACT[k];
-    const s = S(p), plan = decide(p, a, ctx);
+    ensureClips(p, ctx);
+    const s = S(p), plan = awayFromBall(p, a, ctx) ? { t: actT(a), kind: a[2], clip: null, face: null, faceAfter: null, why: 'away' } : decide(p, a, ctx);   // V21: the engine played it before he got there
     s.plans.set(keyOf(a), plan);
     if (s.plans.size > 40) for (const k of s.plans.keys()) { s.plans.delete(k); if (s.plans.size <= 30) break; }
     return plan.clip;
@@ -243,7 +218,7 @@ export default {
     s.lastPh2 = s.lastPh; s.lastPh = ph;
     if (off() || p.gk) return undefined;
     const t = now(), rate = rateOf(st);
-    headRig(p, ctx);
+    giveWay(p, m.real, ctx); reach(p, ctx, m.dt);                    // V21: shared with the other outfield positions
 
     // which planned clip has just started (planActions runs after the locomotion: it shows up one frame later)
     if (p.cur !== s.prevCur) {
@@ -278,6 +253,7 @@ export default {
     if (p.owner && !s.scan && t > s.nextScan && p.busy <= 0) { startScan(s, (p.i + Math.floor(t)) % 2 ? 1 : -1, 0.5, 0.5); s.nextScan = t + 2.5 + (p.i % 3); }  // head up on the ball
     if (p.busy > 0 && s.scan && s.active) s.scan = null;   // no head turn during a kick, a touch or a tackle
     stepScan(s);
+    look(p, ctx, m.dt, s.headAng);
 
     // a standing touch gives way when the engine carries him off at pace (no skating in a receive pose)
     if (p.busy > 0 && MID_STANDING.has(p.cur) && m.real > 1.6) { p.busy = 0; s.active = null; }
@@ -288,7 +264,7 @@ export default {
       const pl = s.active, before = ph < pl.t;
       const yaw = before || pl.faceAfter == null ? pl.face : pl.faceAfter;
       if (yaw != null) {
-        p.yaw += wrap(yaw - p.yaw) * Math.min(1, m.dt * (before ? 12 : 6));
+        turnStep(p, yaw, before ? 12 : 6, m.dt, 9);
         p.holder.rotation.y = p.yaw;
         ctx.trotBlend(p, 0, m.dt * 3);
         p.busy -= m.dt;
