@@ -1786,7 +1786,7 @@ export function createStadium3D(container, opts = {}) {
     const r = st.rp; if (!r) return;
     st.rp = null; st.camSnap = false; st.lastOwner = -1;
     offsideGraphic(null);
-    if (r.cut) for (const p of st.players) p.seen = false;   // V22: cut back to the match (nobody sprints across the pitch)
+    for (const p of st.players) resetPlayer(p);   // V22: cut back to the match (nobody sprints across the pitch)
     // back to where the match was, then catch up a little faster: jumping ahead could skip a goal
     st.playhead = Math.max(st.frames[0]?.[0] || 0, r.resume); st.catchUp = true;
     r.done?.();
@@ -1800,6 +1800,7 @@ export function createStadium3D(container, opts = {}) {
     st.rp = { from, to, gx, ticksPerSec, speed: 0.8, slowSpeed: 0.45, slowFrom: Math.round(ticksPerSec * 1.6), resume: st.playhead ?? to };
     const z = tightOnside(from, to);   // V22: "onside" graphic on the pass, inside the goal replay
     if (z) { st.rp.stop = z; st.rp.cam = { x: (toX(z.data.line / 10) + toX(z.data.ax / 10)) / 2, z: clamp(toZ(z.data.ay / 10) * 0.6, -14, 14) }; }
+    for (const p of st.players) resetPlayer(p);   // V23: a cut both ways: everybody used to slide to his place for a moment
     st.playhead = from; st.camSnap = false; st.lastOwner = -1;
     return new Promise(res => { st.rp.done = res; });
   }
