@@ -31,6 +31,11 @@
 //             window.__rfAnim_gk = {} collects counters (see measure()); window.__rfGkDbg = [] logs starts, contacts,
 //             pops and the beaten-keeper decisions.
 
+import { turnStep } from './outfield.js';
+
+// V22: the keeper's body turns like a body too: eased, and never faster than TURN rad/s (it whipped round up to 50°
+// in one frame when he changed from a backpedal to a run: the yaw steps of 30–60° a frame)
+const TURN = 9;
 const SHOT_KINDS = new Set(['shot', 'header', 'volley', 'pen']);
 const KICK_KINDS = new Set(['pass', 'long', 'through', 'cross', 'clear', 'throw', 'shot', 'header', 'volley', 'pen']);
 const actTime = a => a[0] - 1 + (a[1] || 0);
@@ -250,7 +255,7 @@ function drive(p, m, s, head) {
       // after the ball was in his gloves)
       const spare = until * ts - (pd.contact - (SKIP[pd.name] ?? 0.2));
       const blocking = (!saving && !handsAt(p, head) && until > 0.15) || (saving && until > 0.3 && (tt < sc + 0.15 || (g && tt < g[1] + 0.75) || (spare > 0 && tt < (END[mn] ?? 9) - 0.25)));
-      if (blocking && g && tt > sc + 0.15 && tt < g[1]) { A[mn].time = g[1]; A[mn].timeScale = Math.max(A[mn].timeScale, ts * 2.2); }
+      if (blocking && g && tt > sc + 0.15 && tt >= g[0] && tt < g[1]) { A[mn].time = g[1]; A[mn].timeScale = Math.max(A[mn].timeScale, ts * 2.2); }   // (V22: only once he is on the grass: it cut him out of mid-air)
       if (!blocking) {
         if (window.__rfGkDbg) window.__rfGkDbg.push(['pendGo', pd.name, +until.toFixed(2), p.cur, +tt.toFixed(2), head.toFixed(1), actTime(pd.a)]);
         s.pend = null;
@@ -282,7 +287,7 @@ function drive(p, m, s, head) {
   if (mv && A[mv.name] && p.cur === mv.name) {
     const act = A[mv.name], t = act.time, end = END[mv.name] ?? act.getClip().duration;
     const face = mv.plan?.face;
-    if (face != null) p.yaw += wrap(face - p.yaw) * Math.min(1, dt * 12);
+    if (face != null) turnStep(p, face, 12, dt, 11);
     p.holder.rotation.y = p.yaw;
     const g = GROUND[mv.name], contact = mv.plan?.contact ?? C.CONTACT[mv.name] ?? 0.5;
     // keeps the gloves (or the foot) on time: the picture slows down around shots after the move was planned, so the
@@ -305,7 +310,7 @@ function drive(p, m, s, head) {
     const beaten = mv.plan?.at != null && !mv.plan.a;
     mv.fast = beaten || sad ? 0 : (react ? real > 0.5 : after && real > (g || CARRY.has(mv.name) ? 1.3 : 0.8)) ? mv.fast + dt : 0;
     if (mv.fast > (react ? 0.08 : g ? 0.25 : 0.1)) {
-      if (g) { if (t < g[1]) act.time = g[1]; act.timeScale = Math.max(act.timeScale, ts * 1.4); }
+      if (g) { if (t >= g[0] && t < g[1]) act.time = g[1]; act.timeScale = Math.max(act.timeScale, ts * 1.4); }
       else { s.move = null; p.busy = 0; s.glide && (s.glide.name = null); return undefined; }
     }
     // the throw / kick that follows a catch: get up quicker, and leave the stage free for its wind-up (planActions
@@ -315,7 +320,7 @@ function drive(p, m, s, head) {
       // at most: no lying-to-standing pop); the throw gives up part of its wind-up before the get-up is cut
       if (g && passed && t > contact + 0.3) {
         const wind = (s.pend?.contact ?? 1.2) / ts, up = (end - g[1]) / ts;
-        if (t < g[1] && s.next < up + wind + 0.25) act.time = g[1];
+        if (t >= g[0] && t < g[1] && s.next < up + wind + 0.25) act.time = g[1];
         if (act.time >= g[1]) act.timeScale = ts * C.clamp(((end - act.time) / ts) / Math.max(0.2, s.next - wind * 0.8), 1, 1.45);
       }
       mv.cap = g ? null : Math.max(0.01, s.next * 0.45);
@@ -351,7 +356,7 @@ function drive(p, m, s, head) {
   // V21: he jogs back from where a move left him (he slid there in a standing pose)
   if (s.glide?.walk != null && real < 1.2) {
     const n = A.Jog_Forward ? 'Jog_Forward' : 'Walk2';
-    p.yaw += wrap(s.glide.walk - p.yaw) * Math.min(1, dt * 8); p.holder.rotation.y = p.yaw;
+    turnStep(p, s.glide.walk, 8, dt, TURN); p.holder.rotation.y = p.yaw;
     C.play(p, n, 0.25); A[n].timeScale = C.clamp(BACK * gameRate() / C.strideOf(p, n), 0.3, 8); C.trotBlend(p, 0, dt);
     holdBall(p, s, null);
     p.lastReal = real;
@@ -366,7 +371,7 @@ function drive(p, m, s, head) {
     let name = real < 0.3 ? (A.GK_Hold ? 'GK_Hold' : idleFor(p)) : real < 1.9 ? 'Walk2' : real < 3.4 ? 'Jog_Forward' : 'Run';
     if (!A[name]) name = 'Jog_Forward';
     const want = real > 0.25 ? Math.atan2(p.vel.x, p.vel.z) : yawTo(p.pos, { x: 0, z: p.pos.z * 0.5 });   // where he goes / up the pitch
-    p.yaw += wrap(want - p.yaw) * Math.min(1, dt * (real > 0.25 ? 8 : 3)); p.holder.rotation.y = p.yaw;
+    turnStep(p, want, real > 0.25 ? 8 : 3, dt, TURN); p.holder.rotation.y = p.yaw;
     C.play(p, name, 0.25);
     if (STRIDE[name]) { const w = name === 'Walk2' ? C.clamp(real / 1.2, 0.55, 1) : 1; A[name].timeScale = C.clamp(m.speed / (C.strideOf(p, name) * w), 0.3, 8); C.trotBlend(p, (1 - w) / w, dt); }
     else C.trotBlend(p, 0, dt);
@@ -382,7 +387,7 @@ function drive(p, m, s, head) {
   if (real < 0.3) {
     const d = wrap(yawBall - p.yaw);
     if (Math.abs(d) > 1.2) return undefined;                  // a real 90° turn on the spot (shared)
-    p.yaw += d * Math.min(1, dt * 4); p.holder.rotation.y = p.yaw;
+    turnStep(p, yawBall, 4, dt, TURN); p.holder.rotation.y = p.yaw;
     C.play(p, idleFor(p), 0.4); C.trotBlend(p, 0, dt);
     maybeOrganise(p, s, head);
     p.lastReal = real; s.mode = null;
@@ -415,7 +420,7 @@ function drive(p, m, s, head) {
   } else if (want === 'back') { name = 'Jog_Backward'; faceYaw = heading + Math.PI; }
   else { const l = lat < 0; name = l ? 'Jog_Diag_BL' : 'Jog_Diag_BR'; faceYaw = heading + (l ? -2.356 : 2.356); }
   if (!A[name]) { name = 'Jog_Backward'; faceYaw = heading + Math.PI; }
-  p.yaw += wrap(faceYaw - p.yaw) * Math.min(1, dt * 7); p.holder.rotation.y = p.yaw;
+  turnStep(p, faceYaw, 7, dt, TURN); p.holder.rotation.y = p.yaw;
   C.play(p, name, 0.2);
   // short strides below the clip's own pace (blended with the still stance), never slow-motion legs
   const base = C.strideOf(p, name), w = C.clamp(real / (STRIDE[name] * 0.9), 0.55, 1);
@@ -605,7 +610,7 @@ function runupOffset(p, s) {
 }
 function runupAnim(p, s, m) {
   const r = s.runup;
-  p.yaw += wrap(r.face - p.yaw) * Math.min(1, m.dt * 8); p.holder.rotation.y = p.yaw;
+  turnStep(p, r.face, 8, m.dt, TURN); p.holder.rotation.y = p.yaw;
   let name;
   if (r.sp < 0.25) name = idleFor(p);
   else if (r.dir < 0) name = r.sp > 3.2 ? 'Run' : 'Jog_Forward';                    // running in

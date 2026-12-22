@@ -22,7 +22,7 @@
 // Test helpers: window.__rfAnim_att = {} collects counters (see note()); window.__rfAttBaseline = true makes the
 // hooks only measure (the shared defaults play), to compare before/after.
 
-import { ensureClips, awayFromBall, tackleClip, headerClip, touchClip, giveWay, reach, look, turnStep, steadyGait } from './outfield.js';
+import { ensureClips, awayFromBall, tackleClip, headerClip, touchClip, giveWay, reach, look, turnStep, setPiece, gesture, gaitMotion, pickGait } from './outfield.js';
 
 const F = 1;                                   // action field: fraction of the tick
 const actTime = a => a[0] - 1 + (a[F] || 0);
@@ -135,7 +135,7 @@ function clipForAct(p, a, ctx) {
     aim();
     // V21: by the height of the ball at the touch — a real jump for a high cross, a standing header at head height,
     // a volley when the engine's "header" is too low for the head
-    return pick(headerClip(p, a, ctx), o);
+    { const c = headerClip(p, a, ctx); p._attSync = a.vt ?? actTime(a); return pick(c, o); }   // V22: timed on the ball's closest pass
   }
   if (kind === 'tackle') return pick(tackleClip(p, a, ctx));   // V21: a forward pressing: poke, stab in stride, the odd slide
   if (kind === 'cross') { aim(); return pick(running && !rs ? ['Strike_Run', 0.8, 'Kick_Soccerball', 0.45] : ['Strike', 0.85, 'Kick_Soccerball', 0.45]); }
@@ -229,7 +229,12 @@ function stepReact(p, ctx, m) {
   }
   // a standing reaction while the engine walks him away: stop it instead of sliding over the grass
   const moving = r.clip === 'KneeSlide' ? m.real > 7 : r.clip === 'Run_Stop' ? m.real > 3.5 : m.real > 1.7;
-  if (moving) { note('reactCut:' + r.clip); endReact(p, ctx, m.real); return false; }
+  if (moving) {
+    note('reactCut:' + r.clip); endReact(p, ctx, m.real);
+    // V22: the engine runs him off: the reaction carries on as a gesture over the run
+    gesture(p, ctx, R.why === 'goal' ? 'G_ArmsUp' : R.why === 'save' || R.why === 'block' ? 'G_Shock' : R.why === 'offside' ? 'G_What' : 'G_HandsHead');
+    return false;
+  }
   R.el += dt; p.busy = Math.max(0.05, R.dur - R.el);
   if (r.clip === 'KneeSlide') p.model.position.z = -kneeZ(p.A.KneeSlide.time) * (p.model.scale.y / p.baseScale);
   // facing: the goal he shot at, the assistant's flag, where he runs…
@@ -297,13 +302,7 @@ function busyStep(p, ctx, m, yaw, k) {
 function runForward(p, ctx, m) {
   const { real, speed, dt } = m;
   turn(p, angTo(p.vel.x, p.vel.z), 9, dt);
-  const up = n => p.cur === n ? -0.3 : 0.2;
-  let name;
-  if (real > 4.6 + up('Sprint')) name = 'Sprint';
-  else if (real > 3.0 + up('Run') + (p.cur === 'Sprint' ? -0.3 : 0)) name = 'Run';
-  else if (p.A.Walk2 && real < 1.9 - up('Walk2') + (p.cur === 'Jog_Forward' ? -0.3 : 0)) name = 'Walk2';
-  else name = 'Jog_Forward';
-  name = steadyGait(p, name, real, dt);
+  const name = pickGait(p, gaitMotion(p, ctx, real).v, dt, false);   // V22: steady gaits
   ctx.play(p, name);
   const w = name === 'Walk2' ? ctx.clamp(real / 1.2, 0.55, 1) : 1;
   p.A[name].timeScale = ctx.clamp(speed / (ctx.strideOf(p, name) * w), 0.3, 8);
@@ -330,6 +329,7 @@ function locomotion(p, m, ctx) {
   if (st.paused || st.free) { if (p._attR) { p._attR = null; p.model.position.z = 0; } return undefined; }
 
   if (st.rp && p._attR) { p._attR = null; p.model.position.z = 0; p.busy = 0; }
+  if (!p._attR && setPiece(p, m, ctx)) return true;             // V22: the set-piece routine (stand off the ball, run up)
   if (p._attR && stepReact(p, ctx, m)) return true;
   if (firePending(p, ctx, m)) return true;
 

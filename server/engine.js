@@ -1277,6 +1277,8 @@ function tick(e, m) {
     if (r.taker < 0 || !live(e.players[r.taker])) { const tk = chooseTaker(e); r.taker = tk ? e.players.indexOf(tk) : -1; }
     const taker = e.players[r.taker];
     r.wait--;
+    // V23: after a goal the ball stayed in the net until the very tick of the kick-off, 50 m away: it is back on the spot ~2 s before
+    if (r.type === 'kickoff' && r.wait === 20 && Math.abs(b.x - r.x) > 1) { e.ghost = null; b.x = r.x; b.y = r.y; b.z = 0; b.vx = b.vy = b.vz = 0; b.own = -1; }
     if (taker) {
       const sx = r.tk ? r.tk.x : r.x - (r.type === 'corner' ? 0 : dirOf(e, taker.s) * 0.6), sy = r.tk ? r.tk.y : r.y;
       // V21: a fouled taker gets up first; nobody sprints to a free kick that waits for the wall
