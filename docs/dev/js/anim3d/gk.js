@@ -21,7 +21,7 @@
 // Test hooks: window.__rfGkOff = true turns the module off (the stadium defaults play);
 //             window.__rfGkDbg = [] logs the jobs (kind, clip, distances, how late they started).
 
-import { turnStep, look } from './outfield.js?v=mxzb6h6t';
+import { turnStep, look } from './outfield.js?v=mxzc541f';
 
 const IDX0 = 8;                                                                          // first position in a frame
 const TURN = 9;                                                                          // rad/s: the fastest a body turns

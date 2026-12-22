@@ -1,14 +1,14 @@
 /* RetroFoot '98 V14 · arranque, menu principal (um jogador / online), entrada no mundo e a moldura do jogo. */
-import { tutorialCheck, hintHTML, helpHTML } from './tutorial.js?v=mxzb6h6t';
-import { S, api, on, emit, esc, num, money, season, COUNTRIES, FLAGS, toast, modal, closeModal, confirmBox, actions, forms, changes, me, myClub, crest, isLocal, timeAgo, run, post } from './core.js?v=mxzb6h6t';
-import { loadWorlds, watchLobby, stopLobby, openWorld, closeWorld, refresh, setCoach } from './data.js?v=mxzb6h6t';
-import { SCREENS, NAV, markSeen } from './screens/registry.js?v=mxzb6h6t';
-import './screens/club.js?v=mxzb6h6t';
-import './screens/team.js?v=mxzb6h6t';
-import './screens/market.js?v=mxzb6h6t';
-import './screens/comps.js?v=mxzb6h6t';
-import './screens/world.js?v=mxzb6h6t';
-import './live.js?v=mxzb6h6t';
+import { tutorialCheck, hintHTML, helpHTML } from './tutorial.js?v=mxzc541f';
+import { S, api, on, emit, esc, num, money, season, COUNTRIES, FLAGS, toast, modal, closeModal, confirmBox, actions, forms, changes, me, myClub, crest, isLocal, timeAgo, run, post } from './core.js?v=mxzc541f';
+import { loadWorlds, watchLobby, stopLobby, openWorld, closeWorld, refresh, setCoach } from './data.js?v=mxzc541f';
+import { SCREENS, NAV, markSeen } from './screens/registry.js?v=mxzc541f';
+import './screens/club.js?v=mxzc541f';
+import './screens/team.js?v=mxzc541f';
+import './screens/market.js?v=mxzc541f';
+import './screens/comps.js?v=mxzc541f';
+import './screens/world.js?v=mxzc541f';
+import './live.js?v=mxzc541f';
 
 const app = document.getElementById('app');
 let menuBg = null, menuPane = 'home';
@@ -37,7 +37,7 @@ async function startMenuBg() {
   const holder = document.getElementById('menuBg');
   if (!holder || menuBg) return;
   try {
-    const m = await import('./stadium3d.js?v=mxzb6h6t');
+    const m = await import('./stadium3d.js?v=mxzc541f');
     if (!m.webglAvailable() || localStorage.getItem('rf14-no3d') === '1') return;
     if (!document.getElementById('menuBg')) return;
     // phones get a small ground behind the menu (the national stadium is the heaviest scene in the game)

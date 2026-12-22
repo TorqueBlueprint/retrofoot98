@@ -186,6 +186,7 @@ export function motion(p, i, frames, dtM, pace, dt) {
       // standing: he stays on his spot while the engine's place only drifts under him
       if (m.held) { if (vl > 0.75 || v > 0.9 || Math.hypot(x - px, z - pz) > 0.95 || cut) { m.held = false; m.ox = px - x; m.oz = pz - z; } }
       else if (!cut && v < 0.4 && vl < 0.45 && Math.hypot(m.ox, m.oz) < 0.9) m.held = true;
+      if (m.held && pace < 0.4) m.dtM = Math.max(dtM, dt * 0.4);   // the match has stopped (half-time, an injury): his legs still come to rest, he does not freeze on one foot
       if (m.held) { m.s = 0; m.vx = m.vz = m.ax = m.az = m.lx = m.lz = 0; return false; }
       // off the curve (he left his spot, a kick, a fall): back onto it in half a second, at a run at most
       const L = Math.hypot(m.ox, m.oz);
@@ -362,7 +363,7 @@ export function stepLegs(p, dt, rate) {
   // longer or shorter so that the standing foot is down, under the body, at the touch
   if (p.stride > 0.04 && cad > 0.5) { let e = ((p.strideFoot || 0) - L.ph - cad * p.stride) % 1; if (e < -0.5) e += 1; else if (e > 0.5) e -= 1; L.adj = clamp(e / (cad * p.stride), -0.3, 0.35); }
   else L.adj = 0;
-  p.stride = 0;
+  p.stride = 0; L.cad = cad * (1 + L.adj);                        // strides a match second (ball.js times the dribbler's touches with it)
   const adv = cad * dtM * (1 + L.adj);
   const scr = dt > 0 ? adv / dt : 0, over = scr > 6 ? (6 + (scr - 6) * 0.4) / scr : 1;   // at 4x and 6x: above 6 strides a second on screen the legs would only flicker
   L.ph = (L.ph + adv * over) % 2;

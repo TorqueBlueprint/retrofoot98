@@ -1708,10 +1708,12 @@ function shoot(e, p, penalty, freeKick) {
   const tx = outcome === 'blocked' ? blocked.x : gx + (gx > W / 2 ? 1.5 : -1.5);
   // carry the line point on to the aim point behind the line (straight path from the ball)
   if (yl !== null) { const k = Math.abs(gx - b.x) > 0.3 ? (tx - b.x) / (gx - b.x) : 1; ty = b.y + (yl - b.y) * k; }
-  const v = penalty ? 24 : 21 + 9 * p.a.sho;
+  let v = penalty ? 24 : 21 + 9 * p.a.sho;
   const d = hyp(tx - b.x, ty - b.y) || 1;
   // height tz is reached at the goal line (for goal / off), at the aim point otherwise
   const dz = yl !== null ? Math.max(0.5, Math.min(d, d * Math.abs(gx - b.x) / (Math.abs(tx - b.x) || 1))) : d;
+  // V23: lifted from right in front of goal the ball went up like a rocket (70 m high) to clear the bar: there it is a slower, steep shot
+  if (tz > 0) v = Math.min(v, dz * 13 / tz);
   b.vx = (tx - b.x) / d * v; b.vy = (ty - b.y) / d * v; b.z = 0.15;
   b.vz = tz > 0 ? (tz + GRAV * (dz / v) * (dz / v) / 2) / (dz / v) : 0.6;
   b.own = -1; b.last = s; b.lastP = e.players.indexOf(p); e.touch = 'site5';
@@ -1790,7 +1792,7 @@ function scoreGoal(e, s, scorer, penalty, header, ownGoal) {
   startGhost(e);
   e.ball.vx *= 0.15; e.ball.vy *= 0.15; e.ball.vz = 0; e.ball.z = Math.min(e.ball.z, 1);
   e.celebrate = 25; refOf(e); e.stop[e.half - 1] += 45;
-  e.restart = { type: 'kickoff', side: other(s), x: W / 2, y: CY, taker: -1, wait: 45 };
+  e.restart = { type: 'kickoff', side: other(s), x: W / 2, y: CY, taker: -1, wait: 60 };   // V23: time to celebrate and to walk back
   e.lastPass = null;
 }
 
