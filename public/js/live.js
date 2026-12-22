@@ -627,16 +627,22 @@ function scheduleReplay(m, e) {
   clearTimeout(L.rpT);
   if (L.kind !== '3d' || !L.view?.replay || !replaysOn()) return;
   const id = L.matchId;
-  L.rpDue = performance.now() + 6800;
-  L.rpT = setTimeout(() => {
+  // V23: like on television, between the celebration and the kick-off: at the faster speeds the fixed 6.8 s fell in the
+  // middle of the play that followed, which stopped and went back
+  const t0 = performance.now(); L.rpDue = t0 + 6800;
+  const due = () => {
     const v = L.view; if (!v?.replay || L.matchId !== id || v.replaying) return;
+    const now = performance.now(), kick = now - t0 > 600 && v.actionsBetween?.(L.shownTick, L.shownTick + 8).some(a => a[13] === 'kickoff');
+    if (!kick && now - t0 < 6800) { L.rpT = setTimeout(due, 60); return; }
+    L.rpDue = 0;
     const p = v.replay(e.tick - 45, e.tick + 10, 10); if (!p) return;
     const tag = document.getElementById('replayTag'); if (tag) tag.hidden = false;
     const cap = document.getElementById('caption'); if (cap) cap.hidden = true;
     L.cap = null;
     const call = v.replayCall; L.offCap = call ? `EM JOGO · ${call.m ? metresFeet(-call.m) : 'em linha'}` : null; L.offCol = '#15803d';   // V22: tight onside call on the pass
     p.then(() => { const t = document.getElementById('replayTag'); if (t) t.hidden = true; const c = document.getElementById('caption'); if (c && L.offCap) { c.hidden = true; c.dataset.html = ''; } L.offCap = null; L.capTick = null; });
-  }, 6800);
+  };
+  L.rpT = setTimeout(due, 500);
 }
 function showScorer(m, e, vis) {
   const el = document.getElementById('scorerCard'); if (!el) return;
