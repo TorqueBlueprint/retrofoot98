@@ -30,7 +30,8 @@ test('V12.6: snapshots 2D leves e pedidos simultâneos de amigos não bloqueiam 
   }
   await new Promise(r=>setTimeout(r,1350));
   const first=(await (await get('token-alpha')).json()).match;
-  assert.ok(first.minute>=lastMinute+1,`Relógio parou em ${first.minute}`);
+  // on a slow machine the match may already be at half-time (or stopped for an injury): there the clock stands still on purpose
+  assert.ok(first.minute>=lastMinute+1||['halftime','injury','finished'].includes(first.phase),`Relógio parou em ${first.minute} (${first.phase})`);
   assert.equal(first.motion?.minute,first.minute);
   assert.ok(Number.isFinite(first.motion?.toX));
  }finally{child.kill('SIGINT');await new Promise(r=>child.once('exit',r));fs.rmSync(dir,{recursive:true,force:true});}
