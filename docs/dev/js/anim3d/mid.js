@@ -18,7 +18,7 @@
 //  - frustration after a shot of his goes wide/over or is saved.
 // Switch off with window.__midOff = true (for before/after measurements). Measurements: window.__rfAnim_mid = {}.
 
-import { ensureClips, awayFromBall, tackleClip, headerClip, touchClip, planned, giveWay, reach, look, turnStep } from './outfield.js?v=mxtekv6f';
+import { ensureClips, awayFromBall, tackleClip, headerClip, touchClip, planned, giveWay, reach, look, turnStep, setPiece } from './outfield.js?v=mxz34xt1';
 
 const KICK_KINDS = new Set(['pass', 'long', 'through', 'cross', 'clear', 'throw', 'shot', 'header', 'volley', 'pen']);
 // contact moments of the extra clips used here (measured on the clips: knee/foot highest, foot fastest)
@@ -219,6 +219,7 @@ export default {
     if (off() || p.gk) return undefined;
     const t = now(), rate = rateOf(st);
     giveWay(p, m.real, ctx); reach(p, ctx, m.dt);                    // V21: shared with the other outfield positions
+    if (setPiece(p, m, ctx)) { look(p, ctx, m.dt, 0); return true; }   // V22: the set-piece routine (stand off the ball, run up)
 
     // which planned clip has just started (planActions runs after the locomotion: it shows up one frame later)
     if (p.cur !== s.prevCur) {
@@ -256,7 +257,7 @@ export default {
     look(p, ctx, m.dt, s.headAng);
 
     // a standing touch gives way when the engine carries him off at pace (no skating in a receive pose)
-    if (p.busy > 0 && MID_STANDING.has(p.cur) && m.real > 1.6) { p.busy = 0; s.active = null; }
+    if (p.busy > 0 && MID_STANDING.has(p.cur) && m.real > 1.6 && !p.sp) { p.busy = 0; s.active = null; }
 
     // facing: during a planned kick/touch/tackle the body turns to the target (or to where the ball comes from,
     // then towards where he plays it next)

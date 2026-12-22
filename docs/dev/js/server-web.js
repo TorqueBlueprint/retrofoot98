@@ -2216,6 +2216,8 @@ function tick(e, m) {
     if (r.taker < 0 || !live(e.players[r.taker])) { const tk = chooseTaker(e); r.taker = tk ? e.players.indexOf(tk) : -1; }
     const taker = e.players[r.taker];
     r.wait--;
+    // V23: after a goal the ball stayed in the net until the very tick of the kick-off, 50 m away: it is back on the spot ~2 s before
+    if (r.type === 'kickoff' && r.wait === 20 && Math.abs(b.x - r.x) > 1) { e.ghost = null; b.x = r.x; b.y = r.y; b.z = 0; b.vx = b.vy = b.vz = 0; b.own = -1; }
     if (taker) {
       const sx = r.tk ? r.tk.x : r.x - (r.type === 'corner' ? 0 : dirOf(e, taker.s) * 0.6), sy = r.tk ? r.tk.y : r.y;
       // V21: a fouled taker gets up first; nobody sprints to a free kick that waits for the wall
@@ -4304,7 +4306,13 @@ function tick(w, now = Date.now()) {
     for (let i = 0; i < n && (m.phase === 'first' || m.phase === 'second'); i++) changed = runTick(w, m, now) || changed;
   }
   if (w.live.skip) changed = fastForward(w, now) || changed;
-  const completed = w.live.matches.every(m => m.phase === 'finished');
+  // V23: the picture runs ~2 s behind the engine (more after a replay): the round closed while the coach was still
+  // watching the last seconds of his match. It waits for the final whistle, and longer for a late goal and its replay
+  const HOLD = w.quick || w.live.skip ? 0 : Number(process.env.MATCH_END_HOLD_MS ?? 6000);
+  for (const m of w.live.matches) if (m.phase === 'finished' && !m.doneAt) m.doneAt = now;
+  const mine = w.live.matches.filter(m => humans(w, m).length), seen = mine.length ? mine : w.live.matches;
+  const late = m => m.eng && m.events.some(e => e.type === 'goal' && e.tick > m.eng.tick - 12 * TICK_HZ * speedFor(w));
+  const completed = w.live.matches.every(m => m.phase === 'finished') && seen.every(m => now - m.doneAt >= (HOLD && late(m) ? HOLD + 12000 : HOLD));
   return { changed, completed };
 }
 
@@ -4356,7 +4364,9 @@ function framesSince(m, since, w) {
   const fs = store(m.id).frames;
   let out = fs;
   if (Number.isFinite(since) && since > 0) { const i = fs.findIndex(f => f[0] > since); out = i < 0 ? [] : fs.slice(i); }
-  if (out.length > 160) out = out.slice(-160);
+  // V23: only a view that has just opened starts near the present. One that is following gets everything it missed: the cut
+  // to 160 frames left a hole whenever the browser fell behind (2.7 s at 6x) and the match jumped over it
+  if (out.length > 160 && !(since > 0)) out = out.slice(-160);
   if (!out.length && m.eng && (!fs.length || !(since > 0))) out = [engine.frame(m.eng)];
   const from = out.length ? out[0][0] - 40 : (m.eng?.tick || 0) - 40;
   const moments = m.events.filter(e => e.res && e.tick >= from).map(e => ({ tick: e.tick, res: e.res, text: e.text, pid: e.playerId || undefined, off: e.off }));

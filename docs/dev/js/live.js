@@ -1,8 +1,8 @@
 /* RetroFoot '98 V14 · jogo ao vivo.
  * O servidor simula; aqui mostra-se o jogo em 3D (ou 2D), o relato sincronizado com a imagem, as estatísticas,
  * os comandos do treinador (tática, substituições, intervalo) e os resultados dos outros jogos. */
-import { S, esc, num, speedSlider, actions, changes, on, emit, myClub, club, clubName, crest, matchKits, shortName, run, post, toast, isLocal, standingsOf, ext, posChip, safeColor } from './core.js?v=mxtekv6f';
-import { register, panel, empty } from './screens/registry.js?v=mxtekv6f';
+import { S, esc, num, speedSlider, actions, changes, on, emit, myClub, club, clubName, crest, matchKits, shortName, run, post, toast, isLocal, standingsOf, ext, posChip, safeColor } from './core.js?v=mxz34xt1';
+import { register, panel, empty } from './screens/registry.js?v=mxz34xt1';
 
 const L = window.__rfLive = { view: null, kind: null, matchId: null, since: 0, timer: null, inflight: false, shownTick: 0, shownClock: 0, shownScore: null, struct: '', evKey: '', pick: null, seen: {}, lastFetch: 0 };
 const ICON = { goal: '⚽', penalty: '⚽', 'penalty-award': '🎯', 'penalty-miss': '✖', card: '🟨', red: '🟥', injury: '✚', sub: '⇄', subwait: '⏳', tactics: '♟', shot: '◎', whistle: '📣', offside: '⚑', play: '·', pass: '·' };
@@ -20,7 +20,7 @@ const progress = () => { const ms = S.world.live?.matches || []; return `${ms.fi
 // V15: "Saltar" — the coach has nothing to play (no match this round, or his is over): the other matches run to the end fast
 const canSkip = () => { const own = ownMatch(), human = id => S.world.members?.some(x => x.clubId === id); return (!own || own.phase === 'finished') && (S.world.live?.matches || []).some(m => m.phase !== 'finished' && !human(m.home) && !human(m.away)); };
 const skipBtn = () => canSkip() ? `<button class="btn small ${L.skipping ? 'ghost' : 'primary'}" data-act="live-skip" id="skipBtn" ${L.skipping ? 'disabled' : ''}>${L.skipping ? 'A saltar…' : 'Saltar para o fim ⏭'}</button>` : '';
-const prefView = () => localStorage.getItem('rf14-view') || '3d';
+const prefView = () => (L.no3d ? '2d' : localStorage.getItem('rf14-view') || '3d');   // V23: no3d = the 3D gave up in this visit; the coach's own choice is kept
 
 function destroyView() { L.view?.destroy(); L.view = null; L.kind = null; }
 function stopLive() { clearInterval(L.timer); L.timer = null; destroyView(); L.matchId = null; }
@@ -322,13 +322,26 @@ const structOf = (m, side) => [m.id, m.phase, m.substitutions?.[side], (m.pendin
 
 // ---------------------------------------------------------------- mount and patch
 let mountSeq = 0;
+// V23: the graphics card dropped the picture (or the players' model did not load). It used to switch to 2D for good; now
+// the 3D is opened again by itself, and only if it keeps failing does this visit go on in 2D
+function lost3d(loading) {
+  const now = Date.now(); L.lost3d = (L.lost3d || []).filter(t => now - t < 120000); L.lost3d.push(now);
+  destroyView();
+  if (L.lost3d.length <= 3) { setTimeout(() => { if (S.screen === 'jogo' && S.world?.stage === 'live' && !L.view) mount(); }, 700); return; }
+  L.no3d = true; L.lost3d = [];
+  toast(loading ? 'O 3D não carregou neste computador: a mostrar em 2D.' : 'A imagem 3D foi interrompida várias vezes: a mostrar em 2D. Podes voltar no botão 3D.', 'err');
+  emit('rerender');
+}
 async function mount() {
   const seq = ++mountSeq;
   const m = watched(); if (!m || S.world.quick) { ensureTimer(); return; }
-  const stage = document.getElementById('stage'); if (!stage) return;
+  let stage = document.getElementById('stage'); if (!stage) return;
   const want = prefView();
+  // V23: the page was drawn again around a running match: the pitch that is playing goes back in its place (it used to be
+  // thrown away and loaded again, a black screen and a jump)
+  if (L.view && L.stage && L.stage !== stage && L.matchId === m.id && L.kind === want && L.view.canvas && L.stage.contains(L.view.canvas)) { stage.replaceWith(L.stage); stage = L.stage; }
   if (L.view && L.matchId === m.id && L.kind === want && L.view.canvas && stage.contains(L.view.canvas)) return;
-  destroyView();
+  destroyView(); L.stage = stage;
   if (L.matchId !== m.id) { L.since = 0; L.shownScore = null; L.evKey = ''; L.shownTick = 0; }
   L.matchId = m.id; L.since = 0;
   const home = club(m.home), away = club(m.away), kits = matchKits(home, away);
@@ -337,13 +350,13 @@ async function mount() {
   let made = false;
   if (want === '3d') {
     try {
-      const mod = await import('./stadium3d.js?v=mxtekv6f');
+      const mod = await import('./stadium3d.js?v=mxz34xt1');
       if (seq !== mountSeq || document.getElementById('stage') !== stage) return;
       if (mod.webglAvailable()) {
         // V15: the home club's stadium (its level) and a crowd that fits its size and the division
         const lvl = home.stadium?.level || ({ 1: 4, 2: 3, 3: 2, 4: 1 }[home.div] || 2);
         const fill = Math.max(0.35, Math.min(0.95, 0.95 - (lvl - (5 - (home.div || 4))) * 0.12));
-        L.view = mod.createStadium3D(stage, { level: lvl, crowd: fill, colors: kits, names: [home.name, away.name], short: [shortName(home), shortName(away)], camera: localStorage.getItem('rf14-cam') || 'tv', side: side === 'away' ? 1 : 0, seatA: kits.home[0], seatB: kits.away[0], onFrame, onMoment, onGoal, onError: () => { toast('O 3D não carregou neste computador: a mostrar em 2D.', 'err'); localStorage.setItem('rf14-view', '2d'); emit('rerender'); }, onContextLost: () => { toast('A imagem 3D foi interrompida pelo sistema: a mostrar em 2D. Podes voltar ao 3D no botão 3D.'); destroyView(); localStorage.setItem('rf14-view', '2d'); emit('rerender'); } });
+        L.view = mod.createStadium3D(stage, { level: lvl, crowd: fill, colors: kits, names: [home.name, away.name], short: [shortName(home), shortName(away)], camera: localStorage.getItem('rf14-cam') || 'tv', side: side === 'away' ? 1 : 0, seatA: kits.home[0], seatB: kits.away[0], onFrame, onMoment, onGoal, onError: () => lost3d(true), onContextLost: () => lost3d(false) });
         L.kind = '3d'; made = true;
       }
     } catch (e) { console.warn(e); }
@@ -686,7 +699,7 @@ function patch() {
 
 // ---------------------------------------------------------------- actions
 actions.cam = el => { localStorage.setItem('rf14-cam', el.dataset.cam); L.view?.setCamera?.(el.dataset.cam); document.querySelectorAll('#camSeg button').forEach(b => b.classList.toggle('on', b === el)); };
-actions['live-view'] = el => { localStorage.setItem('rf14-view', el.dataset.v); destroyView(); emit('rerender'); };
+actions['live-view'] = el => { L.no3d = false; localStorage.setItem('rf14-view', el.dataset.v); destroyView(); emit('rerender'); };
 actions.watch = el => { L.pick = el.dataset.id || null; destroyView(); L.matchId = null; emit('rerender'); };
 actions['tac-panel'] = () => { const p = document.getElementById('tacPanel'); if (p) { p.hidden = !p.hidden; if (!p.hidden) p.innerHTML = tacPanelHTML(); } };
 actions.replays = (el) => { const on = !replaysOn(); localStorage.setItem('rf14-replays', on ? '1' : '0'); const b = el?.closest?.('button') || document.querySelector('[data-act=replays]'); if (b) { b.classList.toggle('on', on); b.textContent = `Repetições ${on ? 'sim' : 'não'}`; } if (!on) { clearTimeout(L.rpT); clearTimeout(L.offT); L.view?.skipReplay?.(); } };

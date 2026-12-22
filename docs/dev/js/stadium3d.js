@@ -13,9 +13,9 @@ import { ShaderPass } from '../vendor/three/jsm/postprocessing/ShaderPass.js';
 import { UnrealBloomPass } from '../vendor/three/jsm/postprocessing/UnrealBloomPass.js';
 import { GTAOPass } from '../vendor/three/jsm/postprocessing/GTAOPass.js';
 import { OutputPass } from '../vendor/three/jsm/postprocessing/OutputPass.js';
-import { ROLE_ANIM } from './anim3d/index.js?v=mxtekv6f';
-import { settled, turnStep, steadyGait } from './anim3d/outfield.js?v=mxtekv6f';
-import { STADIUMS, levelOf, standFrame, tiers, tierTop, tierZ, isAisle, standTop, standDepth, tvCamera, PITCH } from './stadiums.js?v=mxtekv6f';
+import { ROLE_ANIM } from './anim3d/index.js?v=mxz34xt1';
+import { settled, turnStep, speedAt, gesture, gestureStep, gaitMotion, pickGait, finishSlide } from './anim3d/outfield.js?v=mxz34xt1';
+import { STADIUMS, levelOf, standFrame, tiers, tierTop, tierZ, isAisle, standTop, standDepth, tvCamera, PITCH } from './stadiums.js?v=mxz34xt1';
 
 const W = 105, H = 68, IDX0 = 8;
 const GOAL_W = 7.32, GOAL_H = 2.44;
@@ -39,6 +39,7 @@ const DEJECTED = ['Disappointed', 'Defeated', 'Angry', 'Surprised'];
 // The action happens at (tick - 1 + f) on the frame timeline; trailing empty fields may be missing.
 const A_TICK = 0, A_F = 1, A_KIND = 2, A_P = 3, A_X0 = 5, A_Y0 = 6, A_X1 = 7, A_Y1 = 8, A_APEX = 9, A_OUT = 12, A_RS = 13;
 const actTime = a => a[A_TICK] - 1 + (a[A_F] || 0);
+const visTime = a => a.vt ?? actTime(a);   // V22: when the ball is really at the player (touchMoment in anim3d/outfield.js)
 const KICK_KINDS = new Set(['pass', 'long', 'through', 'cross', 'clear', 'throw', 'shot', 'header', 'volley', 'pen']);
 // kinds whose apex is the top of the ball's flight (for ctrl, int and save it is the height of the ball at the touch)
 const FLIGHT_KINDS = new Set(['long', 'cross', 'clear', 'shot', 'header', 'volley', 'pen', 'block', 'pass', 'through']);
@@ -900,8 +901,8 @@ export function createStadium3D(container, opts = {}) {
 
   // V15: measured stride of each moving animation, in m/s at timeScale 1 for a 1.8 m (5 ft 11 in) player, and where
   // the left foot lands in each run cycle ([cycles in the clip, phase]) so a switch continues the same step
-  const STRIDE = { Walk2: 1.48, Jog_Forward: 2.36, Run: 3.68, Dribble: 2.39, Sprint: 5.28, Jog_Backward: 1.97, Strafe_Left: 4.05, Strafe_Right: 4.05,
-    Strafe_Walk_L: 1.56, Strafe_Walk_R: 1.34, Jog_Diag_FL: 2.41, Jog_Diag_FR: 2.43, Jog_Diag_BL: 2.23, Jog_Diag_BR: 2.05,
+  const STRIDE = { Walk2: 1.48, Jog_Forward: 2.36, Run: 3.8, Dribble: 2.45, Sprint: 5.28, Jog_Backward: 1.97, Strafe_Left: 4.05, Strafe_Right: 4.05,   // V22: Run, Dribble, Strafe_Walk_R, Jog_Diag_FR measured again (stance foot against the hips)
+    Strafe_Walk_L: 1.56, Strafe_Walk_R: 1.6, Jog_Diag_FL: 2.41, Jog_Diag_FR: 2.55, Jog_Diag_BL: 2.23, Jog_Diag_BR: 2.05,
     GK_Step_Left: 1.82, GK_Step_Right: 1.82, GK_Side_A: 1.38, GK_Side_B: 1.57 };
   const GAIT = { Walk2: [1, 0.22], Jog_Forward: [1, 0.24], Run: [1, 0.32], Dribble: [2, 0.26], Sprint: [1, 0.23] };
   const strideOf = (p, name) => STRIDE[name] * (p.model.scale.y / p.baseScale);
@@ -920,7 +921,8 @@ export function createStadium3D(container, opts = {}) {
     }
     const old = p.A[p.cur];
     if (p.under) { if (p.under !== next && p.under !== old) p.under.fadeOut(fade); p.under = null; }
-    if (old) old.crossFadeTo(next, fade, false); else next.fadeIn(fade);
+    if (fade <= 0) { if (old) old.stop(); }                      // V22: a cut (the end of a turn clip, see locomotion)
+    else if (old) old.crossFadeTo(next, fade, false); else next.fadeIn(fade);
     p.cur = name;
   }
   function oneShot(p, name, dur) {
@@ -973,7 +975,11 @@ export function createStadium3D(container, opts = {}) {
       st.frames.push(f);
     }
     const keep = opts.keep || 1500;
-    if (st.frames.length > keep) st.frames.splice(0, st.frames.length - keep);
+    if (st.frames.length > keep) {   // V23: never what the picture has not shown yet (a replay or a slow PC can be far behind)
+      const need = Math.min(st.playhead ?? Infinity, st.rp ? Math.min(st.rp.from, st.rp.resume) : Infinity) - 20;
+      let k = st.frames.length - keep; if (st.frames.length < keep * 3) while (k > 0 && st.frames[k - 1][0] > need) k--;
+      if (k > 0) st.frames.splice(0, k);
+    }
     // V16: the engine's ball actions, in time order (a server without them sends no "acts": the old guesses stay)
     if (Array.isArray(data.acts)) {
       st.hasActs = true;
@@ -1069,24 +1075,37 @@ export function createStadium3D(container, opts = {}) {
     inHands: a => inHands(a), ballPos: () => ball.position, players: () => st.players, actsBetween: (a, b) => actsBetween(a, b)
   };
   const IDLE = new Set(['Breathing_Idle', 'Goalkeeper_Idle']);
+  const FALLS = new Set(['Fall_Flat', 'Tripping', 'SweepFall', 'KnockedDown', 'Trip', 'Injured_Down']);
+  // V22: how far each turn clip has turned the body at every tenth of its length (degrees, + = to his left)
+  const TURN_YAW = { Turn_L90: [-6, 1, 11, 18, 25, 31, 39, 52, 68, 78, 84], Turn_R90: [7, 2, -4, -11, -20, -31, -49, -71, -81, -89, -96],
+    Run_Turn_180: [3, -4, -17, -35, -46, -60, -82, -108, -134, -159, -177], Sprint_Turn: [1, -4, -1, -2, -15, -27, -36, -36, -37, -51, -59] };
   const STANDING = new Set(['Receive_Ball', 'Trap_C', 'GK_Catch4', 'GK_Catch1', 'GK_Scoop2', 'GK_BodyBlock', 'GK_Overhand', 'GK_DropKick2', 'Cheer', 'FistPump', 'Excited', 'Clapping', 'Defeated', 'Angry', 'Surprised', 'Header_Stand', 'Soccer_Pass', 'GK_Scoop', 'Victory', 'Celebrate_Victory', 'Celebrate_Fist_Pump', 'Disappointed', 'Arguing', 'Throw_In', 'GK_Throw', 'GK_Drop_Kick', 'Penalty_Kick', 'Goalkeeper_Catch', 'GK_Catch_Stand', 'Ref_Point', 'Ref_Card']);
   function locomotion(p, speed, dt, faceTo) {
     // V14.4: pick the animation from the player's real speed (screen speed ÷ game speed) and make the legs
     // keep up with the body at any game speed, so nobody skates across the grass
     const rate = Math.max(0.3, (st.hz / 10) * (st.slow || 1)), real = speed / rate;
     const angTo = (x, z) => Math.atan2(x, z), wrap = a => Math.atan2(Math.sin(a), Math.cos(a));
-    const turnTo = (ry, k) => p.gk ? (p.yaw += wrap(ry - p.yaw) * Math.min(1, dt * k)) : turnStep(p, ry, k, dt);   // V21: outfield players never snap round in one frame
+    const turnTo = (ry, k) => turnStep(p, ry, k, dt, p.gk ? 9 : 8);   // V21: outfield players never snap round in one frame (V22: nor the keeper)
     // V15: a turn animation (90° on the spot, 180° while running) turns the body itself, so the holder keeps its
     // heading until the end and then takes the new one in a single step, exactly where the animation ends
     if (p.lock) {
       if (real > 0.9 && p.lock.still) p.lock.t = 0;               // he set off: the turn on the spot gives way
       p.lock.t -= dt; p.holder.rotation.y = p.lock.yaw;
       if (p.lock.t > 0) return;
-      p.yaw = p.lock.yaw + p.lock.add; p.holder.rotation.y = p.yaw; p.lastYaw = p.yaw;
-      const next = p.lock.next; p.lock = null; play(p, next, 0.06);
+      // V22: ...by as much as the clip has really turned him by now (measured on the hips, TURN_YAW): a turn cut short
+      // (he set off) or a clip that turns less than the nominal angle (Sprint_Turn: 60°) left him up to 120° off
+      { const c = p.A[p.cur], tb = TURN_YAW[p.cur];
+        if (c && tb) { const u = clamp(c.time / c.getClip().duration, 0, 1) * 10, k = Math.min(9, Math.floor(u)); p.yaw = p.lock.yaw + (tb[k] + (tb[k + 1] - tb[k]) * (u - k)) * Math.PI / 180; }
+        else p.yaw = p.lock.yaw + p.lock.add; }
+      p.holder.rotation.y = p.yaw; p.lastYaw = p.yaw;
+      // V22: a cut, not a blend: the holder has just taken the turn, so the turn clip (which carries the same turn in
+      // its own bones) would show him facing backwards for as long as it faded out — a 90° twitch at the end of every turn
+      const next = p.lock.next; p.lock = null; play(p, next, 0);
       return;
     }
-    if (p.busy > 0 && ((STANDING.has(p.cur) && !p.cur.startsWith('Throw_In') && real > 0.9) || ((p.cur === 'Fall_Flat' || p.cur === 'Tripping' || p.cur === 'SweepFall' || p.cur === 'KnockedDown') && real > 3))) p.busy = 0;
+    if (p.busy > 0 && STANDING.has(p.cur) && !p.cur.startsWith('Throw_In') && !p.sp && real > 0.9) p.busy = 0;
+    // V22: a man on the grass whom the engine already runs off gets up now (quickly) — he used to pop onto his feet
+    if (p.busy > 0.02 && FALLS.has(p.cur) && real > 3) p.busy = 0.02;
     // V18: the player's position module may take over the locomotion for this frame
     { const h = roleHooks(p).locomotion; if (h && h(p, { speed, real, rate, dt, faceTo, prevReal: p.lastReal ?? real }, ANIM_CTX) === true) return; }
     // the keeper shuffles sideways along his line, facing the ball
@@ -1103,26 +1122,28 @@ export function createStadium3D(container, opts = {}) {
     // defenders and midfielders keep their eyes on the ball: eight directions (forward, diagonals, sideways, backwards)
     // V21: a standing player who only drifts on his spot (decimetre jitter) stays in his stance: no steps on the spot
     const still = !p.gk && p.busy <= 0 && settled(p, real, p.cur === 'Breathing_Idle');
+    // V22: the gait and the direction mode are chosen from his speed and heading over a few engine ticks (gaitMotion)
+    const gm = p.gk ? null : gaitMotion(p, ANIM_CTX, real), gv = gm ? gm.v : real, gdir = gm ? gm.dir : angTo(p.vel.x, p.vel.z);
     let mode = 'fwd';
-    if (faceTo && !p.owner && !still && real > 0.6 && real < 5.2 && p.A.Jog_Backward && p.busy <= 0) {
+    if (faceTo && !p.owner && !still && gv > 0.6 && gv < 5.2 && real > 0.3 && p.A.Jog_Backward && p.busy <= 0) {
       const fx = faceTo.x - p.pos.x, fz = faceTo.z - p.pos.z;
-      const a = wrap(angTo(p.vel.x, p.vel.z) - angTo(fx, fz));        // where he goes, seen from where he looks (+ = his left)
+      const a = wrap(gdir - angTo(fx, fz));        // where he goes, seen from where he looks (+ = his left)
       const A = Math.abs(a), side = a > 0 ? 'L' : 'R';
       let want = A < 0.6 ? 'fwd' : A < 1.2 ? (p.A.Jog_Diag_FL ? 'F' + side : 'fwd') : A < 2.0 ? 'S' + side : A < 2.6 ? (p.A.Jog_Diag_BL ? 'B' + side : 'back') : 'back';
       // V21: nobody backpedals or side-steps at running pace — above a jog he turns and runs, looking back over his
       // shoulder (midfielders ran backwards at 4-5 m/s for a tenth of the match); some slack so it does not flicker
-      if (!p.gk && want !== 'fwd') { const slack = p.mode && p.mode !== 'fwd' ? 0.3 : 0; if (real > (A < 1.2 ? 4.2 : A < 2.0 ? 3.3 : 3.0) + slack) want = 'fwd'; }
-      if (want !== p.mode) { p.modeT = (p.modeT || 0) + dt; if (p.modeT > 0.18) { p.mode = want; p.modeT = 0; } } else p.modeT = 0;
+      if (!p.gk && want !== 'fwd') { const slack = p.mode && p.mode !== 'fwd' ? 0.3 : 0; if (gv > (A < 1.2 ? 4.2 : A < 2.0 ? 3.3 : 3.0) + slack) want = 'fwd'; }
+      if (want !== p.mode) { p.modeT = (p.modeT || 0) + dt; if (p.modeT > (p.gk ? 0.18 : want === 'fwd' && gv > 3.2 ? 0.06 : 0.3)) { p.mode = want; p.modeT = 0; } } else p.modeT = 0;   // (V22: out of a backpedal at once when he has to run)
       mode = p.mode || 'fwd';
       if (mode !== 'fwd') {
         // the clip already runs at its own angle; the body faces so that angle lines up with the way he really goes
         const off = { FL: 0.785, FR: -0.785, SL: 1.571, SR: -1.571, BL: 2.356, BR: -2.356, back: Math.PI }[mode];
-        turnTo(angTo(p.vel.x, p.vel.z) - off, 7);
+        turnTo(gdir - off, 7);
       }
     } else p.mode = 'fwd';
     if (mode !== 'fwd') {
       p.holder.rotation.y = p.yaw;
-      const slow = real < 2.2;
+      const slow = gv < (p.cur.startsWith('Strafe_Walk') ? 2.5 : 1.9);   // (V22: with slack: the two side-steps flickered at 2.2 m/s)
       const name = { back: 'Jog_Backward', SL: slow && p.A.Strafe_Walk_L ? 'Strafe_Walk_L' : 'Strafe_Left', SR: slow && p.A.Strafe_Walk_R ? 'Strafe_Walk_R' : 'Strafe_Right',
         FL: 'Jog_Diag_FL', FR: 'Jog_Diag_FR', BL: 'Jog_Diag_BL', BR: 'Jog_Diag_BR' }[mode];
       play(p, name, 0.22); p.A[name].timeScale = clamp(speed / strideOf(p, name), 0.3, 8); trotBlend(p, 0, dt);
@@ -1154,9 +1175,9 @@ export function createStadium3D(container, opts = {}) {
     p.holder.rotation.y = p.yaw;
     if (p.busy > 0) {
       trotBlend(p, 0, dt * 3); p.busy -= dt;
-      if (p.busy <= 0) {
+      if (p.busy <= 0 && !finishSlide(p, real)) {
         // after a fall he gets up properly instead of popping back onto his feet
-        if (['Fall_Flat', 'Tripping', 'Slide_Tackle', 'SweepFall', 'KnockedDown'].includes(p.cur) && p.A.Stand_Up && real < 1) { play(p, 'Stand_Up', 0.2); p.A.Stand_Up.timeScale = clamp(rate * 0.75, 1, 2.2); p.busy = p.A.Stand_Up.getClip().duration / p.A.Stand_Up.timeScale * 0.85; }
+        if (p.A.Stand_Up && (FALLS.has(p.cur) || (p.cur === 'Slide_Tackle' && real < 1))) { play(p, 'Stand_Up', 0.2); p.A.Stand_Up.timeScale = clamp(rate * 0.75, 1, 2.2) * (real > 1 ? 1.6 : 1); p.busy = p.A.Stand_Up.getClip().duration / p.A.Stand_Up.timeScale * 0.85; }
         else play(p, p.gk ? 'Goalkeeper_Idle' : 'Breathing_Idle', 0.3);
       }
       return;
@@ -1172,13 +1193,13 @@ export function createStadium3D(container, opts = {}) {
     const hasWalk = !!p.A.Walk2, hasRun = !!p.A.Run && !p.owner;
     const up = n => p.cur === n ? -0.3 : 0.2;
     let name;
-    if (still || real <= (p.cur === 'Breathing_Idle' || p.cur === 'Goalkeeper_Idle' ? 0.3 : 0.18)) name = p.gk ? 'Goalkeeper_Idle' : 'Breathing_Idle';
+    if (still || (p.gk ? real : Math.min(real, gv)) <= (p.cur === 'Breathing_Idle' || p.cur === 'Goalkeeper_Idle' ? 0.3 : 0.18)) name = p.gk ? 'Goalkeeper_Idle' : 'Breathing_Idle';
+    else if (!p.gk) name = pickGait(p, gv, dt, p.owner);          // V22: steady gaits (see pickGait)
     else if (real > 4.6 + up('Sprint')) name = 'Sprint';
     else if (p.owner) name = 'Dribble';
     else if (hasRun && real > 3.0 + up('Run') + (p.cur === 'Sprint' ? -0.3 : 0)) name = 'Run';
     else if (hasWalk && real < 1.9 - up('Walk2') + (p.cur === 'Jog_Forward' ? -0.3 : 0)) name = 'Walk2';
     else name = 'Jog_Forward';
-    if (!p.gk) name = steadyGait(p, name, real, dt);            // V21: no walk-jog-walk flicker near a threshold
     let trot = 0;
     if (name === 'Breathing_Idle' || name === 'Goalkeeper_Idle') play(p, name, 0.35);
     else {
@@ -1460,16 +1481,22 @@ export function createStadium3D(container, opts = {}) {
     const len = Math.hypot(a[A_X1] - a[A_X0], a[A_Y1] - a[A_Y0]) / 10;
     // V20: on the run the standing side-foot cannot play (it was cancelled at once and the ball left a sprinting player
     // with no kick at all) — a soft kick in stride instead
-    const running = p.vel.length() / Math.max(0.3, (st.hz / 10) * (st.slow || 1)) > 1.0 && !!p.A.Pass_Run;
+    const running = !p.sp && p.vel.length() / Math.max(0.3, (st.hz / 10) * (st.slow || 1)) > 1.0 && !!p.A.Pass_Run;   // (V22: p.sp = set-piece routine, he is standing)
     if (running && len <= 30) return ['Pass_Run', 0.62, 'Strike_Run', 0.6];
     if (!STRIKES.has(clip[0]) || len > 30) return clip;
     return ['Soccer_Pass', 0.6, 'Kick_Soccerball', 0.45];
   }
-  function clipForAct(p, a) { return passStyle(p, a, clipForActRaw(p, a)); }
+  function clipForAct(p, a) {
+    const c = passStyle(p, a, clipForActRaw(p, a));
+    // V22: a restart he has to take on the run (no time for the set-piece routine, see setPiece) is kicked in stride,
+    // not with a planted clip skating over the grass
+    if (c && !p.gk && !p.sp && a[A_RS] && a[A_RS] !== 'throw' && (c[0] === 'Strike' || c[0] === 'Soccer_Pass' || c[0] === 'Penalty_Kick' || c[0] === 'Penalty_B') && p.A.Strike_Run && (speedAt(ANIM_CTX, p.i, actTime(a)) ?? 0) > 2.5) return ['Strike_Run', 0.8, c[0], c[1]];
+    return c;
+  }
   function clipForActRaw(p, a) {
     { const h = roleHooks(p).clipForAct; if (h) { const r = h(p, a, ANIM_CTX); if (r !== undefined) return r; } }   // V18: position module first
     const kind = a[A_KIND], o = String(a[A_OUT] || ''), rs = a[A_RS] || '', apex = (a[A_APEX] || 0) / 10;
-    const running = p.vel.length() / Math.max(0.3, (st.hz / 10) * (st.slow || 1)) > 1.8 && !!p.A.Strike_Run;
+    const running = !p.sp && p.vel.length() / Math.max(0.3, (st.hz / 10) * (st.slow || 1)) > 1.8 && !!p.A.Strike_Run;
     if (kind === 'throw' || rs === 'throw') return ['Throw_In', 1.6, 'Soccer_Pass', 0.6];
     if (kind === 'pen') return ['Penalty_B', 0.8, 'Penalty_Kick', 0.8];
     if (kind === 'header') return o === 'knock' || o === 'corner' ? ['Header_Stand', 1.0, 'Soccer_Header', 1.1] : o === 'clear' ? ['Header_Jump', 1.0, 'Soccer_Header', 1.1] : ['Header_A', 1.0, 'Header_Jump', 1.0];
@@ -1594,6 +1621,7 @@ export function createStadium3D(container, opts = {}) {
     const h = st.thr; st.thr = null; if (!h) return;
     if (h.t == null && h.p.cur === 'Throw_In') { h.p.A.Throw_In.paused = false; h.p.busy = 0; }
   }
+  const DOWN = new Set(['Fall_Flat', 'Tripping', 'SweepFall', 'KnockedDown', 'Trip', 'Injured_Down', 'Stand_Up']);
   function planActions() {
     const rate = Math.max(1, st.hz * (st.slow || 1));                 // match ticks per real second right now
     const ts = clamp((st.hz / 10) * (st.slow || 1) * 0.55, 1, 2);
@@ -1605,12 +1633,23 @@ export function createStadium3D(container, opts = {}) {
       if (!clip) { st.actDone.add(key); why('semclip:' + a[A_KIND]); continue; }
       const name = p.A[clip[0]] ? clip[0] : p.A[clip[2]] ? clip[2] : null;
       if (!name) { st.actDone.add(key); why('semanim:' + clip[0]); continue; }
-      const contact = (name === clip[0] && clip[4] != null ? clip[4] : null) ?? CONTACT[name] ?? ACT_CONTACT[name] ?? 0.2, until = (actTime(a) - st.playhead) / rate;   // V18: clip[4] = contact from the position module
+      const contact = (name === clip[0] && clip[4] != null ? clip[4] : null) ?? CONTACT[name] ?? ACT_CONTACT[name] ?? 0.2, until = (visTime(a) - st.playhead) / rate;   // V18: clip[4] = contact from the position module
+      // V22: nobody plays the ball lying on the grass (a fouled man taking the free kick himself popped from the ground
+      // into the kick): he gets up first, quicker when the kick is near, and the kick waits for it
+      if (p.busy > 0 && DOWN.has(p.cur) && until > -0.1) {
+        const up = p.A.Stand_Up, room = Math.max(0.25, until - contact / ts - 0.05);
+        if (p.cur !== 'Stand_Up' && up && room < up.getClip().duration * 0.85 / ts + p.busy) { play(p, 'Stand_Up', 0.15); up.timeScale = ts; p.busy = up.getClip().duration * 0.85 / ts; }
+        if (p.cur === 'Stand_Up') { const left = up.getClip().duration * 0.85 - up.time; if (left > 0) { up.timeScale = clamp(left / room, up.timeScale, 2.6); p.busy = Math.min(p.busy, left / up.timeScale); } }
+        continue;
+      }
       if (until * ts > contact) continue;                                // not yet: the wind-up starts later
       if ((a[A_KIND] === 'throw' || a[A_RS] === 'throw') && until > 0.3 && st.prevBall && Math.hypot(p.pos.x - st.prevBall.x, p.pos.z - st.prevBall.z) > 1.5) continue;   // V20: still running to the line — no throwing pose on the move
       st.actDone.add(key);
       if (until < -0.25) { why('passou'); continue; }                     // already past (a jump in the picture)
       const urgent = a[A_KIND] === 'save' || a[A_KIND] === 'tackle';
+      // V22: a second tackle while he is still sliding from the first cut the slide at its contact (he popped up into a
+      // standing tackle): the slide plays out
+      if (a[A_KIND] === 'tackle' && p.busy > 0.25 && (p.cur === 'Slide_Tackle' || p.cur === 'Soccer_Tackle')) { why('desliza'); continue; }
       // still finishing the last ball move (one-touch play); a run flourish (burst, stop, turn) gives way to the kick
       if (!urgent && p.busy > Math.max(0, until) * 0.5 && ACTION_CLIPS.has(p.cur)) { why('ocupado:' + p.cur); continue; }
       if (!oneShot(p, name, name === clip[0] ? clip[1] : clip[3])) { why('falhou'); continue; }
@@ -1618,10 +1657,37 @@ export function createStadium3D(container, opts = {}) {
       p.A[name].time = Math.max(0, contact - Math.max(0, until) * ts);
       p.busy += Math.max(0, until);
       if (KICK_KINDS.has(a[A_KIND])) p.kickPlanned = a[A_TICK];
-      p.sync = { name, contact, t: actTime(a), dir: KICK_KINDS.has(a[A_KIND]) && (a[A_X1] !== a[A_X0] || a[A_Y1] !== a[A_Y0]) ? Math.atan2(a[A_X1] - a[A_X0], a[A_Y1] - a[A_Y0]) : null };
+      p.sync = { name, contact, t: visTime(a), dir: KICK_KINDS.has(a[A_KIND]) && (a[A_X1] !== a[A_X0] || a[A_Y1] !== a[A_Y0]) ? Math.atan2(a[A_X1] - a[A_X0], a[A_Y1] - a[A_Y0]) : null };
       if (a[A_KIND] === 'save') st.dived.add(a[A_TICK]);                // the moment's own keeper reaction is not needed
+      // V22: an aerial duel is two men going up: the nearest opponent within reach jumps with him (he just does not get it)
+      if (a[A_KIND] === 'header' && (name === 'Header_Jump' || name === 'D_HeadLate' || name === 'Soccer_Header')) {
+        let q = null, qd = 2.2;
+        for (const o of st.players) { if (o.side === p.side || o.gk || !o.holder.visible) continue; const d = o.pos.distanceTo(p.pos); if (d < qd) { qd = d; q = o; } }
+        if (q && (q.busy <= 0 || !ACTION_CLIPS.has(q.cur)) && !DOWN.has(q.cur) && q.A.Header_Jump && oneShot(q, 'Header_Jump', 1.1)) {
+          q.A.Header_Jump.time = Math.max(0, CONTACT.Header_Jump + 0.06 - Math.max(0, until) * ts); q.busy += Math.max(0, until);   // a touch late
+          q.sync = null;
+        }
+      }
       if (window.__rfActs) (window.__rfActs[a[A_KIND] + '>' + name] = (window.__rfActs[a[A_KIND] + '>' + name] || 0) + 1);
     }
+  }
+  // V22: a header the engine plays with the ball already down at knee height (a cross settled where it lands): the
+  // picture holds the ball up to the head for the touch (a.headAt, set with the header clip in anim3d/outfield.js) and
+  // lets it drop back onto the engine's path in the moments after — a header down at goal. The same for a header the
+  // engine gives to a man standing metres from the ball: its path bends to him (a.pull). Picture only.
+  const _hl = { x: 0, y: 0, z: 0 };
+  function headLift(t) {
+    const rate = Math.max(1, st.hz * (st.slow || 1)); let any = false;
+    _hl.x = _hl.y = _hl.z = 0;
+    for (const a of actsBetween(t - rate * 0.35, t + rate * 0.7)) {
+      if (a[A_KIND] !== 'header' || (a.headAt == null && !a.pull)) continue;
+      const u = (visTime(a) - t) / rate, w0 = clamp(u >= 0 ? 1 - u / 0.7 : 1 + u / 0.3, 0, 1), w = w0 * w0 * (3 - 2 * w0);
+      if (w <= 0 || any) continue;
+      any = true;
+      if (a.headAt != null) _hl.y = Math.max(0, a.headAt - a.headZ) * w;
+      if (a.pull) { _hl.x = a.pull.x * w; _hl.z = a.pull.y * w; }
+    }
+    return any ? _hl : null;
   }
   // height of a lofted ball on its arc. The engine integrates z with vz -= g·dt; z += vz·dt every 0.1 s, so after
   // k ticks z = z0 + vz·k·dt − g·dt²·k(k+1)/2: the same curve, here with a fractional k, passes through every frame
@@ -1680,6 +1746,54 @@ export function createStadium3D(container, opts = {}) {
       off: { line, ax: X(att), ay: f[IDX0 + 2 * att + 1], def: opp[1], att, pas: own, dir, m: (X(att) - line) * dir } };
     st.moments.push(mo); (window.__rfForced ||= []).push(mo);
   }
+  // V22: the engine puts a dead ball on its restart spot in one tick (out behind the goal -> on the corner arc, in the
+  // net -> on the centre spot): the picture's ball jumped there. It is thrown there instead: a lob that starts before
+  // the engine's step (the frames are ~2 s ahead) and lands on the spot as the engine places it.
+  function ballPlaced(pos, a, b, lo) {
+    const fs = st.frames; if (fs[lo] !== a || st.paused) return;
+    for (let k = lo; k < fs.length - 1 && k < lo + 21; k++) {
+      const f0 = fs[k], f1 = fs[k + 1]; if (f1[0] !== f0[0] + 1) return;
+      const D = Math.hypot(f1[2] - f0[2], f1[3] - f0[3]) / 10;
+      if (D < 6) continue;
+      const tx = toX(f1[2] / 10), tz = toZ(f1[3] / 10);
+      if (k === lo && b === f1) { pos.set(tx, 0.11 + f1[4] / 10, tz); return; }           // the step's own tick: already there
+      const T = clamp(D / 2.2, 6, 20), w = clamp(1 - (f0[0] - st.playhead) / T, 0, 1); if (w <= 0) return;
+      const s = w * w * (3 - 2 * w);
+      pos.set(pos.x + (tx - pos.x) * s, pos.y * (1 - s) + 0.11 * s + Math.sin(Math.PI * s) * Math.min(4.5, 0.6 + D * 0.09), pos.z + (tz - pos.z) * s);
+      return;
+    }
+  }
+  // V22: a one-tick step of 1.5–8 m in player i's frames within the next ticks -> where to draw him now ([x, z] world
+  // metres), or null. The step is spread over the ticks before it (about 9 m/s); during the step's own tick he is there.
+  function stepAhead(i, a, b, lo) {
+    const fs = st.frames, kx = IDX0 + 2 * i, ky = kx + 1;
+    if (fs[lo] !== a) return null;
+    for (let k = lo; k < fs.length - 1 && k < lo + 9; k++) {
+      const f0 = fs[k], f1 = fs[k + 1]; if (f1[0] !== f0[0] + 1 || f0[kx] <= -90 || f1[kx] <= -90) return null;
+      const jx = (f1[kx] - f0[kx]) / 10, jz = (f1[ky] - f0[ky]) / 10, D = Math.hypot(jx, jz);
+      if (D < 1.5) continue;
+      if (D > 8) return null;
+      { let far = 0; for (let q = IDX0; q < f0.length - 1; q += 2) if (f0[q] > -90 && f1[q] > -90 && Math.hypot(f1[q] - f0[q], f1[q + 1] - f0[q + 1]) > 30) far++; if (far >= 8) return null; }   // everybody at once: a cut (see stepMatch)
+      if (k === lo && b === f1) return [toX(f1[kx] / 10), toZ(f1[ky] / 10)];         // the step's own tick: already there
+      const T = clamp(D / 0.9, 2, 8), w = clamp(1 - (f0[0] - st.playhead) / T, 0, 1);
+      if (w <= 0) return null;
+      const t = clamp((st.playhead - a[0]) / Math.max(1, b[0] - a[0]), 0, 1), L = q => (a[q] + (b[q] - a[q]) * t) / 10;
+      return [toX(L(kx)) + jx * w, toZ(L(ky)) + jz * w];
+    }
+    return null;
+  }
+  // V23: the frame after a hole in the stream, if the picture is about to run into one
+  function holeAhead(t) {
+    const fs = st.frames; let i = fs.length - 1; while (i > 0 && fs[i][0] > t) i--;
+    const b = fs[i + 1]; return b && b[0] - fs[i][0] > 4 ? b[0] : null;
+  }
+  // V23: a clean cut to another moment, like the television's: everybody is where he should be, nobody slides there
+  function cutTo(t) {
+    st.playhead = t; st.catchUp = false; st.pace = 1; st.camSnap = false; st.lastScore = null; st.lastOwner = -1; st.prevBall = null; st.thr = null;
+    for (const p of st.players) resetPlayer(p);
+    const el = renderer.domElement; el.style.transition = 'none'; el.style.opacity = '0'; void el.offsetWidth; el.style.transition = 'opacity .3s'; el.style.opacity = '1';
+  }
+  function resetPlayer(p) { p.seen = false; p.vel.set(0, 0, 0); p.busy = 0; p.lock = null; p.sync = null; p.kickPlanned = null; p.walkOff = null; }
   function stepMatch(dt, now) {
     const latest = latestTick();
     const target = latest - DELAY * st.hz;
@@ -1707,9 +1821,23 @@ export function createStadium3D(container, opts = {}) {
     else if (st.paused) { /* replay seek */ }
     else if (st.free) st.playhead += (st.playDt ?? dt) * st.hz;
     else if (st.playhead === null && st.frames[0] && st.frames[0][0] <= 2 && target - st.frames[0][0] < st.hz * 6) st.playhead = st.frames[0][0]; // opened at the start: show the kick-off
-    else if (st.playhead === null || target - st.playhead > st.hz * (st.catchUp ? 60 : 6) || st.playhead > latest + 2) { st.catchUp = false; if (window.__rfSlide && st.playhead !== null) (window.__rfSlide.snaps ||= []).push([Math.round(st.playhead), Math.round(target), latest, st.hz]); st.playhead = Math.max(st.frames[0]?.[0] || 0, target); st.lastScore = null; }  // a jump (hidden tab, late open): no celebration for goals scored meanwhile
-    else { const lag = target - st.playhead; if (st.catchUp && lag < st.hz * 1.5) st.catchUp = false;
-      const k = st.slow < 0.98 ? st.slow : st.catchUp ? 1.7 : clamp(1 + lag / (st.hz * 4), 0.85, 1.25); st.playhead = Math.min(latest, st.playhead + (st.playDt ?? dt) * st.hz * k); }
+    else if (st.playhead === null) st.playhead = Math.max(st.frames[0]?.[0] || 0, target);
+    else {
+      // V23: behind the match (a replay, a slow moment, the speed slider moved down) the picture plays faster until it is
+      // back; it used to jump. A real cut happens only when the frames in between do not exist or nobody was looking
+      const lag = target - st.playhead, first = st.frames[0]?.[0] || 0, hole = st.playhead < first - 1 ? first : holeAhead(st.playhead);
+      if (hole != null || lag > st.hz * 45 || st.playhead > latest + 2 || (now < (st.wakeT || 0) && lag > st.hz * 5)) {
+        if (window.__rfSlide) (window.__rfSlide.snaps ||= []).push([Math.round(st.playhead), Math.round(target), latest, st.hz]);
+        cutTo(hole != null && lag < st.hz * 45 ? hole : Math.max(first, target));
+      } else {
+        if (lag > st.hz * 3) st.catchUp = true; else if (lag < st.hz * 0.8) st.catchUp = false;
+        const k = st.slow < 0.98 ? st.slow : st.catchUp ? clamp(1.3 + lag / (st.hz * 14), 1.3, 2) : clamp(1 + lag / (st.hz * 4), 0.85, 1.25);
+        st.pace = lerp(st.pace ?? 1, k, Math.min(1, dt * (k < (st.pace ?? 1) ? 8 : 3)));
+        // running out of frames (a hiccup, half-time): ease to a stop instead of freezing in mid-stride
+        const room = clamp((latest - st.playhead) / (st.hz * 0.5), 0.25, 1);
+        st.playhead = Math.min(latest, st.playhead + (st.playDt ?? dt) * st.hz * st.pace * room);
+      }
+    }
     while (st.rosterQ?.length && st.rosterQ[0][0] <= st.playhead) { const [, r, sig] = st.rosterQ.shift(); st.roster = r; st.rosterSig = sig; applyLooks(); }
     const s = sample(st.playhead);
     if (!s) return null;
@@ -1719,8 +1847,13 @@ export function createStadium3D(container, opts = {}) {
     let bz = L(4);
     // V16: a lofted ball follows its parabola between frames (straight lines between 10 Hz samples looked kinked)
     if (st.hasActs) { const z = arcHeight(st.playhead, bz, owner) ?? throwArc(st.playhead, owner); if (z != null) bz = z; }
+    const hl = st.hasActs ? headLift(st.playhead) : null;
+    if (hl) bz += hl.y;
     // ball
     const newPos = tmp.set(toX(bx), 0.11 + Math.max(0, bz), toZ(by));
+    if (hl) { newPos.x += hl.x; newPos.z += hl.z; }
+    let lo = st.frames.length - 1; while (lo > 0 && st.frames[lo][0] > a[0]) lo--;      // index of frame a (frames arrive in order: it is near the end)
+    ballPlaced(newPos, a, b, lo);
     if (st.prevBall) { ballV.copy(newPos).sub(st.prevBall).divideScalar(Math.max(dt, 0.001)); }
     const ballSpeed = ballV.length();
     ball.position.copy(newPos); ball.rotation.z -= ballV.x * dt * 3; ball.rotation.x += ballV.z * dt * 3;
@@ -1728,11 +1861,28 @@ export function createStadium3D(container, opts = {}) {
     st.prevBall = (st.prevBall || new THREE.Vector3()).copy(newPos);
     // players
     const n = Math.min(22, (a.length - IDX0) / 2);
+    // V22: a reset of everybody at once (the second half's kick-off) is a cut, not 22 men skating to their places
+    // (in the engine's own frames: eight or more men moved over 3 m in this one tick)
+    { let far = 0; for (let i = 0; i < n; i++) { const k = IDX0 + 2 * i; if (a[k] > -90 && b[k] > -90 && Math.hypot(b[k] - a[k], b[k + 1] - a[k + 1]) > 30) far++; }
+      if (far >= 8) for (const p of st.players) { p.seen = false; p.vel.set(0, 0, 0); } }   // (a taker in his set-piece routine stays where the picture has him)
     for (let i = 0; i < n; i++) {
       const p = st.players[i]; if (!p) continue;
       const xa = a[IDX0 + 2 * i], xb = b[IDX0 + 2 * i];
       const gone = xa <= -90 || xb <= -90;
-      p.holder.visible = !gone; if (gone) continue;
+      if (gone) {
+        // V22: a man sent off does not vanish where he stands: he walks to the nearest touchline, head down, and is
+        // gone when he is off the pitch (picture only: for the engine he left with the card)
+        const sent = p.seen && p.holder.visible && st.roster?.[i]?.off && !p.offDone && !st.rp && !st.paused && !st.free;
+        const w = sent ? (p.walkOff ||= { z: (p.pos.z < 0 ? -1 : 1) * (H / 2 + 3) }) : null, dz = w ? w.z - p.pos.z : 0;
+        if (!w || Math.abs(dz) < 0.1) { p.holder.visible = false; p.walkOff = null; p.offDone = !!w || p.offDone; continue; }
+        const rate = Math.max(0.3, (st.hz / 10) * (st.slow || 1)), sp = 1.6 * rate;
+        if (!w.on) { w.on = true; p.busy = 0; gesture(p, ANIM_CTX, 'G_Rue', 0.4); }
+        p.pos.z += Math.sign(dz) * Math.min(Math.abs(dz), sp * (st.playDt ?? dt)); p.vel.set(0, 0, Math.sign(dz) * sp);
+        p.holder.position.copy(p.pos); p.owner = false;
+        locomotion(p, sp, dt, null); gestureStep(p, dt); bodyLean(p, dt, rate);
+        continue;
+      }
+      p.holder.visible = true; p.walkOff = null; p.offDone = false;
       const nx = toX(L(IDX0 + 2 * i)), nz = toZ(L(IDX0 + 2 * i + 1));
       if (!p.seen) { p.pos.set(nx, 0, nz); p.seen = true; }
       // V14.4: the engine sometimes puts a player a few metres away in one step (keeper claiming a cross, a header,
@@ -1740,13 +1890,19 @@ export function createStadium3D(container, opts = {}) {
       // (half-time, a substitute coming on) still jump.
       const step = st.playDt ?? dt, rateNow = Math.max(0.3, (st.hz / 10) * (st.slow || 1));
       let tx = nx, tz = nz;
-      const gap = Math.hypot(nx - p.pos.x, nz - p.pos.z), maxRun = 10.5 * rateNow * step + 0.05;
-      if (gap > maxRun && gap < 14) { const k = Math.max(maxRun * 1.6, gap * Math.min(1, step * 9)) / gap; if (k < 1) { tx = p.pos.x + (nx - p.pos.x) * k; tz = p.pos.z + (nz - p.pos.z) * k; } }
+      // V22: ...and when such a step is coming (the frames are ~2 s ahead) he sets off before it, at a sprint, and is
+      // there on time: a header was jumped for two metres from the ball, with the body still catching up
+      { const j = stepAhead(i, a, b, lo); if (j) { tx = j[0]; tz = j[1]; } }
+      // V23: too far to be the same man (a substitute at the halfway line): he starts there, he does not fly across the pitch
+      if (Math.hypot(tx - p.pos.x, tz - p.pos.z) > 14) { resetPlayer(p); p.seen = true; p.pos.set(tx, 0, tz); }
+      const gx = tx, gz = tz, gap = Math.hypot(gx - p.pos.x, gz - p.pos.z), maxRun = 10.5 * rateNow * step + 0.05;
+      if (gap > maxRun && gap < 14) { const k = Math.max(maxRun * 1.6, gap * Math.min(1, step * 9)) / gap; if (k < 1) { tx = p.pos.x + (gx - p.pos.x) * k; tz = p.pos.z + (gz - p.pos.z) * k; } }
       const vx = (tx - p.pos.x) / Math.max(step, 0.001), vz = (tz - p.pos.z) / Math.max(step, 0.001);
       p.vel.lerp(tmp.set(vx, 0, vz), Math.min(1, dt * 8));
       p.pos.set(tx, 0, tz); p.holder.position.copy(p.pos);
       p.owner = i === owner;
       locomotion(p, p.vel.length(), dt, ball.position);
+      gestureStep(p, dt);
       if (window.__rfSlide) slideCheck(p, p.vel.length());
       bodyLean(p, dt, rateNow);
     }
@@ -1816,6 +1972,21 @@ export function createStadium3D(container, opts = {}) {
         who.booked = { argue: mo.res === 'red' || mo.tick % 3 !== 0 };
         if (!st.foul || st.foul.tick !== mo.tick || st.foul.card !== who) { refAct('Ref_Card', 24, who.pos, mo.res === 'red' ? 0xd81e1e : 0xffd400); if (who.booked.argue) oneShot(who, 'Arguing', 2.6); who.booked = null; }
       }
+      // V22: reactions that do not need him to stand still (gestures over the run): the scorer's arms go up; a shot
+      // wide, over, saved or blocked: hands to the head, and the nearest team-mates cannot believe it; offside: "what?";
+      // the man who gave the foul away spreads his arms when no card comes
+      if (who && !st.rp && !who.gk) {
+        if (mo.res === 'goal') { st.scored = { p: who, t: st.playhead }; gesture(who, ANIM_CTX, 'G_ArmsUp', 0.1); }
+        else if (mo.res === 'wide' || mo.res === 'over' || mo.res === 'save' || mo.res === 'block') {
+          gesture(who, ANIM_CTX, mo.res === 'save' || mo.res === 'block' ? (mo.tick % 2 ? 'G_Shock' : 'G_What') : (mo.tick % 3 ? 'G_HandsHead' : 'G_Rue'), 0.35);
+          if (mo.res !== 'block') st.players.filter(q => q !== who && q.side === who.side && !q.gk && q.holder.visible && q.pos.distanceTo(who.pos) < 22).sort((x, y) => x.pos.distanceTo(who.pos) - y.pos.distanceTo(who.pos)).slice(0, 2)
+            .forEach((q, k) => gesture(q, ANIM_CTX, k ? 'G_What' : 'G_HandsHead', 0.55 + k * 0.3));
+        } else if (mo.res === 'offside') gesture(who, ANIM_CTX, 'G_What', 0.4);
+        else if (mo.res === 'foul' && !st.moments.some(x => (x.res === 'card' || x.res === 'red') && x.tick === mo.tick) && mo.tick % 2) {
+          const foe = st.players.filter(q => q.side !== who.side && !q.gk && q.holder.visible).sort((x, y) => x.pos.distanceTo(who.pos) - y.pos.distanceTo(who.pos))[0];
+          if (foe && foe.pos.distanceTo(who.pos) < 4) gesture(foe, ANIM_CTX, 'G_What', 0.9);
+        }
+      }
       if (mo.res === 'injury' && who) { if (!oneShot(who, 'Fall_Flat', 4.0)) oneShot(who, 'Injured_Down', 3.8); } // V19: Injured_Down keeps the hips at standing height (he floated) — fall to the grass and stay down
       opts.onMoment?.(mo);
     }
@@ -1827,7 +1998,16 @@ export function createStadium3D(container, opts = {}) {
     const hg = a[6], ag = a[7];
     if (st.lastScore && (hg > st.lastScore[0] || ag > st.lastScore[1])) {
       const scorer = hg > st.lastScore[0] ? 0 : 1;
-      if (!st.rp) for (const p of st.players) if (!p.gk) { const pool = p.side === scorer ? CELEBRATIONS : DEJECTED, n = pool[(p.i * 7 + hg + ag) % pool.length]; oneShot(p, p.A[n] ? n : p.side === scorer ? 'Victory' : 'Disappointed', 2.6); }
+      // V22: the engine runs most of them back for the kick-off at once: a standing clip only for those who stand,
+      // the others celebrate (or hang their heads) on the move — arms up as they run, not all at the same moment
+      const rate = Math.max(0.3, (st.hz / 10) * (st.slow || 1));
+      if (!st.rp) for (const p of st.players) if (!p.gk && p.holder.visible) {
+        const mine = p.side === scorer;
+        if (p.vel.length() / rate < 1.0) { const pool = mine ? CELEBRATIONS : DEJECTED, n = pool[(p.i * 7 + hg + ag) % pool.length]; oneShot(p, p.A[n] ? n : mine ? 'Victory' : 'Disappointed', 2.6); }
+        else if (st.scored?.p === p && st.playhead - st.scored.t < st.hz * 3) continue;          // the scorer's own (below)
+        else if (mine) gesture(p, ANIM_CTX, ['G_ArmsUp', 'G_Cheer', 'G_Fist', 'G_Cheer'][(p.i + hg + ag) % 4], 0.15 + (p.i % 5) * 0.14);
+        else if ((p.i + hg + ag) % 3) gesture(p, ANIM_CTX, (p.i + hg) % 2 ? 'G_HandsHead' : 'G_Rue', 0.35 + (p.i % 4) * 0.22);
+      }
       if (!st.rp) st.cheer = 3.5;
       // the net bulges where the ball went in
       const n = stadium.nets.find(q => Math.sign(q.x) === Math.sign(toX(bx)));
@@ -1835,6 +2015,15 @@ export function createStadium3D(container, opts = {}) {
       if (!st.rp) opts.onGoal?.(scorer);
     }
     st.lastScore = [hg, ag];
+    // V22: the final whistle: the winners' arms go up, the losers' heads go down, a draw gets applause (once)
+    if (st.phase === 'finished' && !st.fullTime && !st.rp && !st.free && st.playhead >= latest - 1) {
+      st.fullTime = true;
+      for (const p of st.players) if (!p.gk && p.holder.visible && p.busy <= 0) {
+        const d = (p.side ? ag - hg : hg - ag), pool = d > 0 ? CELEBRATIONS : d < 0 ? DEJECTED : ['Clapping', 'Breathing_Idle', 'Clapping'], n = pool[(p.i * 5 + hg) % pool.length];
+        if (p.vel.length() < 1) { if (n !== 'Breathing_Idle' && oneShot(p, n, 3.2) && p.A[n]) p.A[n].time = (p.i % 4) * 0.12; }   // not in unison
+        else gesture(p, ANIM_CTX, d > 0 ? 'G_ArmsUp' : d < 0 ? 'G_HandsHead' : 'G_Fist', (p.i % 5) * 0.15);
+      }
+    }
     st.cur = { bx, by, owner, players: st.players.map((p, i) => p.holder.visible ? [p.pos.x + W / 2, p.pos.z + H / 2, p.side, i] : null) };
     return { clock: a[1], second: secondHalf(a[0], a[1]), hg, ag, owner: owner >= 0 ? st.roster[owner] : null, playhead: st.playhead, bx, by, bz, ballSpeed };
   }
@@ -2000,7 +2189,8 @@ export function createStadium3D(container, opts = {}) {
   function loop(now) {
     if (!st.alive) return;
     raf = requestAnimationFrame(loop);
-    if (!container.isConnected || document.hidden) { st.last = now; return; }
+    if (!container.isConnected || document.hidden) { st.last = now; if (document.hidden) st.away = true; return; }
+    if (st.away) { st.away = false; st.wakeT = now + 2500; }   // back from another tab: if the match went on, cut to it
     const real = Math.max(0, (now - st.last) / 1000), dt = Math.min(0.1, real); st.last = now;
     // V14.4: the match clock follows real time (up to half a second per picture), so a short freeze — loading the
     // players, a slow PC — no longer leaves the picture behind and then fast-forwards (everyone skating) or jumps
@@ -2008,7 +2198,8 @@ export function createStadium3D(container, opts = {}) {
     resize();
     if (st.ready) {
       if (opts.demo) stepDemo(dt, now);
-      else { info = stepMatch(dt, now); if (info && (now | 0) % 4 === 0) stadium.drawBoard(st.short[0], st.short[1], info.hg, info.ag, clockText(info.clock, info.second)); }
+      else { try { info = stepMatch(dt, now); } catch (e) { if (!st.err) { st.err = e; console.error('3D', e); } }   // V23: one bad frame never stops the picture
+        if (info && (now | 0) % 4 === 0) stadium.drawBoard(st.short[0], st.short[1], info.hg, info.ag, clockText(info.clock, info.second)); }
     }
     updateShadows();
     animateCrowd(dt, now);

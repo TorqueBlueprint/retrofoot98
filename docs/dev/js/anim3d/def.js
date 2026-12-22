@@ -19,13 +19,14 @@
 // Measurements: window.__rfAnim_def (always on, cheap). window.__rfDefOff = true turns the rules off (measures the
 // shared default), to compare before/after in the same build.
 
-import { ensureClips, awayFromBall, tackleClip, headerClip, touchClip, planned, giveWay, reach, look, settled, turnStep, steadyGait } from './outfield.js?v=mxtekv6f';
+import { ensureClips, awayFromBall, tackleClip, headerClip, touchClip, planned, giveWay, reach, look, settled, turnStep, setPiece, gaitMotion, pickGait, finishSlide } from './outfield.js?v=mxz34xt1';
 
 const STRIDE = { Walk2: 1.48, Jog_Forward: 2.36, Run: 3.68, Dribble: 2.39, Sprint: 5.28, Jog_Backward: 1.97, Strafe_Left: 4.05, Strafe_Right: 4.05,
   Strafe_Walk_L: 1.56, Strafe_Walk_R: 1.34, Jog_Diag_FL: 2.41, Jog_Diag_FR: 2.43, Jog_Diag_BL: 2.23, Jog_Diag_BR: 2.05 };
 const BACKISH = new Set(['Jog_Backward', 'Jog_Diag_BL', 'Jog_Diag_BR', 'Strafe_Left', 'Strafe_Right', 'Strafe_Walk_L', 'Strafe_Walk_R']);
 const GROUND = new Set(['Slide_Tackle', 'Soccer_Tackle', 'Fall_Flat', 'Tripping', 'SweepFall', 'KnockedDown', 'Trip']);
 const IDLE = new Set(['Breathing_Idle', 'D_Stance']);
+const FALLS = new Set(['Fall_Flat', 'Tripping', 'SweepFall', 'KnockedDown', 'Trip']);
 const OWN_FEET = new Set(['Recv_Foot', 'Chest', 'Knee_Ball', 'Header_Nod', 'Strike_Run', 'Pass_Run', 'Run_Turn_180', 'Sprint_Turn', 'Turn_L90', 'Turn_R90', 'Run_Stop', 'Idle_Sprint', 'Header_Jump', 'D_HeadLate', 'Tackle_Stand', 'Poke', 'D_Poke', 'Stand_Up']);
 // trimmed clips made from the libraries (seconds in the source clip; contact = foot/head on the ball, from the start of the trim)
 const DERIVED = {
@@ -139,7 +140,7 @@ function faceForCurrentAction(p, ctx) {
   // the first of his actions that is still to come (or only just happened): the one this clip was started for
   const best = ctx.actsBetween(st.playhead - 0.6, st.playhead + rate * 2.5).find(a => a[K.P] === p.i);
   if (!best) return null;
-  p.defFaceAct = best[K.KIND] + '@' + best[K.TICK]; p.defActT = actTime(best); p.defActClip = p.cur;
+  p.defFaceAct = best[K.KIND] + '@' + best[K.TICK]; p.defActT = best.vt ?? actTime(best); p.defActClip = p.cur;   // (V22: vt = the ball's closest pass)
   const kick = KICKS.has(best[K.KIND]);
   const tx = ctx.toX((kick ? best[K.X1] : best[K.X0]) / 10), tz = ctx.toZ((kick ? best[K.Y1] : best[K.Y0]) / 10);
   if (Math.hypot(tx - p.pos.x, tz - p.pos.z) < 0.5) {
@@ -205,8 +206,8 @@ function syncContact(p, ctx, dt) {
   if (!act || c == null || p.defActClip !== p.cur || p.defActT == null || act.time >= c) return;
   const rate = Math.max(1, p.defRate || st.hz * (st.slow || 1)), remain = (p.defActT - st.playhead) / rate;
   if (act.paused) act.paused = false;
-  if (remain > 0.04) act.timeScale = ctx.clamp((c - act.time) / remain, 0.5, 3);
-  else act.timeScale = 3;                                          // late: hurry to the touch
+  // (V22: the last frames ran at 3× whatever was left: every touch came 0.1–0.2 s past its contact frame)
+  act.timeScale = remain > 0.01 ? ctx.clamp((c - act.time) / remain, 0.5, 3) : 1;
 }
 
 function offsideAppeal(p, ctx, real) {
@@ -232,6 +233,7 @@ function locomotion0(p, m, ctx) {
   const { speed, real, dt, faceTo } = m, st = ctx.st, rate = m.rate;
   const ts = ctx.clamp(rate * 0.75, 1, 2.2);
   giveWay(p, real, ctx); reach(p, ctx, dt); look(p, ctx, dt);       // V21: shared with the other outfield positions
+  if (setPiece(p, m, ctx)) { p.defMode = 'fwd'; p.defPrevCur = p.cur; return true; }   // V22: the set-piece routine (stand off the ball, run up)
   // a ball move has just started (by planActions or the moments): face where the ball goes / the ball
   // (also when the same clip starts again for the next touch, or the touch it was facing for is over)
   const restarted = p.busy > (p.defLastBusy ?? 0) + 0.05, stale = p.defActT != null && st.playhead > p.defActT + 0.5;
@@ -250,10 +252,10 @@ function locomotion0(p, m, ctx) {
       if (p.defFace != null) turnTo(p, p.defFace, 10, dt);
       else if (real > 0.25 && !GROUND.has(p.cur)) turnTo(p, angTo(p.vel.x, p.vel.z), 9, dt);
       p.holder.rotation.y = p.yaw; ctx.trotBlend(p, 0, dt * 3); p.busy -= dt;
-      if (p.busy > 0) return true;
+      if (p.busy > 0 || finishSlide(p, real)) return true;
       p.defFace = null;
-      if (GROUND.has(p.cur) && p.A.Stand_Up && real < 1) {   // up from the grass properly
-        ctx.play(p, 'Stand_Up', 0.2); p.A.Stand_Up.timeScale = ts; p.busy = p.A.Stand_Up.getClip().duration / ts * 0.85; p.defPrevCur = p.cur; return true;
+      if (GROUND.has(p.cur) && p.A.Stand_Up && (real < 1 || FALLS.has(p.cur))) {   // up from the grass properly (V22: after a fall always, quicker when the engine already runs him off)
+        ctx.play(p, 'Stand_Up', 0.2); p.A.Stand_Up.timeScale = ts * (real > 1 ? 1.6 : 1); p.busy = p.A.Stand_Up.getClip().duration / p.A.Stand_Up.timeScale * 0.85; p.defPrevCur = p.cur; return true;
       }
     }
   }
@@ -269,8 +271,9 @@ function locomotion0(p, m, ctx) {
   }
   const prevReal = p.lastReal ?? real; p.lastReal = real;
   const carrier = carrierNear(p, ctx, 6);
+  const gm = gaitMotion(p, ctx, real), gv = gm.v;                // V22: speed and heading over a few engine ticks, for the gait and the mode
   // ---- standing (V21: also while he only drifts on his spot — no steps from decimetre jitter)
-  if (settled(p, real, IDLE.has(p.cur)) || real <= (IDLE.has(p.cur) ? 0.3 : 0.18) || (carrier && real < 0.45)) {
+  if (settled(p, real, IDLE.has(p.cur)) || Math.min(real, gv) <= (IDLE.has(p.cur) ? 0.3 : 0.18) || (carrier && real < 0.45)) {
     p.defMode = 'fwd';
     if (p.A.Run_Stop && (p.cur === 'Run' || p.cur === 'Sprint') && prevReal > 3.2) {
       ctx.play(p, 'Run_Stop', 0.12); p.A.Run_Stop.timeScale = ts; p.busy = p.A.Run_Stop.getClip().duration / ts * 0.8; p.holder.rotation.y = p.yaw; return true;
@@ -292,32 +295,32 @@ function locomotion0(p, m, ctx) {
     return true;
   }
   // ---- moving: eyes on the ball while slow, turn and run when fast
-  const vdir = angTo(p.vel.x, p.vel.z);
+  const vdir = gm.dir;
   let want = 'fwd';
   if (faceTo) {
     const fx = faceTo.x - p.pos.x, fz = faceTo.z - p.pos.z, far = Math.hypot(fx, fz) > 40;
     const a = wrap(vdir - angTo(fx, fz)), A = Math.abs(a), side = a > 0 ? 'L' : 'R';
     const backing = p.defMode && p.defMode !== 'fwd';
     const maxBack = backing ? 3.3 : 3.0, maxSide = backing ? 3.6 : 3.3;
-    if (!(far && real > 2.6)) {
+    if (!(far && gv > 2.6)) {
       if (A < 0.6) want = 'fwd';
-      else if (A < 1.2) want = real < 5 ? 'F' + side : 'fwd';
-      else if (A < 2.0) want = real < maxSide ? 'S' + side : 'fwd';
-      else if (A < 2.6) want = real < maxBack ? 'B' + side : 'fwd';
-      else want = real < maxBack ? 'back' : 'fwd';
+      else if (A < 1.2) want = gv < 5 ? 'F' + side : 'fwd';
+      else if (A < 2.0) want = gv < maxSide ? 'S' + side : 'fwd';
+      else if (A < 2.6) want = gv < maxBack ? 'B' + side : 'fwd';
+      else want = gv < maxBack ? 'back' : 'fwd';
     }
   }
   const cur = p.defMode || 'fwd';
   if (want !== cur) {
     p.defModeT = (p.defModeT || 0) + dt;
     // from backpedalling to a run the other way it is quick (it is a turn, below); other changes need to settle
-    if (p.defModeT > (want === 'fwd' && cur !== 'fwd' && real > 3.1 ? 0.05 : 0.18)) { p.defMode = want; p.defModeT = 0; }
+    if (p.defModeT > (want === 'fwd' && cur !== 'fwd' && real > 3.1 ? 0.05 : 0.3)) { p.defMode = want; p.defModeT = 0; }
   } else p.defModeT = 0;
   const mode = p.defMode || 'fwd';
   if (mode !== 'fwd') {
     const off = { FL: 0.785, FR: -0.785, SL: 1.571, SR: -1.571, BL: 2.356, BR: -2.356, back: Math.PI }[mode];
     turnTo(p, vdir - off, 7, dt); p.holder.rotation.y = p.yaw;
-    const slow = real < 2.2;
+    const slow = gv < (p.cur.startsWith('Strafe_Walk') ? 2.5 : 1.9);
     const name = { back: 'Jog_Backward', SL: slow && p.A.Strafe_Walk_L ? 'Strafe_Walk_L' : 'Strafe_Left', SR: slow && p.A.Strafe_Walk_R ? 'Strafe_Walk_R' : 'Strafe_Right',
       FL: 'Jog_Diag_FL', FR: 'Jog_Diag_FR', BL: 'Jog_Diag_BL', BR: 'Jog_Diag_BR' }[mode];
     if (p.A[name]) { ctx.play(p, name, 0.22); p.A[name].timeScale = ctx.clamp(speed / ctx.strideOf(p, name), 0.3, 8); ctx.trotBlend(p, 0, dt); return true; }
@@ -336,13 +339,7 @@ function locomotion0(p, m, ctx) {
   if (p.A.Idle_Sprint && IDLE.has(p.cur) && real > 3.4 && prevReal < 1) {
     ctx.play(p, 'Idle_Sprint', 0.1); p.A.Idle_Sprint.timeScale = ts; p.busy = p.A.Idle_Sprint.getClip().duration / ts * 0.7; return true;
   }
-  const up = n => p.cur === n ? -0.3 : 0.2;
-  let name;
-  if (real > 4.6 + up('Sprint')) name = 'Sprint';
-  else if (p.A.Run && real > 3.0 + up('Run') + (p.cur === 'Sprint' ? -0.3 : 0)) name = 'Run';
-  else if (p.A.Walk2 && real < 1.9 - up('Walk2') + (p.cur === 'Jog_Forward' ? -0.3 : 0)) name = 'Walk2';
-  else name = 'Jog_Forward';
-  name = steadyGait(p, name, real, dt);
+  const name = pickGait(p, gv, dt, false);                        // V22: steady gaits
   ctx.play(p, name);
   const base = ctx.strideOf(p, name), w = name === 'Walk2' ? ctx.clamp(real / 1.2, 0.55, 1) : 1;
   p.A[name].timeScale = ctx.clamp(speed / (base * w), 0.3, 8);
