@@ -29,7 +29,7 @@ function freeKicks(n) {
 }
 
 test('V21: livre direto perto da área tem barreira a 9,15 m e os adversários afastam-se', () => {
-  const fks = freeKicks(8);
+  const fks = freeKicks(16);
   assert.ok(fks.length > 30, `poucos livres: ${fks.length}`);
   // opponents 9.15 m away when the ball is played (a little slack for a man still stepping back)
   const near = fks.map(({ r, before }) => Math.min(...before.filter(p => p.s !== r.side && !p.off).map(p => hyp(p.x - r.x, p.y - r.y))));
