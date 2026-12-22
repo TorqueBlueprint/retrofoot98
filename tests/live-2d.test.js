@@ -28,7 +28,9 @@ test('16 jogos 2D independentes: intervalos, subs, READY e regresso ao menu só 
  assert.equal(t0.mentality,before.m);assert.equal(t0.intensity,before.i);assert.equal(JSON.stringify(t0.tactics||{}),before.tac);
  assert.equal(live.tick(w).completed,false);
  for(const m of w.live.matches){if(m===my)continue;m.minute=89;m.phase='second';for(let k=0;k<40&&m.phase!=='finished';k++)live.stepMatch(w,m,Date.now()+k*60000);}
- const {completed}=live.tick(w);assert.equal(completed,true);
+ // V23: the round stays open ~6 s after the last whistle (the picture runs behind the engine), then closes
+ assert.equal(live.tick(w).completed,false);
+ const {completed}=live.tick(w,Date.now()+20000);assert.equal(completed,true);
  const outcomes=live.results(w);assert.equal(outcomes.length,16);
  core.advance(w,outcomes);assert.equal(w.stage,'prepare');assert.equal(w.round,1);assert.equal(w.live,null);
  assert.equal(w.lastResults.length,16);assert.equal(w.members.filter(m=>m.ready).length,0);
