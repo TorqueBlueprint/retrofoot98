@@ -186,6 +186,7 @@ export function motion(p, i, frames, dtM, pace, dt) {
       // standing: he stays on his spot while the engine's place only drifts under him
       if (m.held) { if (vl > 0.75 || v > 0.9 || Math.hypot(x - px, z - pz) > 0.95 || cut) { m.held = false; m.ox = px - x; m.oz = pz - z; } }
       else if (!cut && v < 0.4 && vl < 0.45 && Math.hypot(m.ox, m.oz) < 0.9) m.held = true;
+      if (m.held && pace < 0.4) m.dtM = Math.max(dtM, dt * 0.4);   // the match has stopped (half-time, an injury): his legs still come to rest, he does not freeze on one foot
       if (m.held) { m.s = 0; m.vx = m.vz = m.ax = m.az = m.lx = m.lz = 0; return false; }
       // off the curve (he left his spot, a kick, a fall): back onto it in half a second, at a run at most
       const L = Math.hypot(m.ox, m.oz);
