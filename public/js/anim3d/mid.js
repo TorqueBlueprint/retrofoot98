@@ -5,16 +5,16 @@
 //                            m = { speed, real, rate, dt, faceTo, prevReal }
 //
 // What a midfielder does here:
-//  - receives the ball with the part of the body that fits its height (foot swivel, thigh, high-ball cushion, head),
-//    facing where it comes from, then opens up towards where he plays next; a one-touch pass gets no receive clip
-//    (it would block the pass) and on the run the first touch is taken in stride;
-//  - picks the kick by distance and running speed: planted side-foot pass, quick jab on the move, in-stride kick,
+//  - receives the ball with the part of the body that fits its height (foot, thigh, chest, head) on the half-turn, opened
+//    towards where he plays next (openUp in outfield.js); a one-touch pass gets no receive clip (it would block the pass)
+//    and on the run the foot is put to the ball in stride;
+//  - picks the kick by distance and running speed: a short push with the inside of the foot, a longer pass in stride,
 //    full strike for long balls, switches, crosses and shots; set pieces (corner, free kick, kick-off) from a standstill;
 //  - the body turns to face the target before the foot meets the ball;
 //  - tackles (V21, shared in outfield.js): a poke or a standing tackle when slow, a stab in stride or a slide at pace;
 //  - Spin only when he really beats a man (the engine's 'dribble' = 'beat'), and not again for a while;
 //  - checks his shoulders (head turns) before a pass reaches him and now and then while his team has the ball;
-//  - bursts (Idle_Sprint) and sharp stops (Run_Stop) when offering for the ball, but not every few ticks;
+//  - runs, turns and stops with the shared legs (legs.js);
 //  - frustration after a shot of his goes wide/over or is saved.
 // Switch off with window.__midOff = true (for before/after measurements). Measurements: window.__rfAnim_mid = {}.
 
@@ -25,12 +25,12 @@ const KICK_KINDS = new Set(['pass', 'long', 'through', 'cross', 'clear', 'throw'
 const MID_CONTACT = { Knee_Ball: 0.5, Trap_D: 1.27, Kick_B: 0.43 };
 // clips played standing: when the engine carries him off at pace they give way to running legs
 const MID_STANDING = new Set(['Knee_Ball', 'Trap_D', 'Trap_C', 'Receive_Ball', 'Header_Stand', 'Soccer_Pass']);
-const KICK_CLIPS = new Set(['Pass_Run', 'Soccer_Pass', 'Strike', 'Strike_Run', 'Kick_Soccerball', 'Kick_B', 'Penalty_Kick', 'Penalty_B', 'Throw_In', 'Header_Stand', 'Header_Jump', 'Header_A', 'Soccer_Header', 'Volley']);
-const RECV_CLIPS = new Set(['Receive_Ball', 'Recv_Foot', 'Chest', 'Trap_C', 'Trap_D', 'Knee_Ball', 'Header_Stand']);
+const KICK_CLIPS = new Set(['Pass_Run', 'Pass_Run_L', 'Pass_Short', 'Pass_Short_L', 'Soccer_Pass', 'Strike', 'Strike_Run', 'Kick_Soccerball', 'Kick_B', 'Penalty_Kick', 'Penalty_B', 'Throw_In', 'Header_Stand', 'Header_Jump', 'Header_A', 'Soccer_Header', 'Volley']);
+const RECV_CLIPS = new Set(['Receive_Ball', 'Recv_Foot', 'Recv_Foot_L', 'Chest', 'Trap_C', 'Trap_D', 'Knee_Ball', 'Header_Stand']);
 const TACKLE_CLIPS = new Set(['Poke', 'Tackle_Stand', 'Pass_Run', 'Kick_Soccerball', 'Slide_Tackle']);
 const MOVING = new Set(['Walk2', 'Jog_Forward', 'Run', 'Sprint', 'Dribble', 'Jog_Backward', 'Strafe_Left', 'Strafe_Right', 'Strafe_Walk_L', 'Strafe_Walk_R', 'Jog_Diag_FL', 'Jog_Diag_FR', 'Jog_Diag_BL', 'Jog_Diag_BR']);
 const OWN_FEET = new Set(['Strike_Run', 'Run_Turn_180', 'Turn_L90', 'Turn_R90', 'Slide_Tackle', 'Run_Stop', 'Idle_Sprint', 'Soccer_Tackle', 'Header_Jump', 'Spin']);
-const IDX0 = 8, A_SPEED = 10;
+const IDX0 = 8;
 const wrap = a => Math.atan2(Math.sin(a), Math.cos(a));
 const now = () => performance.now() / 1000;
 const off = () => typeof window !== 'undefined' && window.__midOff;
@@ -38,7 +38,7 @@ const actT = a => a[0] - 1 + (a[1] || 0);
 const keyOf = a => a[0] + ':' + a[1] + ':' + a[2] + ':' + a[3];
 
 function S(p) {
-  return p.midS || (p.midS = { plans: new Map(), lastSpin: -99, lastStop: -99, lastBurst: -99, lastRecv: -99, scan: null, headAng: 0,
+  return p.midS || (p.midS = { plans: new Map(), lastSpin: -99, scan: null, headAng: 0,
     nextScan: now() + 2 + (p.i % 5), scanned: new Set(), moods: new Set(), lastPh: null, prevCur: null, active: null });
 }
 const rateOf = st => Math.max(1, st.hz * (st.slow || 1));            // match ticks per real second
@@ -60,7 +60,7 @@ function motionAt(ctx, i, t) {
 // the same player's next action after a (within 4 s of match time)
 function nextOwn(ctx, a) {
   const t = actT(a);
-  for (const b of ctx.actsBetween(t, t + 40)) if (b !== a && b[3] === a[3] && actT(b) > t) return b;
+  for (const b of ctx.actsBetween(t, t + 40)) if (b !== a && b[3] === a[3] && actT(b) >= t && ctx.st.acts.indexOf(b) > ctx.st.acts.indexOf(a)) return b;
   return null;
 }
 
@@ -68,7 +68,6 @@ function nextOwn(ctx, a) {
 function decide(p, a, ctx) {
   const { st, clamp } = ctx;
   const kind = a[2], o = String(a[12] || ''), rs = a[13] || '', apex = (a[9] || 0) / 10, t = actT(a);
-  const rate = rateOf(st), ts = tsOf(st, clamp);
   const mo = motionAt(ctx, p.i, t), v = mo.v;
   const dx = (a[7] - a[5]) / 10, dy = (a[8] - a[6]) / 10, dist = Math.hypot(dx, dy), dirYaw = Math.atan2(dx, dy);
   const turn = Math.abs(wrap(dirYaw - mo.dir));
@@ -100,15 +99,12 @@ function decide(p, a, ctx) {
     // where the ball comes from (a few ticks before the touch) and where he will play it next
     const pb = posAt(ctx, p.i, t - 3), me = posAt(ctx, p.i, t);
     if (pb && me && Math.hypot(pb.bx - me.x, pb.by - me.y) > 0.6) plan.face = Math.atan2(pb.bx - me.x, pb.by - me.y);
-    const nx = nextOwn(ctx, a), gap = nx ? (actT(nx) - t) / rate : 9;
+    const nx = nextOwn(ctx, a);
     if (nx && KICK_KINDS.has(nx[2])) { const ddx = (nx[7] - nx[5]) / 10, ddy = (nx[8] - nx[6]) / 10; if (Math.hypot(ddx, ddy) > 1) plan.faceAfter = Math.atan2(ddx, ddy); }
-    const ballV = (a[A_SPEED] || 0) / 10;
     // V21: the touch by the height the ball arrives at (head, chest, thigh, inside of the foot); none in stride or first time
     const c = touchClip(p, a, ctx);
     plan.why = c ? c[0] : 'plain';
-    // a firm ground pass to a (nearly) still player, now and then: the receive with a swivel
-    const swivel = c && c[0] === 'Recv_Foot' && v < 1.6 && (ballV > 6 || o === 'heavy') && gap > 1.25 / ts + 0.12 && now() - S(p).lastRecv > 4;
-    plan.clip = swivel ? planned(p, a, ['Receive_Ball', 1.25, 'Recv_Foot', 0.75]) : c;
+    plan.clip = c;                                               // (V23: no more swivel clip: he took it standing up, arms wide, and was cut off as he moved on)
     return plan;
   }
 
@@ -229,9 +225,6 @@ export default {
         if ((pl.clip[0] === p.cur || pl.clip[2] === p.cur) && pl.t - ph > -0.5 * rate && pl.t - ph < 2.5 * rate) { s.active = pl; break; }
       }
       if (p.cur === 'Spin') s.lastSpin = t;
-      if (p.cur === 'Receive_Ball' || p.cur === 'Trap_D' || p.cur === 'Knee_Ball') s.lastRecv = t;
-      if (p.cur === 'Run_Stop') s.lastStop = t;
-      if (p.cur === 'Idle_Sprint') s.lastBurst = t;
       s.prevCur = p.cur;
     }
 
@@ -273,13 +266,6 @@ export default {
         p.lastReal = m.real;
         return true;
       }
-    }
-
-    // offering for the ball: a burst from standing and a sharp stop, but not every few ticks
-    if (p.busy <= 0 && !p.owner) {
-      const stop = (p.cur === 'Run' || p.cur === 'Sprint') && m.real < 1.2 && m.prevReal > 3.2;
-      const burst = p.cur === 'Breathing_Idle' && m.real > 3.4 && m.prevReal < 1;
-      if ((stop && t - s.lastStop < 3) || (burst && t - s.lastBurst < 4)) p.lastReal = m.real;   // the plain run / stop instead
     }
 
     // frustration after his own shot goes wide, over or is saved (only when he is not running on)

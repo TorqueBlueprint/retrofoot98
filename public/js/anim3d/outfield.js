@@ -10,6 +10,8 @@
 //  · settled() / turnStep(): no stepping on the spot from decimetre jitter, no body that snaps round in one frame.
 // Test switch: window.__rfOutfieldOff = true turns reach() and look() off (to measure the difference).
 
+import { travelled } from './legs.js';
+
 const actTime = a => a[0] - 1 + (a[1] || 0);
 const wrap = a => Math.atan2(Math.sin(a), Math.cos(a));
 const smooth = u => { u = Math.max(0, Math.min(1, u)); return u * u * (3 - 2 * u); };
@@ -21,7 +23,6 @@ const off = () => typeof window !== 'undefined' && window.__rfOutfieldOff;
 const DERIVED = {
   Tackle_Stand: { src: 'Tackle_A', from: 0.33, to: 0.8, contact: 0.33 },     // standing tackle: a step and the leg hooked across, cut before he falls
   Poke: { src: 'Kick_B', from: 0, to: 0.5, contact: 0.25 },                  // a poke at the ball (the toe is furthest out at 0.25 s)
-  Recv_Foot: { src: 'Receive_Soccer', from: 0.13, to: 1.0, contact: 0.3 },   // first touch on the ground: the inside of the foot cushions the pass
   Chest: { src: 'Header_A', from: 0.25, to: 1.45, contact: 0.5 },            // ball at chest height: leans back and takes it on the chest
   Volley: { src: 'Strike', from: 0, to: 1.3, contact: 0.55 },                // the same swing met later, with the foot a metre up: a waist-high ball
   Header_Nod: { src: 'Header_Stand', from: 0, to: 1.43, contact: 0.5 }       // the standing header for a player still drifting (Header_Stand itself is cancelled as soon as he moves)
@@ -31,13 +32,13 @@ const DERIVED = {
 const TOUCH = {
   Poke: [-0.22, 0, 0.66], D_Poke: [-0.22, 0, 0.66], Tackle_Stand: [0.26, 0, 0.95], Slide_Tackle: [0.12, 0, 1.0], Pass_Run: [-0.1, 0, 0.75],
   Header_Stand: [0, 1.66, 0.17], Header_Nod: [0, 1.66, 0.17], Header_Jump: [0.03, 2.03, 0.15], Soccer_Header: [0.03, 2.03, 0.15], D_HeadLate: [0.03, 2.03, 0.15],
-  Chest: [0, 1.28, 0.05], Knee_Ball: [0.17, 0.88, 0.32], Recv_Foot: [-0.18, 0, 0.62], Receive_Ball: [0.28, 0, 0.25], D_Block: [-0.1, 0.45, 0.4], Volley: [0.05, 1.07, 1.03]
+  Chest: [0, 1.28, 0.05], Knee_Ball: [0.17, 0.88, 0.32], Recv_Foot: [-0.2, 0, 0.4], Recv_Foot_L: [0.2, 0, 0.4], Receive_Ball: [0.28, 0, 0.25], D_Block: [-0.1, 0.45, 0.4], Volley: [0.05, 1.07, 1.03]
 };
 // how far the body may be carried to the ball [along the grass, upwards] (m)
 const REACH_MAX = { Slide_Tackle: [0.9, 0], Tackle_Stand: [1.1, 0], Poke: [0.8, 0], D_Poke: [0.8, 0], Pass_Run: [0.8, 0],
   Header_Jump: [0.8, 0.55], Soccer_Header: [0.8, 0.55], D_HeadLate: [0.8, 0.55], Header_Stand: [0.7, 0.12], Header_Nod: [0.7, 0.12] };
 // standing touches: they give way as soon as the engine carries him off (no skating in a trap pose)
-const SOFT = new Set(['Recv_Foot', 'Chest', 'Knee_Ball', 'Header_Nod']);
+const SOFT = new Set(['Chest', 'Knee_Ball', 'Header_Nod']);
 const KICKS = new Set(['pass', 'long', 'through', 'cross', 'clear', 'throw', 'shot', 'header', 'volley', 'pen']);
 const subclips = {};
 
@@ -74,8 +75,8 @@ export function ballHeightAt(ctx, t) {
 // seconds (of real time) until this player's next action after a — a touch must be over before it
 export function gapAfter(ctx, a) {
   const st = ctx.st, t = actTime(a), rate = Math.max(1, st.hz * (st.slow || 1));
-  for (const b of ctx.actsBetween(t, t + 40)) if (b !== a && b[3] === a[3] && actTime(b) > t) return { gap: (actTime(b) - t) / rate, kick: KICKS.has(b[2]) };
-  return { gap: 9, kick: false };
+  for (const b of ctx.actsBetween(t, t + 40)) if (b !== a && b[3] === a[3] && actTime(b) > t) return { gap: (actTime(b) - t) / rate, kick: KICKS.has(b[2]), dir: KICKS.has(b[2]) && (b[7] !== b[5] || b[8] !== b[6]) ? Math.atan2(b[7] - b[5], b[8] - b[6]) : null };
+  return { gap: 9, kick: false, dir: null };
 }
 
 /**
@@ -182,17 +183,43 @@ export function touchClip(p, a, ctx) {
   // test helper (window.__rfTouchWhy = {}): why a touch got its clip or none
   const why = (r, c) => { if (window.__rfTouchWhy) (window.__rfTouchWhy[a[0] + ':' + p.i] = r); return c; };
   if (o === 'gk') return null;
+  touchMoment(p, a, ctx);                                        // V23: the foot meets the ball where it passes closest, not a metre away
   const v = speedAt(ctx, p.i, t) ?? 0, h = (a[K.APEX] || 0) / 10;
-  const { gap, kick } = gapAfter(ctx, a);
+  const { gap, kick, dir } = gapAfter(ctx, a);
+  openUp(p, a, ctx, t, dir);
   if (kick && gap < 0.55) return why('first-time', null);
   const ts = ctx.clamp((st.hz / 10) * (st.slow || 1) * 0.55, 1, 2), fits = d => gap > d / ts + 0.1;
   if (h > 1.5) return v < 2.2 && fits(0.7) ? why('head', planned(p, a, [v < 0.8 ? 'Header_Stand' : 'Header_Nod', 0.9, 'Chest', 1.0])) : why('high-run', null);
+  // V23: the first touch on the grass is laid over the legs (anim3d/legs.js), so it works standing and on the run; on the run
+  // with the foot on the side the ball comes from
+  if (h <= 0.45 && v < 5.5) {
+    if (!p.A.Recv_Foot || !fits(0.25)) return why('no-time', null);
+    const b0 = ctx.sample(t - 4), b1 = ctx.sample(t), me = posAt(ctx, p.i, t), pm = posAt(ctx, p.i, t - 3);
+    let left = false;
+    if (v > 1 && b0 && b1 && me && pm) { const bx = b0.a[2] / 10 - me.x, by = b0.a[3] / 10 - me.y, mx = me.x - pm.x, my = me.y - pm.y; left = mx * -by + my * bx > 0.25 * Math.hypot(bx, by) * Math.hypot(mx, my); }
+    return why('foot', planned(p, a, [left ? 'Recv_Foot_L' : 'Recv_Foot', 0.4, null, 0]));
+  }
   if (v > 1.7) return why('stride', null);
   if (h > 1.05) return p.A.Chest && fits(0.8) ? why('chest', planned(p, a, ['Chest', 1.0, 'Knee_Ball', 0.8])) : why('no-time', null);
   if (h > 0.45) return p.A.Knee_Ball && fits(0.6) ? why('thigh', planned(p, a, ['Knee_Ball', 0.8, 'Recv_Foot', 0.75])) : why('no-time', null);
-  return p.A.Recv_Foot && fits(0.5) ? why('foot', planned(p, a, ['Recv_Foot', 0.75, null, 0])) : why('no-time', null);
+  return why('stride', null);
 }
 
+/**
+ * V23: receiving on the half-turn: he does not wait square to the ball but opened towards where he will play it next (or
+ * the goal he attacks), so the first touch already goes that way — unless a man stands tight on that side: then he
+ * keeps his body between him and the ball. Read by steer() in legs.js (p.open: heading, until which tick).
+ */
+function openUp(p, a, ctx, t, next) {
+  if (p.open && p.open.key === a[0]) return;
+  const me = posAt(ctx, p.i, t), b = ctx.sample(t - 5); if (!me || !b) return;
+  const bx = b.a[2] / 10 - me.x, by = b.a[3] / 10 - me.y; if (Math.hypot(bx, by) < 1.5) return;
+  const own = ctx.players().find(q => q.gk && q.side === p.side), from = Math.atan2(bx, by), to = next ?? (own && own.pos.x > 0 ? -Math.PI / 2 : Math.PI / 2);
+  let turn = Math.max(-1.25, Math.min(1.25, wrap(to - from))) * 0.8;
+  const sx = me.x + Math.sin(from + turn * 1.6) * 1.5, sy = me.y + Math.cos(from + turn * 1.6) * 1.5;
+  for (const q of ctx.players()) { if (q.side === p.side || !q.holder.visible) continue; const w = posAt(ctx, q.i, t); if (w && Math.hypot(w.x - sx, w.y - sy) < 1.6) { turn *= 0.2; break; } }
+  p.open = { key: a[0], yaw: from + turn, from: t - 14, to: t + 1 };
+}
 /**
  * A standing touch gives way when the engine carries him off at pace — after the contact; before it he is still
  * arriving (the clip was picked for his speed at the touch). Call first in the module's locomotion.
@@ -329,6 +356,7 @@ export function pickGait(p, v, dt, owner) {
 }
 /** One frame of turning towards yaw: eased (k) and never faster than a body can turn (rad/s on screen). */
 export function turnStep(p, yaw, k, dt, max = 8) {
+  p.yawWant = yaw;                                               // V23: read by the shared legs (stadium3d.js locomoteOutfield)
   const d = wrap(yaw - p.yaw) * Math.min(1, dt * k), m = max * dt;
   p.yaw += Math.max(-m, Math.min(m, d));
 }
@@ -340,8 +368,13 @@ export function turnStep(p, yaw, k, dt, max = 8) {
 // a few steps behind the ball, stands, runs up and strikes it planted. When there is no time for that (he comes from
 // far away) there is no routine and the kick is played in stride.
 const SP_RS = new Set(['corner', 'fk', 'kickoff', 'pen']);
-const SP_STRIDE = { Walk2: 1.48, Jog_Forward: 2.36, Run: 3.68, Sprint: 5.28, Jog_Backward: 1.97 };
 const SP_GO = 6.5, SP_RUN = 3.2, SP_BACK = 2.5;                // m/s: getting to the run-up spot, the run-up itself, stepping back off the ball
+/** Where a man kicking from F towards dir is at second t of his clip (contact at c): some clips carry him through the ball. */
+const _th = [0, 0];
+function through(F, dir, name, t, c, k) {
+  travelled(name, t, c, _th); const S = Math.sin(dir), C = Math.cos(dir);
+  return { x: F.x + (_th[0] * S + _th[1] * C) * k, z: F.z + (_th[0] * C - _th[1] * S) * k };
+}
 export function setPiece(p, m, ctx) {
   const st = ctx.st, K = ctx.A, ph = st.playhead, rate = Math.max(1, st.hz * (st.slow || 1)), dt = m.dt, gr = m.rate;
   if (off() || st.paused || st.free || ph == null) { p.sp = null; return false; }
@@ -361,9 +394,11 @@ export function setPiece(p, m, ctx) {
       const dir = Math.atan2(dx, dy), pen = rs === 'pen', short = !pen && (rs === 'kickoff' || a[K.KIND] === 'pass' || a[K.KIND] === 'through');
       // where he stands for the kicking foot to meet the ball [to his left, forward], and the run-up behind that
       // (the right foot at the clips' contact times, measured on the bones: Penalty_Kick / Penalty_B, Soccer_Pass, Strike)
-      const tc = pen ? (ctx.roleOf(p) === 'A' && a[0] % 2 ? [-0.5, 0.63] : [-0.4, 0.25]) : short ? [-0.29, 0.15] : [-0.27, 0.35], k = p.model.scale.y / p.baseScale, c = Math.cos(dir), s = Math.sin(dir);
+      const tc = pen ? (ctx.roleOf(p) === 'A' && a[0] % 2 ? [-0.5, 0.63] : [-0.4, 0.25]) : short ? [-0.29, 0.2] : [-0.25, 0.35], k = p.model.scale.y / p.baseScale, c = Math.cos(dir), s = Math.sin(dir);
       const B = { x: ctx.toX(bx), z: ctx.toZ(by) }, F = { x: B.x - (tc[0] * c + tc[1] * s) * k, z: B.z - (-tc[0] * s + tc[1] * c) * k };
-      const ts = ctx.clamp((st.hz / 10) * (st.slow || 1) * 0.55, 1, 2), lead = (pen ? 0.75 : 0.46) / ts;
+      const ts = ctx.clamp((st.hz / 10) * (st.slow || 1) * 0.55, 1, 2), contact = pen ? 0.74 : short ? 0.46 : 0.42, lead = contact / ts;
+      // V23: the big kicks were made running up: the last steps are inside the clip, so the run-up ends that much earlier (G)
+      const G = through(F, dir, pen ? 'Penalty_Kick' : short ? 'Soccer_Pass' : 'Strike', 0, contact, k);
       const dF = Math.hypot(p.pos.x - F.x, p.pos.z - F.z);
       if (typeof window !== 'undefined' && window.__rfSP) window.__rfSP.push([rs, +until.toFixed(2), +dF.toFixed(1), dF / (SP_GO * gr) + 0.15 > until - lead ? 'far' : 'ok']);   // test hook
       if (dF / (SP_GO * gr) + 0.15 > until - lead) break;        // too far to be set in time: in stride
@@ -375,24 +410,26 @@ export function setPiece(p, m, ctx) {
       // ...unless an official stands there (the assistant at the corner flag): then from the other side
       let S0 = null;
       for (const da of short ? [-0.15, 0.15] : [-0.4, 0.4, -0.95, 0.95]) {
-        const q = { x: F.x - Math.sin(dir + da) * run, z: F.z - Math.cos(dir + da) * run };
+        const q = { x: G.x - Math.sin(dir + da) * run, z: G.z - Math.cos(dir + da) * run };
         if (!S0) S0 = q;
         if (!(st.officials || []).some(o => Math.hypot(o.pos.x - q.x, o.pos.z - q.z) < 1.4)) { S0 = q; break; }
       }
       p.busy = 0; p.lock = null;
-      r = p.sp = { t: T, dir, B, F, S0, lead, pos: { x: p.pos.x, z: p.pos.z }, phase: 0, seen: ph, v: m.real, gait: p.cur };
+      r = p.sp = { t: T, dir, B, F, G, k, S0, lead, contact, pos: { x: p.pos.x, z: p.pos.z }, phase: 0, seen: ph, v: m.real };
       break;
     }
     if (!r) return false;
   }
   r.seen = Math.max(r.seen, ph);
   const until = (r.t - ph) / rate, left = until - r.lead;
-  const dF = Math.hypot(r.pos.x - r.F.x, r.pos.z - r.F.z), dS = Math.hypot(r.pos.x - r.S0.x, r.pos.z - r.S0.z), runL = Math.hypot(r.S0.x - r.F.x, r.S0.z - r.F.z);
+  const kick = p.busy > 0 && until > -0.4 && until < r.lead + 0.05 && ctx.CONTACT[p.cur] != null && !LEGS.has(p.cur);
+  const dF = Math.hypot(r.pos.x - r.G.x, r.pos.z - r.G.z), dS = Math.hypot(r.pos.x - r.S0.x, r.pos.z - r.S0.z), runL = Math.hypot(r.S0.x - r.G.x, r.S0.z - r.G.z);
   const go = dF < runL ? SP_BACK : SP_GO;                        // stepping back from the ball is slower than running to the spot
   let tgt, ws;                                                    // where the picture takes him now, how fast (m per real second)
-  if (until < 0) { tgt = p.pos; ws = (p.busy > 0 ? 0.5 : Math.max(m.real + 2, 3.5)) * gr; }   // back onto the engine's place once the kick has played
+  if (kick) { tgt = through(r.F, r.dir, p.cur, p.A[p.cur].time, ctx.CONTACT[p.cur], r.k); ws = 6 * gr; }   // V23: he goes through the ball as the clip does
+  else if (until < 0) { tgt = p.pos; ws = (p.busy > 0 ? 0.5 : Math.max(m.real + 2, 3.5)) * gr; }   // back onto the engine's place once the kick has played
   else if (r.phase === 1 || left <= dF / (SP_RUN * gr) || (dS > 0.3 && dS / (go * gr) + runL / (SP_RUN * gr) > left)) {
-    r.phase = 1; tgt = r.F; ws = left > 0.01 ? Math.min(7.5 * gr, dF / left) : 7.5 * gr;
+    r.phase = 1; tgt = r.G; ws = left > 0.01 ? Math.min(7.5 * gr, dF / left) : 7.5 * gr;
   } else {
     // to the run-up spot, in time to stand there half a second; eases onto it
     const spare = left - runL / (SP_RUN * gr) - 0.5;
@@ -400,23 +437,19 @@ export function setPiece(p, m, ctx) {
   }
   const ox = tgt.x - r.pos.x, oz = tgt.z - r.pos.z, od = Math.hypot(ox, oz), step = Math.min(od, ws * dt);
   if (od > 1e-4) { r.pos.x += ox / od * step; r.pos.z += oz / od * step; }
-  if (until < 0 && (od < 0.08 || until < -1.5)) { p.sp = null; return false; }
+  if (until < 0 && !kick && (od < 0.08 || until < -1.5)) { p.sp = null; if (p.mot) { p.mot.ox = r.pos.x - p.mot.tx; p.mot.oz = r.pos.z - p.mot.tz; } p.holder.position.set(r.pos.x, 0, r.pos.z); return false; }   // (V23: what is left to his place is walked off, see motion())
   p.holder.position.set(r.pos.x, 0, r.pos.z);
+  r.vx = od > 1e-4 && dt > 0 ? ox / od * step / dt / gr : 0; r.vz = od > 1e-4 && dt > 0 ? oz / od * step / dt / gr : 0;   // V23: for the legs (m/s of match time)
   const wsp = dt > 0 ? step / dt : 0; r.v += (wsp / gr - r.v) * Math.min(1, dt * 12);
   if (p.busy > 0) return false;                                   // the kick itself: the module's own rules (it faces the target)
   const real = r.v, toBall = Math.atan2(r.B.x - r.pos.x, r.B.z - r.pos.z);
   if (real < 0.3 || od < 0.03) {
     turnStep(p, r.phase === 1 || Math.hypot(r.B.x - r.pos.x, r.B.z - r.pos.z) < 0.9 ? r.dir : toBall, 6, dt);
-    ctx.play(p, 'Breathing_Idle', 0.3); ctx.trotBlend(p, 0, dt); r.gait = null;
+    ctx.play(p, 'Breathing_Idle', 0.3);
   } else {
-    const mv = Math.atan2(ox, oz), back = Math.cos(mv - toBall) < -0.3 && real < 2.8 && until >= 0 && !!p.A.Jog_Backward;
-    let name = back ? 'Jog_Backward' : real < (r.gait === 'Walk2' ? 1.9 : 1.5) ? 'Walk2' : real < (r.gait === 'Jog_Forward' ? 3.9 : 3.3) ? 'Jog_Forward' : real < (r.gait === 'Sprint' ? 4.8 : 5.4) ? 'Run' : 'Sprint';
-    if (!p.A[name]) name = 'Jog_Forward';
-    r.gait = name;
+    const mv = Math.atan2(ox, oz), back = Math.cos(mv - toBall) < -0.3 && real < 2.8 && until >= 0;
     turnStep(p, back ? mv + Math.PI : mv, 10, dt, 10);
-    ctx.play(p, name, 0.2);
-    const w = ctx.clamp(real / (SP_STRIDE[name] * 0.9), 0.55, 1);
-    p.A[name].timeScale = ctx.clamp(Math.max(wsp, 0.3 * gr) / (ctx.strideOf(p, name) * w), 0.3, 8); ctx.trotBlend(p, (1 - w) / w, dt);
+    ctx.play(p, 'Jog_Forward', 0.2);                             // (V23: on his legs; the mix in legs.js picks the gait)
   }
   p.holder.rotation.y = p.yaw; p.lastReal = real; p.mode = 'fwd';
   return true;
