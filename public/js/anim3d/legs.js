@@ -362,7 +362,7 @@ export function stepLegs(p, dt, rate) {
   // longer or shorter so that the standing foot is down, under the body, at the touch
   if (p.stride > 0.04 && cad > 0.5) { let e = ((p.strideFoot || 0) - L.ph - cad * p.stride) % 1; if (e < -0.5) e += 1; else if (e > 0.5) e -= 1; L.adj = clamp(e / (cad * p.stride), -0.3, 0.35); }
   else L.adj = 0;
-  p.stride = 0;
+  p.stride = 0; L.cad = cad * (1 + L.adj);                        // strides a match second (ball.js times the dribbler's touches with it)
   const adv = cad * dtM * (1 + L.adj);
   const scr = dt > 0 ? adv / dt : 0, over = scr > 6 ? (6 + (scr - 6) * 0.4) / scr : 1;   // at 4x and 6x: above 6 strides a second on screen the legs would only flicker
   L.ph = (L.ph + adv * over) % 2;

@@ -466,6 +466,34 @@ const GEST = { G_ArmsUp: ['Victory', 0.55, 2.4], G_Cheer: ['Cheer', 0.2, 2.0], G
 const LEGS = new Set(['Walk2', 'Jog_Forward', 'Run', 'Sprint', 'Dribble', 'Jog_Backward', 'Strafe_Left', 'Strafe_Right', 'Strafe_Walk_L', 'Strafe_Walk_R',
   'Jog_Diag_FL', 'Jog_Diag_FR', 'Jog_Diag_BL', 'Jog_Diag_BR', 'Breathing_Idle', 'D_Stance', 'Soccer_Idle', 'Run_Turn_180', 'Sprint_Turn', 'Turn_L90', 'Turn_R90', 'Run_Stop', 'Idle_Sprint']);
 const gclips = {};
+/**
+ * V23: no clip in the library puts the hands on the head ("Defeated" only drops it): the arms of this gesture are worked
+ * out once on the skeleton itself, both elbows out to the sides and the hands on top of the head.
+ */
+function handsOnHead(p, ctx, clip) {
+  const T = ctx.THREE, bone = n => p.model.getObjectByName('mixamorig5' + n), V = () => new T.Vector3(), at = o => o.getWorldPosition(V());
+  const arms = [['Left', 1], ['Right', -1]].map(([n, s]) => ({ s, arm: bone(n + 'Arm'), fore: bone(n + 'ForeArm'), hand: bone(n + 'Hand') })), head = bone('Head');
+  if (!head || arms.some(a => !a.arm || !a.fore || !a.hand)) return clip;
+  const tracks = clip.tracks.map(t => ({ t, b: p.model.getObjectByName(t.name.split('.')[0]) })).filter(x => x.b), keep = tracks.map(x => x.b.quaternion.clone());
+  for (const { t, b } of tracks) b.quaternion.fromArray(t.createInterpolant().evaluate(clip.duration / 2));
+  p.holder.updateMatrixWorld(true);
+  const up = new T.Vector3(0, 1, 0), fwd = new T.Vector3(Math.sin(p.holder.rotation.y), 0, Math.cos(p.holder.rotation.y)), left = V().crossVectors(up, fwd), made = [];
+  const aim = (b, child, to) => {                                 // turns bone b so that its child lies towards `to`
+    const o = at(b), q = new T.Quaternion().setFromUnitVectors(at(child).sub(o).normalize(), to.clone().sub(o).normalize());
+    b.quaternion.copy(b.parent.getWorldQuaternion(new T.Quaternion()).invert().multiply(q.multiply(b.getWorldQuaternion(new T.Quaternion()))));
+    b.updateMatrixWorld(true); made.push([b.name, b.quaternion.toArray()]);
+  };
+  for (const a of arms) {
+    const S = at(a.arm), E = at(a.fore), la = E.distanceTo(S), lb = at(a.hand).distanceTo(E);
+    const goal = at(head).addScaledVector(left, a.s * 0.11).addScaledVector(up, 0.15).addScaledVector(fwd, 0.01), line = goal.clone().sub(S), d = Math.min(line.length(), (la + lb) * 0.98); line.normalize();
+    const along = (la * la - lb * lb + d * d) / (2 * d), side = Math.sqrt(Math.max(0, la * la - along * along));
+    const pole = left.clone().multiplyScalar(a.s).addScaledVector(fwd, 0.45); pole.addScaledVector(line, -pole.dot(line)).normalize();
+    aim(a.arm, a.fore, S.clone().addScaledVector(line, along).addScaledVector(pole, side)); aim(a.fore, a.hand, goal);
+  }
+  tracks.forEach((x, k) => x.b.quaternion.copy(keep[k])); p.holder.updateMatrixWorld(true);
+  const names = new Set(made.map(m => m[0] + '.quaternion'));
+  return new T.AnimationClip(clip.name, clip.duration, clip.tracks.filter(t => !names.has(t.name)).concat(made.map(([n, q]) => new T.QuaternionKeyframeTrack(n + '.quaternion', [0, clip.duration], [...q, ...q]))));
+}
 /** Starts a gesture (see GEST) after `delay` seconds — or once the shot he is still swinging through is over. */
 export function gesture(p, ctx, name, delay = 0) {
   const g = GEST[name], src = g && p.A[g[0]];
@@ -475,6 +503,7 @@ export function gesture(p, ctx, name, delay = 0) {
   if (!clip) {
     const c = T.AnimationUtils.subclip(src.getClip(), name, Math.round(g[1] * 30), Math.round(g[2] * 30), 30);
     clip = gclips[name] = new T.AnimationClip(name, c.duration, c.tracks.filter(t => UPPER.test(t.name) && /\.quaternion$/.test(t.name)));
+    if (name === 'G_HandsHead') clip = gclips[name] = handsOnHead(p, ctx, clip);
   }
   if (p.gest) p.gest.act.stop();
   const act = p.mixer.clipAction(clip);
