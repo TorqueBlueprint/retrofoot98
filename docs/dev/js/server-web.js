@@ -2236,7 +2236,8 @@ function tick(e, m) {
       // V21: never from a distance — corners used to be "taken" with the taker still 12–32 m away once the patience ran out.
       // Out of patience he takes it as soon as he is there; only after ~14 s is he put on the ball
       else if (r.wait < -25 - HOLD - (r.wall ? 60 : 0)) {
-        if (there) takeRestart(e, taker);
+        // V23: late or not, he stops and looks up first (a taker with a long way to the flag used to hit it on the run)
+        if (there) { if (r.held >= Math.min(HOLD, 9)) takeRestart(e, taker); }
         else if (r.wait < -140) { taker.x = sx; taker.y = sy; taker.vx = taker.vy = 0; takeRestart(e, taker); }
       }
     }
@@ -2585,7 +2586,9 @@ function tick(e, m) {
     if (e.flight) e.flight.t++;
     if (e.flight && e.flight.kind === 'cross' && e.flight.t >= e.flight.T - 2) aerialDuel(e);
     if (e.shot) resolveShot(e);
-    else if (!e.restart) { // V17: the aerial duel may already have put the ball out (corner): then nobody plays it
+    // V17: the aerial duel may already have put the ball out (corner): then nobody plays it. V23: or given it to somebody (the
+    // keeper claiming a cross): it was won again in the same tick, which wiped his hold, and the ball left his hands at once
+    else if (!e.restart && b.own < 0) {
       // control / interception
       let best = -1, bd = 1e9;
       // FIX (goal not given): a ball that has already crossed a goal line is out of play (a goal between the posts):
