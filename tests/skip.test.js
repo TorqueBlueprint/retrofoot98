@@ -41,7 +41,7 @@ test('pedido HTTP "live-skip": recusado com o próprio jogo a decorrer, aceite s
     assert.equal((await skip('tok-a')).status, 409, 'com o próprio jogo a decorrer não salta');
     assert.equal((await skip('tok-b')).status, 200, 'sem jogo, salta');
     let done = 0;
-    for (let i = 0; i < 120; i++) {
+    for (let i = 0; i < 240; i++) {   // (V24: up to a minute: matches are a fifth longer, and a busy machine is slower)
       const s = await (await fetch(`http://127.0.0.1:${p}/api/worlds/${w.id}/live-frame`, { headers: { Cookie: 'sid=tok-b' } })).json();
       done = (s.scores || []).filter(x => x.phase === 'finished').length;
       if (done >= 15) break;

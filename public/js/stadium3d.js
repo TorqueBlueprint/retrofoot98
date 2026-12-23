@@ -14,7 +14,7 @@ import { UnrealBloomPass } from '../vendor/three/jsm/postprocessing/UnrealBloomP
 import { GTAOPass } from '../vendor/three/jsm/postprocessing/GTAOPass.js';
 import { OutputPass } from '../vendor/three/jsm/postprocessing/OutputPass.js';
 import { ROLE_ANIM } from './anim3d/index.js';
-import { trackFrames, setWindow, motion, freeMotion, initLegs, fadeLegs, steer, stepLegs, leanLegs, freeFeet, plantFeet, isLegs, startOver, overTail, LEG_CLIPS, OVER_LEGS, OVER_CONTACT } from './anim3d/legs.js';
+import { trackFrames, setWindow, motion, freeMotion, initLegs, fadeLegs, steer, stepLegs, leanLegs, freeFeet, plantFeet, plantKeeper, isLegs, startOver, overTail, LEG_CLIPS, OVER_LEGS, OVER_CONTACT } from './anim3d/legs.js';
 import { turnStep, speedAt, gesture, gestureStep, finishSlide } from './anim3d/outfield.js';
 import { isCut, dribbleBall, afterKick, deadBall, ballInNet, spinBall, drawnHeight, BALL_R, leadEye } from './anim3d/ball.js';   // V23
 import { goalScene, sceneStep, stop as stopScene } from './anim3d/celebrate.js';
@@ -871,7 +871,14 @@ export function createStadium3D(container, opts = {}) {
     // shorts: the club's second colour when it reads well against the shirt, otherwise a darker shirt colour
     const kitOf = c => { const a = new THREE.Color(c[0]), b = new THREE.Color(c[1] || c[0]); const far = Math.abs(luma(c[0]) - luma(c[1] || c[0])) > 0.18 || a.distanceTo?.(b) > 0.5;
       return { shirt: c[0], shorts: far ? (c[1] || c[0]) : '#' + a.clone().multiplyScalar(0.55).getHexString(), socks: c[0] }; };
-    const kits = [kitOf(colors.home), kitOf(colors.away)], gkKits = [{ shirt: '#e9d23a', shorts: '#1d1d1d', socks: '#e9d23a', gloves: '#f4f4f4' }, { shirt: '#2bb673', shorts: '#1d1d1d', socks: '#2bb673', gloves: '#f4f4f4' }];
+    const kits = [kitOf(colors.home), kitOf(colors.away)], worn = [colors.home[0], colors.away[0]];
+    // V24: the referee and the two keepers each in a colour nobody else on the pitch wears (first choice first): a yellow
+    // referee looked just like a yellow keeper, and a keeper in green like the ten men of a green side
+    const rgb = h => { const v = parseInt(String(h).replace('#', '').padEnd(6, '0').slice(0, 6), 16); return [v >> 16 & 255, v >> 8 & 255, v & 255]; };
+    const apart = (a, b) => { const p = rgb(a), q = rgb(b); return Math.hypot(p[0] - q[0], p[1] - q[1], p[2] - q[2]); };
+    const freeColour = list => { const gap = c => Math.min(...worn.map(w => apart(c, w))), c = list.find(h => gap(h) > 100) || list.slice().sort((a, b) => gap(b) - gap(a))[0]; worn.push(c); return c; };
+    const refHex = freeColour(['#161616', '#f0c419', '#e0559a', '#4fc3e8']);
+    const gkKits = [['#e9d23a', '#f07f1e', '#8e44c9', '#2bb673'], ['#2bb673', '#8e44c9', '#f07f1e', '#4fc3e8']].map(l => { const c = freeColour(l); return { shirt: c, shorts: '#1d1d1d', socks: c, gloves: '#f4f4f4' }; });
     const makeMan = (i, side, gk) => {
       const model = cloneSkinned(asset.scene);
       model.scale.setScalar(asset.scale);
@@ -890,10 +897,8 @@ export function createStadium3D(container, opts = {}) {
     };
     for (let i = 0; i < 22; i++) st.players.push(makeMan(i, i < 11 ? 0 : 1, i === 0 || i === 11));
     st.makeMan = makeMan;
-    // officials: referee and two assistant referees (black kit, yellow if a team already plays in a dark kit)
+    // officials: referee and two assistant referees (black kit, another colour if a team already plays in a dark one)
     if (!opts.demo) {
-      const lum = h => { const c = new THREE.Color(h); return 0.3 * c.r + 0.59 * c.g + 0.11 * c.b; };
-      const refHex = Math.min(lum(colors.home[0]), lum(colors.away[0])) < 0.18 ? '#f0c419' : '#161616';
       const refKit = { shirt: refHex, shorts: '#141414', socks: refHex, numbers: false };
       const flagMats = [new THREE.MeshBasicMaterial({ color: 0xffd400, side: THREE.DoubleSide }), new THREE.MeshBasicMaterial({ color: 0xe02020, side: THREE.DoubleSide })];
       ['ref', 'ar1', 'ar2'].forEach((role, k) => {
@@ -916,13 +921,15 @@ export function createStadium3D(container, opts = {}) {
         const mixer = new THREE.AnimationMixer(model);
         const A = {}; for (const n in asset.clips) A[n] = mixer.clipAction(asset.clips[n]);
         if (A.Trot_Base) { A.Trot_Base.play(); A.Trot_Base.timeScale = 0; A.Trot_Base.setEffectiveWeight(0); }
-        A.Breathing_Idle.play(); mixer.update(Math.random() * 2);
+        A.Breathing_Idle.play(); mixer.update(0);
         const z0 = role === 'ar1' ? -H / 2 - 1.2 : role === 'ar2' ? H / 2 + 1.2 : 8;
         holder.position.set(role === 'ar1' ? 10 : role === 'ar2' ? -10 : -6, 0, z0);
         let card = null;
         const hand = role === 'ref' ? model.getObjectByName('mixamorig5RightHand') : null;
         if (hand) { card = new THREE.Mesh(new THREE.PlaneGeometry(7, 10), new THREE.MeshBasicMaterial({ color: 0xffd400, side: THREE.DoubleSide })); card.position.set(0, 12, 3); card.visible = false; hand.add(card); }
-        st.officials.push({ role, holder, mixer, A, cur: 'Breathing_Idle', pos: holder.position, vel: new THREE.Vector3(), yaw: 0, flagUp: 0, busy: 0, card });
+        const o = { role, i: 23 + k, holder, model, baseScale: asset.scale, mixer, A, cur: 'Breathing_Idle', pos: holder.position, vel: new THREE.Vector3(), yaw: 0, flagUp: 0, busy: 0, card };
+        A.Breathing_Idle.stop(); initLegs(THREE, o); o.legs.ready = 0.2;   // V24: on the players' legs (anim3d/legs.js)
+        st.officials.push(o);
       });
     }
     st.ready = true;
@@ -1391,23 +1398,20 @@ export function createStadium3D(container, opts = {}) {
       const vmax = (fc ? 8.5 : o.role === 'ref' ? 7 : 7.5) * rate, sp = Math.min(vmax, d * 1.6 * rate);
       o.vel.lerp(tmp.set(d > 0.05 ? dx / d * sp : 0, 0, d > 0.05 ? dz / d * sp : 0), Math.min(1, dt * 4 * rate));
       o.pos.addScaledVector(o.vel, dt);
-      const speed = o.vel.length() / rate;
       // assistants run sideways along the line, everybody keeps an eye on the ball
       const eye = o.busy > 0 && o.look ? o.look : bp;                 // V21: while he signals he looks at the player concerned
       const ry = o.flagUp > 0 ? (o.pos.z < 0 ? 0 : Math.PI) : Math.atan2(eye.x - o.pos.x, eye.z - o.pos.z);   // V22: flag up, he faces the pitch
-      let dr = ry - o.yaw; dr = Math.atan2(Math.sin(dr), Math.cos(dr)); o.yaw += dr * Math.min(1, dt * 5);
-      o.holder.rotation.y = o.yaw;
-      if (o.busy > 0) { o.busy -= dt; o.holder.rotation.y = o.yaw; if (o.busy <= 0 && o.card) o.card.visible = false; o.mixer.update(dt); if (o.busy > 0) continue; }
-      const sideways = o.role !== 'ref' && speed > 0.6;
-      const name = speed > 5.2 && !sideways ? 'Sprint' : speed > 0.6 ? (sideways && o.A.Strafe_Left ? (Math.sign(o.vel.x) === Math.sign(Math.cos(o.yaw)) ? 'Strafe_Left' : 'Strafe_Right') : 'Jog_Forward') : 'Breathing_Idle';
-      if (o.cur !== name && o.A[name]) { const nx = o.A[name]; nx.reset(); nx.play(); o.A[o.cur].crossFadeTo(nx, 0.25, false); o.cur = name; }
-      let tw = 0;
-      const vis = o.vel.length();
-      if (name === 'Jog_Forward') { const w = clamp((speed - 0.1) / 2.0, 0.35, 1); tw = (1 - w) / w; o.A[name].timeScale = clamp(vis / (2.36 * w), 0.3, 8); }
-      else if (o.A[name] && name !== 'Breathing_Idle') o.A[name].timeScale = clamp(vis / (STRIDE[name] || 2.36), 0.3, 8);
-      if (o.A.Trot_Base) { const w0 = o.A.Trot_Base.getEffectiveWeight(); o.A.Trot_Base.setEffectiveWeight(w0 + (tw - w0) * Math.min(1, dt * 8)); }
+      // V24: officials run, side-step and turn on the same legs as the players (they skated on nine steps out of ten)
+      if (o.busy > 0) {
+        const dr = Math.atan2(Math.sin(ry - o.yaw), Math.cos(ry - o.yaw)); o.yaw += dr * Math.min(1, dt * 5);
+        o.busy -= dt; if (o.busy <= 0) { if (o.card) o.card.visible = false; play(o, 'Breathing_Idle', 0.25); }
+      }
+      const m = freeMotion(o, o.vel.x / rate, o.vel.z / rate, dt * rate); m.x = o.pos.x; m.z = o.pos.z;
+      o.aim = o.flagUp > 0 ? ry : null; o.aimIn = 0.5;
+      if (o.busy <= 0) steer(o, dt, 'D', eye, null, st.playhead);
+      stepLegs(o, dt); o.holder.rotation.y = o.yaw;
       const f = o.holder.userData.flag;
-      o.mixer.update(dt);
+      freeFeet(o); o.mixer.update(dt); plantFeet(THREE, o, dt);
       if (f) { o.flagUp = Math.max(0, o.flagUp - dt); flagArm(o, f); }
     }
   }
@@ -1427,12 +1431,12 @@ export function createStadium3D(container, opts = {}) {
   // dur: length of the signal in match ticks (V21), so it fits the engine's pause at any game speed
   function refAct(name, dur, at, cardColor) {
     const o = st.officials.find(q => q.role === 'ref'); if (!o || !o.A[name]) return;
-    const nx = o.A[name]; nx.reset(); nx.setLoop(THREE.LoopOnce, 1); nx.clampWhenFinished = true; nx.play();
+    const nx = o.A[name]; nx.setLoop(THREE.LoopOnce, 1); nx.clampWhenFinished = true;
+    if (o.cur === name) { nx.reset(); nx.play(); } else play(o, name, 0.15);
     // V21: at a faster game speed the signal is quicker too, so it still ends before the free kick is taken
     const secs = dur / (st.tps || st.hz || 10);
     nx.timeScale = clamp(0.13 * dur / secs, 1, 3);                   // 1.3× at normal speed, the same gesture in fewer real seconds when faster
-    if (o.cur !== name) o.A[o.cur]?.crossFadeTo(nx, 0.15, false);
-    o.cur = name; o.busy = secs; o.look = at || null;
+    o.busy = secs; o.look = at || null;
     if (at) o.yaw = Math.atan2(at.x - o.pos.x, at.z - o.pos.z);
     if (o.card) { o.card.visible = !!cardColor; o.card.scale.setScalar(1.6); if (cardColor) o.card.material.color.setHex(cardColor); }   // V21: a little oversized, to be read from the stands
   }
@@ -2137,7 +2141,7 @@ export function createStadium3D(container, opts = {}) {
       opts.onMoment?.(mo);
     }
     syncContacts();
-    for (const p of st.players) { if (p.legs) { if (p.plant && LEG_CLIPS.has(p.cur)) p.plant = null; freeFeet(p); p.mixer.update(dt); if (p.holder.visible) plantFeet(THREE, p, dt); } else p.mixer.update(dt); }
+    for (const p of st.players) { if (p.legs) { if (p.plant && LEG_CLIPS.has(p.cur)) p.plant = null; freeFeet(p); p.mixer.update(dt); if (p.holder.visible) plantFeet(THREE, p, dt); } else { freeFeet(p); p.mixer.update(dt); if (p.holder.visible) plantKeeper(THREE, p, dt, Math.max(0.3, (st.hz / 10) * (st.slow || 1)), 1 / (1 + (p.A.Trot_Base?.getEffectiveWeight() || 0))); } }   // V24: his feet too
     throwHold(dt);
     if (fresh.visible && st.thr) fresh.position.lerp(ball.position, st.thr.k);   // V23: the new ball goes straight to the thrower's hands
     stepOfficials(dt);

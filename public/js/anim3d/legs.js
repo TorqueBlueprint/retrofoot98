@@ -36,6 +36,8 @@ const CLIP = {
 // two of the diagonals slide in the clip itself (a planted foot moving at 1 m/s and more): the other side's is used, mirrored
 const MIRROR = { Jog_Diag_FL: 'Jog_Diag_FR', Jog_Diag_BR: 'Jog_Diag_BL' };
 const NODES = Object.keys(CLIP), K = Object.fromEntries(NODES.map((n, i) => [n, i]));
+// which way each of them goes, seen from the body [forward, to his left]
+const WAY = NODES.map(n => { const a = { Jog_Diag_FL: 1, Jog_Diag_FR: -1, Strafe_Walk_L: 2, Strafe_Walk_R: -2, Strafe_Left: 2, Strafe_Right: -2, Jog_Diag_BL: 3, Jog_Diag_BR: -3, Jog_Backward: 4 }[n] || 0; return [Math.cos(a * Math.PI / 4), Math.sin(a * Math.PI / 4)]; });
 const STANCES = new Set(['Breathing_Idle', 'D_Stance', 'Soccer_Idle']);
 // single moves the old system used around a run: with the mix they are not needed (asking for one is asking for the legs)
 const FLOURISH = new Set(['Run_Turn_180', 'Sprint_Turn', 'Turn_L90', 'Turn_R90', 'Run_Stop', 'Idle_Sprint', 'Walk_Start', 'Walk_Turn_180']);
@@ -119,7 +121,7 @@ export function setWindow(frames, lo, u) {
 const PLANT_PRE = 0.12, PLANT_POST = 0.25;                       // real seconds either side of the contact
 const _tr = [0, 0];
 const FOOT = { Strike: [-0.25, 0.35], Soccer_Pass: [-0.29, 0.22], Strike_Run: [-0.38, 0.38], Stab: [-0.38, 0.4], Pass_Run: [-0.36, 0.38], Pass_Run_L: [0.36, 0.38], Pass_Short: [-0.16, 0.36], Pass_Short_L: [0.15, 0.34] };   // where the kicking foot is at the contact [to his left, forward]
-const mot = p => p.mot || (p.mot = { fresh: false, x: 0, z: 0, vx: 0, vz: 0, ax: 0, az: 0, lx: 0, lz: 0, ox: 0, oz: 0, held: false, s: 0, seg: -1, dtM: 0, tx: 0, tz: 0 });
+const mot = p => p.mot || (p.mot = { fresh: false, x: 0, z: 0, vx: 0, vz: 0, ax: 0, az: 0, lx: 0, lz: 0, gx: 0, gz: 0, nx: 0, nz: 0, ox: 0, oz: 0, held: false, s: 0, seg: -1, dtM: 0, tx: 0, tz: 0 });
 /**
  * For a ball move (p.plant, set with its clip in stadium3d.js): how far off his path the picture has him, so that the foot
  * meets the ball (out: metres along x and z). A planted kick or a trap: he stands, for the contact, where the engine has
@@ -166,6 +168,7 @@ export function motion(p, i, frames, dtM, pace, dt) {
     x += W_POS[j] * qx; z += W_POS[j] * qz; vx += W_VEL[j] * qx; vz += W_VEL[j] * qz;
     ax += W_ACC[j] * qx; az += W_ACC[j] * qz; lx += W_LEAD[j] * qx; lz += W_LEAD[j] * qz;
   }
+  headed(m, frames, a, hi, x, z, dt > 0 ? dtM / dt : 1);
   // a different stretch of his path (after a cut), or the picture itself has jumped
   const seg = frames[lo].brk & (1 << i) ? frames[lo][0] : -1, jump = Math.hypot(x - m.tx, z - m.tz);
   const cut = !p.seen || (seg !== m.seg && jump > 1.5) || jump > 14, px = m.x, pz = m.z;
@@ -195,21 +198,38 @@ export function motion(p, i, frames, dtM, pace, dt) {
       const L = Math.hypot(m.ox, m.oz);
       if (L > 1e-3) {
         const s = Math.min(L * (1 - Math.exp(-dtM * 2.5)), Math.max(1.5, FASTEST - v) * dtM) / L;
-        let sx = x + m.ox * (1 - s) - px, sz = z + m.oz * (1 - s) - pz; const o = Math.hypot(sx, sz), lim = (m.s + PUSH_OFF * dtM) * dtM;   // from standing he has to get going first
+        let sx = x + m.ox * (1 - s) - px, sz = z + m.oz * (1 - s) - pz; const o = Math.hypot(sx, sz), far = ramp(L, 0.4, 1);
+        // V24: ...and turned round first: after a slide he made up five metres at 35 km/h (22 mph), backwards
+        const turned = far > 0 && o > 1e-6 ? 2.5 + 7 * ramp((sx * Math.sin(p.yaw) + sz * Math.cos(p.yaw)) / o, -0.3, 0.6) : 99, lim = Math.min(m.s + PUSH_OFF * dtM, turned + 9 * (1 - far)) * dtM;   // from standing he has to get going first
+        if (far > 0) { const q = -far * Math.min(2.5, 6 / L); lx += m.ox * q; lz += m.oz * q; m.nx += m.ox * q; m.nz += m.oz * q; m.gx += m.ox * q; m.gz += m.oz * q; }   // he runs, and turns, for where he has to be
         if (o > lim && L > 0.1) { sx *= lim / o; sz *= lim / o; }
         m.ox = px + sx - x; m.oz = pz + sz - z; if (dtM > 1e-6) { vx = sx / dtM; vz = sz / dtM; }
       } else m.ox = m.oz = 0;
     }
   }
-  m.x = x + m.ox; m.z = z + m.oz; if (dtM > 1e-6) m.s = cut ? v : Math.hypot(m.x - px, m.z - pz) / dtM;
+  m.x = x + m.ox; m.z = z + m.oz; if (dtM > 1e-6) m.s = cut ? v : still === 1 ? 0 : Math.hypot(m.x - px, m.z - pz) / dtM;
   let k = 1 - still;
   if (pace < 0.4) { k *= pace / 0.4; m.dtM = Math.max(dtM, dt * 0.4); }             // the match slows to a stop: so do his legs, in real time
   m.vx = vx * k; m.vz = vz * k; m.ax = still ? 0 : ax * k; m.az = still ? 0 : az * k; m.lx = lx * k; m.lz = lz * k;
   return cut;
 }
+/**
+ * V24: what is coming on his path, read by steer(): the mean velocity over the next AIM_T ticks (m.gx, m.gz: a run, or only
+ * a step or two?), and the velocity at the moment a turn begun now would be half done (m.nx, m.nz) — later the faster the
+ * match is played (x times real time): on screen nobody turns faster than an eye follows.
+ */
+const AIM_T = 8;
+function headed(m, frames, a, hi, x, z, fast) {
+  const c = Math.min(win.lo + Math.round((0.2 + 1.7 / Math.min(7.5, 8.5 / Math.max(fast, 0.5))) / TICK), win.lo + AHEAD - 2, hi - 2);
+  if (c > win.lo) { const o = frames[c - 2].q, w = frames[c + 2].q; m.nx = (w[a] - o[a]) / (4 * TICK); m.nz = (w[a + 1] - o[a + 1]) / (4 * TICK); } else { m.nx = m.lx; m.nz = m.lz; }
+  const k = Math.min(win.lo + AIM_T, hi - 1), n = k - win.lo + win.u;
+  if (n < 3) { m.gx = m.lx; m.gz = m.lz; return; }              // (nothing known beyond: a cut, out of frames)
+  const q0 = frames[k].q, q1 = frames[k + 1].q, u = win.u, s = 1 / ((k - win.lo) * TICK);
+  m.gx = (q0[a] + (q1[a] - q0[a]) * u - x) * s; m.gz = (q0[a + 1] + (q1[a + 1] - q0[a + 1]) * u - z) * s;
+}
 /** For a player who is not on the engine's path (menu background, walking off): the motion from his own velocity. */
 export function freeMotion(p, vx, vz, dtM) {
-  const m = mot(p); m.vx = m.lx = vx; m.vz = m.lz = vz; m.ax = m.az = 0; m.dtM = dtM; m.held = false; m.fresh = false;
+  const m = mot(p); m.vx = m.lx = m.gx = m.nx = vx; m.vz = m.lz = m.gz = m.nz = vz; m.ax = m.az = 0; m.dtM = dtM; m.held = false; m.fresh = false;
   return m;
 }
 
@@ -256,7 +276,7 @@ export function initLegs(T, p) {
   const act = NODES.map(n => p.A[n] || null), L = p.legs = {
     act, W: new Float64Array(NODES.length), T: new Float64Array(NODES.length), D: act.map(a => a ? a.getClip().duration : 1),
     ph: (p.i * 0.37) % 1, w: 1, to: 1, rate: 0, easy: p.A.Breathing_Idle, low: null, ready: 0, alert: 0, own: 0,
-    yv: 0, side: 0, relS: 0, turn: null, tw: 0, turnL: null, turnR: null, adj: 0
+    yv: 0, side: 0, relS: 0, going: false, turn: null, tw: 0, turnL: null, turnR: null, adj: 0
   };
   const from = Object.fromEntries(Object.values(OVER).map(o => [o[0], p.A[o[0]]?.getClip()]));
   for (const n in OVER) {
@@ -288,6 +308,10 @@ function openAngle(v, role) {
   const [v1, v2, v3] = OPEN[role] || OPEN.M;
   return v <= v1 ? Math.PI : v < v2 ? Math.PI + (0.9 - Math.PI) * ramp(v, v1, v2) : 0.9 * (1 - ramp(v, v2, v3));
 }
+// V24: ...and that holds for a step or two and for a man close to the play. One who is going somewhere (L.going: his path
+// over the next 0.8 s, at a jog or — with the ball far away — at a walk) turns his hips to the run at once, the shoulders a
+// little open, the head on the ball: a line that shifted across did it side-stepping, chest to the ball 30 m away.
+const GO_NEAR = 2.3, GO_FAR = 1.5, GO_OFF = 0.65, CLOSE = 12, AWAY = 30, HIPS = 0.6, SOON = 1.8;   // m/s near / far from the ball, share of it to stop; m; rad; m/s
 /**
  * Turns the body (p.yaw). face = what he looks at (world point or null), want = the heading a position module asks for
  * while he stands (or null). p.aim = the way he is about to play the ball. Returns true while he stands.
@@ -297,9 +321,10 @@ export function steer(p, dt, role, face, want, tick) {
   if (!(dtM > 0)) return m.held;
   let eye = face ? Math.atan2(face.x - m.x, face.z - m.z) : null;
   const o = p.open; if (o && eye != null) { if (tick > o.to || tick < o.from - 30) p.open = null; else if (tick > o.from) eye = o.yaw; }   // waiting for a pass, half turned (outfield.js)
+  const soon = p.aim == null && Math.hypot(m.nx, m.nz) > SOON ? Math.atan2(m.nx, m.nz) : null;   // V24: about to run off that way
   if (v < 0.25 && vl < 0.45) {
     L.yv = 0; L.side = 0;
-    const to = p.aim ?? want ?? eye;
+    const to = p.aim ?? soon ?? want ?? eye;
     if (!L.turn && to != null && L.w > 0.6) {
       const d = wrap(to - p.yaw), A = Math.abs(d);
       if (A > (p.aim != null ? 0.25 : p.open ? 0.4 : 0.85)) { const a = d > 0 ? L.turnL : L.turnR; if (a) { L.turn = { a, r: 0, d: A > 2.2 && p.aim == null ? d / 2 : d, t: 0, len: Math.min(a.getClip().duration * (A < 1.2 ? 0.8 : 1), p.aim != null ? Math.max(0.25, p.aimIn - 0.1) : 9) }; a.reset(); a.setEffectiveWeight(0); a.play(); } else p.yaw += d * Math.min(1, dt * 4); }
@@ -308,20 +333,27 @@ export function steer(p, dt, role, face, want, tick) {
   }
   if (L.turn) L.turn.off = true;                                 // he sets off: the legs take over from here
   // moving: the way he will be going in a moment, opened towards what he looks at as far as the speed allows
-  const sp = Math.max(vl, v * 0.6), dir = vl > 0.25 ? Math.atan2(m.lx, m.lz) : Math.atan2(m.vx, m.vz);
+  let sp = Math.max(vl, v * 0.6), dir = vl > 0.25 ? Math.atan2(m.lx, m.lz) : Math.atan2(m.vx, m.vz);
+  if (soon != null && Math.abs(wrap(soon - dir)) > 0.9) { dir = soon; sp = Math.max(sp, Math.hypot(m.nx, m.nz)); }   // V24: he turns back, or sharply: the hips go first
   let to = dir;
   if (p.aim != null) { const max = Math.PI - 2.3 * ramp(sp, 0.8, 3); to = dir + clamp(wrap(p.aim - dir), -max, max); }   // he opens his body to the pass, as far as the run lets him
   else if (eye != null) {
     let rel = wrap(eye - dir);
     // the ball right behind him: he keeps the side he was open to
-    if (Math.abs(rel) > 2.5 && L.relS && Math.sign(rel) !== L.relS) rel += 2 * Math.PI * L.relS; else L.relS = Math.sign(rel) || 1;
-    const far = Math.hypot(face.x - m.x, face.z - m.z), max = openAngle(sp, role) * (1 - 0.7 * ramp(far, 30, 48));
+    if (Math.abs(rel) > 2.65 && L.relS && Math.sign(rel) !== L.relS) rel += 2 * Math.PI * L.relS; else L.relS = Math.sign(rel) || 1;
+    const far = Math.hypot(face.x - m.x, face.z - m.z), g = Math.hypot(m.gx, m.gz), on = GO_NEAR + (GO_FAR - GO_NEAR) * ramp(far, CLOSE, AWAY);
+    L.going = g > on * (L.going ? GO_OFF : 1);
+    let max = openAngle(sp, role) * (1 - 0.7 * ramp(far, 30, 48));
+    if (L.going) max = Math.min(max, HIPS + (Math.PI - HIPS) * (1 - ramp(far, 6, CLOSE)));
     to = dir + clamp(rel, -max, max);
   }
   let d = wrap(to - p.yaw);
-  // turning right round: over the shoulder the ball is on, and the same way until it is done
-  if (Math.abs(d) > 2.3) { if (!L.side) L.side = eye != null && Math.abs(wrap(eye - p.yaw)) > 0.3 ? Math.sign(wrap(eye - p.yaw)) : Math.sign(d); if (Math.sign(d) !== L.side) d += 2 * Math.PI * L.side; }
-  else L.side = 0;
+  // turning right round: over the shoulder the ball is on; any other turn: the short way. And the same way until it is done
+  // (V24: chosen again half-way, he unwound and went round by the other side) — unless he goes somewhere else by then
+  const A = Math.abs(d);
+  if (L.side && A < 0.5) L.side = 0;
+  if (!L.side && A > 1) L.side = A > 2.7 && eye != null && Math.abs(wrap(eye - p.yaw)) > 0.3 ? Math.sign(wrap(eye - p.yaw)) : Math.sign(d);
+  if (L.side && Math.sign(d) !== L.side) { if (2 * Math.PI - A > 4.2) L.side = Math.sign(d); else d += 2 * Math.PI * L.side; }
   // critically damped, no faster than a body turns at this speed (nor than an eye follows: 8.5 rad/s on screen)
   const om = 7, e = Math.exp(-om * dtM), y = -d, k = (L.yv + om * y) * dtM, max = Math.min((7.5 - 4 * ramp(v, 1.5, 6)) * dtM, 8.5 * dt);
   const step = clamp((y + k) * e - y, -max, max);
@@ -330,6 +362,9 @@ export function steer(p, dt, role, face, want, tick) {
   return false;
 }
 
+const FREE = 4.6, MOST = 6, HURRY = 0.35;                        // strides a second on screen (see below); how unevenly the phase may run
+/** x as it is up to a, then ever more slowly towards b. */
+const level = (x, a, b) => x <= a ? x : a + (b - a) * (1 - Math.exp((a - x) / (b - a)));
 /** One picture of the legs: weights, stride phase and clip times for the way he moves, seen from the way he faces. */
 export function stepLegs(p, dt, rate) {
   const L = p.legs, m = p.mot, T = L.T, W = L.W, dtM = m.dtM, k = p.model.scale.y / p.baseScale;
@@ -338,38 +373,46 @@ export function stepLegs(p, dt, rate) {
   if (L.w < 1 && !LEG_CLIPS.has(p.cur) && !OVER_LEGS.has(p.cur)) L.w = Math.max(L.w, 1 - p.A[p.cur].getEffectiveWeight());   // the two always add up: less than all of it shows the skeleton's rest pose
   const s = Math.sin(p.yaw), c = Math.cos(p.yaw), v = Math.hypot(m.vx, m.vz), vk = v / k;
   const go = v < 0.06 ? 0 : clamp(vk / 1.15, 0, 1);              // below a walk the steps get shorter: part of the stance stays in
+  // V24: in fast-forward the longer-striding gaits start earlier: a jog at 4x would need five short steps a second and more
+  const play = dt > 0 ? dtM / dt : 1, gk = vk * (1 + 0.16 * clamp(play - 2, 0, 3.5));
   T.fill(0);
   if (go > 0) {
     const a = Math.atan2(m.vx * c - m.vz * s, m.vx * s + m.vz * c), A = Math.abs(a) / (Math.PI / 4), left = a > 0, q = Math.min(3, Math.floor(A)), u = A - q;
     for (let e = 0; e < 2; e++) {
       const w = go * (e ? u : 1 - u), at = q + e; if (w <= 0) continue;
       if (at === 0) {                                            // forward: walk, jog, run, sprint (on the ball: short dribbling steps in place of the jog)
-        const jog = ramp(vk, 1.65, 2.3), run = ramp(vk, 2.7, 4.0), spr = ramp(vk, 4.6, 6.0), own = L.own;
-        const rj = own ? run * (1 - own) + ramp(vk, 3.6, 5.0) * own : run;
+        const jog = ramp(gk, 1.65, 2.3), run = ramp(gk, 2.7, 4.0), spr = ramp(gk, 4.6, 6.0), own = L.own;
+        const rj = own ? run * (1 - own) + ramp(gk, 3.6, 5.0) * own : run;
         T[K.Walk2] += w * (1 - jog); T[K.Jog_Forward] += w * jog * (1 - rj) * (1 - own); T[K.Dribble] += w * jog * (1 - rj) * own;
         T[K.Run] += w * jog * rj * (1 - spr); T[K.Sprint] += w * jog * rj * spr;
       } else if (at === 1) T[left ? K.Jog_Diag_FL : K.Jog_Diag_FR] += w;
-      else if (at === 2) { const f = ramp(vk, 1.7, 3.2); T[left ? K.Strafe_Left : K.Strafe_Right] += w * f; T[left ? K.Strafe_Walk_L : K.Strafe_Walk_R] += w * (1 - f); }
+      else if (at === 2) { const f = ramp(gk, 1.7, 3.2); T[left ? K.Strafe_Left : K.Strafe_Right] += w * f; T[left ? K.Strafe_Walk_L : K.Strafe_Walk_R] += w * (1 - f); }
       else if (at === 3) T[left ? K.Jog_Diag_BL : K.Jog_Diag_BR] += w;
       else T[K.Jog_Backward] += w;
     }
   }
   const f = 1 - Math.exp(-Math.min(dtM * 9, dt * 16));
-  let len = 0, sum = 0;
+  let len = 0, sum = 0, lf = 0, ll = 0;
   for (let i = 0; i < W.length; i++) {
     W[i] += (T[i] - W[i]) * f; if (W[i] < 0.012 && T[i] === 0) W[i] = 0;
-    if (W[i] > 0) { sum += W[i]; len += W[i] * CLIP[NODES[i]][0] * L.D[i] / CLIP[NODES[i]][1]; }
+    if (W[i] > 0) { const l = W[i] * CLIP[NODES[i]][0] * L.D[i] / CLIP[NODES[i]][1]; sum += W[i]; len += l; lf += l * WAY[i][0]; ll += l * WAY[i][1]; }
   }
-  // metres covered -> strides (never faster than legs can go while the mix catches up with a start)
-  const cad = len > 0.05 ? Math.min(vk / len, 2.7) : 0;
+  len = Math.max(Math.hypot(lf, ll), len * 0.7);                 // V24: half a side-step and half a diagonal make a shorter stride than either
+  // metres covered -> strides. V24: in fast-forward the strides get longer, not only quicker: up to FREE strides a second on
+  // screen every metre is stepped out; beyond that the rate levels off at MOST (a sprinter at 6x would need 17, which at 60
+  // pictures a second is only flicker) and `far` says how much longer than the clip's the stride has to be. That is made
+  // up where a runner does it, off the ground: the phase hurries through the stance and lingers in the flight, and
+  // plantFeet() puts each foot down for a moment, on one spot, and carries it clear of the grass in between
+  const full = len > 0.05 ? vk / len : 0, most = Math.min(MOST, 0.2 / Math.max(dt, 1e-3));
+  const cad = play > 0 ? level(level(full, 2.4, 2.8) * play, Math.min(FREE, most * 0.8), most) / play : 0, far = cad > 0 ? Math.min(full / cad, 4) : 1;
   // a ball to be played on the run (p.stride = its moment, match seconds from now): the last steps before it get a little
   // longer or shorter so that the standing foot is down, under the body, at the touch
   if (p.stride > 0.04 && cad > 0.5) { let e = ((p.strideFoot || 0) - L.ph - cad * p.stride) % 1; if (e < -0.5) e += 1; else if (e > 0.5) e -= 1; L.adj = clamp(e / (cad * p.stride), -0.3, 0.35); }
   else L.adj = 0;
   p.stride = 0; L.cad = cad * (1 + L.adj);                        // strides a match second (ball.js times the dribbler's touches with it)
-  const adv = cad * dtM * (1 + L.adj);
-  const scr = dt > 0 ? adv / dt : 0, over = scr > 6 ? (6 + (scr - 6) * 0.4) / scr : 1;   // at 4x and 6x: above 6 strides a second on screen the legs would only flicker
-  L.ph = (L.ph + adv * over) % 2;
+  const hurry = clamp(far - 1, 0, HURRY), mean = L.cad * dtM / Math.sqrt(1 - hurry * hurry), at = x => mean * (1 + hurry * Math.cos(4 * Math.PI * x));
+  const adv = at(L.ph + at(L.ph) / 2);
+  L.ph = (L.ph + adv) % 2; L.adv = adv; L.far = far; L.play = play; L.len = len * k;
   const idle = Math.max(0, 1 - sum);
   let best = -1, bw = 0;
   for (let i = 0; i < W.length; i++) {
@@ -377,8 +420,8 @@ export function stepLegs(p, dt, rate) {
     a.setEffectiveWeight(W[i] * L.w);
     if (W[i] <= 0) continue;
     const C = CLIP[NODES[i]], per = L.D[i] / C[1];
-    let t = (L.ph + C[2]) * per - adv * over * per; t %= L.D[i]; if (t < 0) t += L.D[i];
-    a.time = t; a.timeScale = dt > 0 ? Math.max(adv * over * per / dt, 1e-5) : 1e-5;   // the mixer's own update brings it to the new phase
+    let t = (L.ph + C[2]) * per - adv * per; t %= L.D[i]; if (t < 0) t += L.D[i];
+    a.time = t; a.timeScale = dt > 0 ? Math.max(adv * per / dt, 1e-5) : 1e-5;   // the mixer's own update brings it to the new phase
     const w = W[i] + (p.cur === NODES[i] ? 0.12 : 0); if (w > bw) { bw = w; best = i; }
   }
   stepStance(p, L, idle, dt, dtM);
@@ -412,58 +455,104 @@ export function leanLegs(p, dt, free) {
 // While he speeds up, brakes or turns, a foot that is on the grass still drifts a little under a mixed stride. The
 // planted foot is pinned: from the moment it lands its toe stays on that spot of the pitch (and pointing the same way)
 // and hip and knee give way for it (two-bone solution), then it is let go as it leaves the ground.
-const PIN_MAX = 0.24;
+// V24: in fast-forward (stepLegs: `far`) the grass passes faster than a foot can follow. There a foot is on the ground only as
+// long as the leg can hold it on one spot — it lands ahead of where the clip has it and leaves behind it, one picture at the
+// least — and for the rest of the stride it is carried clear of the grass, in longer steps.
+const PIN_MAX = 0.34, HOLD = 0.2, CLEAR = 0.12, SOLE = 0.035, HEEL = 0.75;    // m: how far a planted foot may be from the clip's; ...either side of mid-stance, in fast-forward; height of the toe in between; and on the ground; how far the heel may come up (rad)
 let _v = null;                                                   // scratch, made once
-const near = x => { x %= 1; if (x < -0.5) x += 1; else if (x > 0.5) x -= 1; return Math.abs(x); };
+const near = x => { x %= 1; return x < -0.5 ? x + 1 : x > 0.5 ? x - 1 : x; };
 function rigFeet(T, p) {
   const g = n => p.model.getObjectByName('mixamorig5' + n);
-  const leg = s => ({ up: g(s + 'UpLeg'), knee: g(s + 'Leg'), foot: g(s + 'Foot'), toe: g(s + 'ToeBase'), on: false, w: 0, kn: 0, x: 0, z: 0, yaw: 0,
+  const leg = s => ({ up: g(s + 'UpLeg'), knee: g(s + 'Leg'), foot: g(s + 'Foot'), toe: g(s + 'ToeBase'), on: false, kn: 0, x: 0, z: 0, yaw: 0, ox: 0, oz: 0, oy: 0, ax: 0, az: 0, bf: 0, bl: 0,
     q0: new T.Quaternion(), q1: new T.Quaternion(), q2: new T.Quaternion(), moved: false });
   const F = [leg('Left'), leg('Right')];
   _v ||= { H: new T.Vector3(), K: new T.Vector3(), A: new T.Vector3(), B: new T.Vector3(), t: new T.Vector3(), n: new T.Vector3(), a: new T.Vector3(), b: new T.Vector3(), up: new T.Vector3(0, 1, 0),
     q: new T.Quaternion(), r: new T.Quaternion(), wp: new T.Quaternion(), wu: new T.Quaternion(), wk: new T.Quaternion(), wf: new T.Quaternion(), s: new T.Vector3() };
-  return (p.legs.feet = F.every(l => l.up && l.knee && l.foot && l.toe) ? F : null);
+  return ((p.legs || p.steps).feet = F.every(l => l.up && l.knee && l.foot && l.toe) ? F : null);
 }
 /** Before the mixer's update: the bones back as the mixer left them (it only writes what has changed). */
 export function freeFeet(p) {
-  const F = p.legs.feet; if (!F) return;
+  const F = (p.legs || p.steps)?.feet; if (!F) return;
   for (const l of F) if (l.moved) { l.up.quaternion.copy(l.q0); l.knee.quaternion.copy(l.q1); l.foot.quaternion.copy(l.q2); l.moved = false; }
 }
 /** After the mixer's update. */
 export function plantFeet(T, p, dt) {
-  const L = p.legs, F = L.feet === undefined ? rigFeet(T, p) : L.feet, m = p.mot; if (!F || !m) return;
-  const v = Math.hypot(m.vx, m.vz), k = p.model.scale.y / p.baseScale, half = 0.32 - 0.11 * ramp(v, 1.6, 2.6) - 0.04 * ramp(v, 2.8, 4.5);
+  const L = p.legs || p.steps, F = L.feet === undefined ? rigFeet(T, p) : L.feet, m = p.mot; if (!F || !m) return;
+  const v = Math.hypot(m.vx, m.vz), k = p.model.scale.y / p.baseScale, wide = 0.32 - 0.11 * ramp(v, 1.6, 2.6) - 0.04 * ramp(v, 2.8, 4.5);
+  const run = L.w > 0.5 && v > 0.15 && p.model.position.y < 0.02, quick = Math.max(1, L.play / 1.5), sy = Math.sin(p.yaw), cy = Math.cos(p.yaw);
+  // metres of grass that pass a planted foot in a stride beyond what the clip's own foot does, and so for how much of the
+  // stride (either side of the middle of its stance) it can stay on one spot: one picture at the least
+  const slack = L.adv > 1e-5 ? Math.max(0, v * m.dtM / L.adv - L.len) : 0, hold = Math.max(HOLD * k / Math.max(slack, 0.01), L.adv / 2);
   for (let i = 0; i < 2; i++) {
-    const l = F[i], off = near(L.ph - i * 0.5);
-    const stance = L.w > 0.5 && v > 0.15 && p.model.position.y < 0.02 ? 1 - ramp(off, half * 0.75, half * 1.1) : 0;
-    if (stance <= 0 && l.w < 0.01 && Math.abs(l.kn) < 0.02) { l.on = false; l.w = l.kn = 0; continue; }
+    const l = F[i], off = near(L.ph - (L.at ? L.at[2 * i] : i * 0.5)), o = Math.abs(off), half = L.at ? L.at[2 * i + 1] : wide, stand = L.at ? half + 0.05 : Math.max(half, off < 0 ? 0.3 : 0.2);
+    const fast = run && hold < half, less = fast ? ramp(half - hold, 0, 0.06) : 0, ux = fast ? m.vx / v : 0, uz = fast ? m.vz / v : 0;
+    if (!fast && !l.on && (!run || o > 0.5 || off > 0) && Math.hypot(l.ox, l.oz) < 0.004 && Math.abs(l.oy) < 0.02 && Math.abs(l.kn) < 0.02) { l.ox = l.oz = l.oy = l.kn = 0; continue; }
     l.toe.updateWorldMatrix(true, false);
-    const e = l.toe.matrixWorld.elements, tx = e[12], ty = e[13], tz = e[14], want = stance * (1 - ramp(ty / k, 0.05, 0.085)) * L.w;
-    if (!l.on) { if (want <= 0 && !l.kn) continue; l.on = true; l.w = 0; l.x = tx; l.z = tz; l.yaw = p.yaw; }
-    // it takes hold within a few hundredths of a second and lets go as the foot lifts
-    l.w = want > l.w ? Math.min(want, l.w + dt * 25) : Math.max(want, l.w - dt * 12);
-    let dx = l.x - tx, dz = l.z - tz; const D = Math.hypot(dx, dz);
-    if (D > PIN_MAX) { const q = 1 - PIN_MAX / D; l.x -= dx * q; l.z -= dz * q; dx -= dx * q; dz -= dz * q; }   // too far for the leg: the foot slides the rest
-    if (l.w <= 0.01 && Math.abs(l.kn) < 0.02) { l.on = false; l.w = l.kn = 0; continue; }
-    if (want <= 0 && l.w <= 0) { l.x = tx; l.z = tz; l.yaw = p.yaw; dx = dz = 0; }
-    pin(l, dx * l.w, dz * l.w, clamp(wrap(l.yaw - p.yaw), -0.6, 0.6) * l.w, tx, ty, tz, dt * (dt > 0 ? clamp(m.dtM / dt, 1, 3) : 1));
+    const e = l.toe.matrixWorld.elements, tx = e[12], ty = e[13], tz = e[14];
+    let dy = 0; const reach = PIN_MAX * k;
+    if (run && (fast ? off > -hold && off <= hold && !(l.on && Math.hypot(l.x - tx, l.z - tz) > reach) : (1 - ramp(o, stand * 0.9, stand * 1.15)) * (1 - ramp(ty / k, 0.05, 0.085)) > 0.5)) {
+      if (!l.on) {                                               // it lands: there it stays
+        l.on = true; if (fast) { l.ox = l.bf * sy + l.bl * cy - ux * slack * off; l.oz = l.bf * cy - l.bl * sy - uz * slack * off; }
+        l.x = tx + l.ox; l.z = tz + l.oz; l.yaw = p.yaw + l.oy; l.ax = l.ox; l.az = l.oz;
+      }
+      l.ox = l.x - tx; l.oz = l.z - tz; const D = Math.hypot(l.ox, l.oz);
+      if (D > reach) { l.ox *= reach / D; l.oz *= reach / D; l.x = tx + l.ox; l.z = tz + l.oz; }   // too far for the leg: the foot slides the rest
+      l.oy = clamp(wrap(l.yaw - p.yaw), -0.6, 0.6);
+      if (fast) dy = Math.min(0, SOLE * k - ty) * less;
+    } else {
+      if (l.on) {
+        // it leaves. V24: the next step lands as far to one side of the clip's foot as this one has drifted to the other
+        l.on = false; const x = -(l.ax + l.ox) * 0.3, z = -(l.az + l.oz) * 0.3;
+        l.bf += x * sy + z * cy; l.bl += x * cy - z * sy; const q = 0.14 * k / (Math.hypot(l.bf, l.bl) || 1); if (q < 1) { l.bf *= q; l.bl *= q; }
+      }
+      // in the air: towards the next landing, and in fast-forward a longer stride, clear of the grass
+      const u = less * ((tx - p.pos.x) * ux + (tz - p.pos.z) * uz) * Math.min(0.25, 0.5 * slack / Math.max(L.len, 0.1)), w = run && off < 0 ? ramp(off, -stand - 0.2, -stand) : 0;
+      const f = Math.max(less, 1 - Math.exp(-dt * quick * 24));
+      l.ox += (ux * u + (l.bf * sy + l.bl * cy) * w - l.ox) * f; l.oz += (uz * u + (l.bf * cy - l.bl * sy) * w - l.oz) * f; l.oy -= l.oy * f;
+      if (fast) dy = Math.max(0, CLEAR * k * (0.5 + 0.5 * ramp(o, hold, hold + 0.08)) - ty) * less;
+    }
+    pin(l, l.ox * L.w, dy * L.w, l.oz * L.w, l.oy * L.w, tx, ty, tz, fast ? 1 : dt * (dt > 0 ? clamp(m.dtM / dt, 1, 3) : 1));
   }
+}
+// The keeper chooses his clips himself (gk.js); his feet are planted in the same way.
+// clip: [ground speed of a planted foot, m/s; middle and half-length of the stance, in strides: left foot, right foot]
+const WALK = [1.52, 0.55, 0.27, 0.07, 0.3], JOG = [2.33, 0.44, 0.18, 0.957, 0.185], BACKWARD = [2.05, 0.565, 0.24, 0.025, 0.235];
+const STEPS = { GK_Side_A: [1.38, 0.265, 0.325, 0.85, 0.37], GK_Side_B: [1.57, 0.825, 0.31, 0.34, 0.415], GK_Step_Left: [1.82, 0.295, 0.355, 0.85, 0.275], GK_Step_Right: [1.82, 0.85, 0.275, 0.295, 0.355],
+  Walk2: WALK, GK_ReadyWalk: WALK, GK_HoldWalk: WALK, Jog_Forward: JOG, GK_HoldJog: JOG, Jog_Backward: BACKWARD, GK_ReadyBack: BACKWARD, Run: [3.92, 0.545, 0.145, 0.045, 0.17], Sprint: [5.3, 0.445, 0.155, 0.975, 0.165] };
+/** Clip speed for `x` strides a second: in fast-forward it levels off, as in stepLegs(). */
+export const strideRate = x => level(x, FREE, MOST);
+/** After the mixer's update, for the keeper: rate = match seconds per real second, short = how much of a full step he takes. */
+export function plantKeeper(T, p, dt, rate, short) {
+  const L = p.steps ||= { w: 0, ph: 0, adv: 0, len: 1, play: 1, at: null }, m = p.mot ||= {}, S = STEPS[p.cur], a = p.A[p.cur], dtM = dt * rate;
+  L.w = clamp(L.w + (S && p.busy <= 0 ? dt : -dt) * 8, 0, 1); if (!(dtM > 0)) return;
+  const dx = p.pos.x - (m.x ?? p.pos.x), dz = p.pos.z - (m.z ?? p.pos.z); m.x = p.pos.x; m.z = p.pos.z;
+  if (Math.hypot(dx, dz) > 12 * dtM + 0.3) { L.w = 0; return; }   // a cut
+  m.vx = dx / dtM; m.vz = dz / dtM; m.dtM = dtM;
+  if (S) { const D = a.getClip().duration; L.at = [S[1], S[2], S[3], S[4]]; L.ph = a.time / D; L.adv = a.timeScale * dt / D; L.len = S[0] * D * short * p.model.scale.y / p.baseScale; L.play = rate; }
+  plantFeet(T, p, dt);
 }
 // the angle between sides a and b of a triangle whose third side is c
 const corner = (a, b, c) => Math.acos(clamp((a * a + b * b - c * c) / (2 * a * b), -1, 1));
-// moves the toe by (dx, dz) on the grass and turns the foot by `yaw` about it: hip and knee follow
-function pin(l, dx, dz, yaw, tx, ty, tz, dt) {
+// moves the toe by (dx, dy, dz) and turns the foot by `yaw` about it: hip and knee follow
+function pin(l, dx, dy, dz, yaw, tx, ty, tz, dt) {
   const V = _v, { H, K, A, B, n, a, b, q, r, wp, wu, wk, wf } = V;
   H.setFromMatrixPosition(l.up.matrixWorld); K.setFromMatrixPosition(l.knee.matrixWorld); A.setFromMatrixPosition(l.foot.matrixWorld);
   l.up.parent.matrixWorld.decompose(a, wp, V.s);
   wu.copy(wp).multiply(l.up.quaternion); wk.copy(wu).multiply(l.knee.quaternion); wf.copy(wk).multiply(l.foot.quaternion);
   r.setFromAxisAngle(V.up, yaw); wf.premultiply(r);
-  B.copy(A); B.x -= tx; B.y -= ty; B.z -= tz; B.applyQuaternion(r); B.x += tx + dx; B.y += ty; B.z += tz + dz;       // where the ankle has to be
-  const l1 = H.distanceTo(K), l2 = K.distanceTo(A), d0 = H.distanceTo(A), d1 = Math.min(H.distanceTo(B), (l1 + l2) * 0.998);
+  B.copy(A); B.x -= tx; B.y -= ty; B.z -= tz; B.applyQuaternion(r); B.x += tx + dx; B.y += ty + dy; B.z += tz + dz;       // where the ankle has to be
+  const l1 = H.distanceTo(K), l2 = K.distanceTo(A), d0 = H.distanceTo(A), far = (l1 + l2) * 0.985;
+  // V24: farther than the leg is long: the heel comes up, as when a foot pushes off (it used to be dragged along on a straight leg)
+  if (H.distanceTo(B) > far) {
+    const t = V.t.set(tx + dx, ty + dy, tz + dz); a.subVectors(B, t); b.subVectors(H, t);
+    const w = a.length(), h = b.length(), th = clamp(a.angleTo(b) - corner(w, h, far), 0, HEEL);
+    n.crossVectors(a, b); if (n.lengthSq() > 1e-8) { r.setFromAxisAngle(n.normalize(), th); wf.premultiply(r); B.copy(a.applyQuaternion(r)).add(t); }
+  }
+  const d1 = Math.min(H.distanceTo(B), (l1 + l2) * 0.998);
   a.subVectors(K, H); b.subVectors(A, K); n.crossVectors(a, b); if (n.lengthSq() < 1e-8) return; n.normalize();
   // how much more the knee bends — eased: on a nearly straight leg a centimetre is worth twenty degrees of knee, and it would
   // jerk — and how much the thigh swings for that
-  const b0k = corner(l1, l2, d0); l.kn += clamp(b0k - corner(l1, l2, d1) - l.kn, -5.5 * dt, 5.5 * dt);
+  const b0k = corner(l1, l2, d0); l.kn += clamp(b0k - corner(l1, l2, d1) - l.kn, -4 * dt, 4 * dt);
   const kn = l.kn, d = Math.sqrt(l1 * l1 + l2 * l2 - 2 * l1 * l2 * Math.cos(Math.min(Math.PI - 0.02, b0k - kn))), h = corner(l1, d0, l2) - corner(l1, d, l2);
   l.q0.copy(l.up.quaternion); l.q1.copy(l.knee.quaternion); l.q2.copy(l.foot.quaternion); l.moved = true;
   a.subVectors(A, H).normalize(); b.subVectors(B, H).normalize(); q.setFromUnitVectors(a, b);

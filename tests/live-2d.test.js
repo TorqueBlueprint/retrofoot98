@@ -17,7 +17,7 @@ test('16 jogos 2D independentes: intervalos, subs, READY e regresso ao menu só 
  live.applySub(w,my,'home',out.id,incoming.id);
  assert.ok(my.lineups.home.includes(incoming.id));assert.equal(my.substitutions.home,1);
  // deterministic halftime, independent of random injuries
- my.minute=44;my.phase='first';live.stepMatch(w,my,Date.now());
+ my.minute=44;my.phase='first';for(let k=0;k<40&&my.phase!=='halftime';k++)live.stepMatch(w,my,Date.now()+k*60000);
  assert.equal(my.phase,'halftime');assert.equal(my.minute,45);
  live.halfContinue(w,my,'home');assert.equal(my.phase,'halftime');
  live.halfContinue(w,my,'away');assert.equal(my.phase,'second');

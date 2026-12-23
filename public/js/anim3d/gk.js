@@ -22,6 +22,7 @@
 //             window.__rfGkDbg = [] logs the jobs (kind, clip, distances, how late they started).
 
 import { turnStep, look } from './outfield.js';
+import { strideRate } from './legs.js';
 
 const IDX0 = 8;                                                                          // first position in a frame
 const TURN = 9;                                                                          // rad/s: the fastest a body turns
@@ -587,7 +588,8 @@ function gait(p, s, head, held, dt, fade = 0.22) {
   C.play(p, name, fade);
   // short strides below the clip's own pace (blended with the still stance), never slow-motion legs
   const w = held ? 1 : C.clamp(v / (STRIDE[name] * 0.85), 0.55, 1);
-  A[name].timeScale = C.clamp(sp / (strideOf(p, name) * w), 0.3, 8); C.trotBlend(p, (1 - w) / w, dt);
+  const D = A[name].getClip().duration;                          // V24: in fast-forward longer steps, not a flicker (legs.js: strideRate, plantKeeper)
+  A[name].timeScale = C.clamp(strideRate(sp / (strideOf(p, name) * w) / D) * D, 0.3, 8); C.trotBlend(p, (1 - w) / w, dt);
 }
 
 // ------------------------------------------------------------------------------------------------- the ball
