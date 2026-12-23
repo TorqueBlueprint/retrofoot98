@@ -20,8 +20,8 @@ const W = 105, H = 68, CY = H / 2;
 const GOAL_HALF = 3.66, GOAL_H = 2.44;
 const NET_D = 2.0;    // depth of the net behind the goal line (the 2D and 3D goals are 2 m deep at the ground)
 const DT = 0.1;                 // seconds of simulated play per tick
-const CLOCK = 12;               // game seconds per simulated second
-const TICKS_PER_MIN = 60 / (DT * CLOCK); // 40
+const CLOCK = 10;               // game seconds per simulated second
+const TICKS_PER_MIN = 60 / (DT * CLOCK); // 60
 const BOX_D = 16.5, BOX_HALF = 20.16;
 const GRAV = 9.8;
 const ROLL = 1.7; // rolling deceleration m/s²
@@ -320,6 +320,17 @@ function baseXG(e, s, x, y) {
   // V22: outside the box the chance falls away faster (a shot from 22 m goes in about 1 time in 25, from 28 m 1 in 50)
   return clamp(0.97 * Math.exp(-d / 7 - Math.max(0, d - 16) / 10) * (0.3 + 0.7 * clamp(ang / 0.7, 0, 1)) + 0.003, 0.002, 0.8);
 }
+/** V24: where a free ball will be over the next 3 seconds (flight, bounce, roll), inside the pitch. */
+function ballPath(b) {
+  const out = []; let { x, y, z, vx, vy, vz } = b;
+  for (let t = 0; t <= 3.01; t += 0.2) {
+    out.push({ t, x: clamp(x, 0.5, W - 0.5), y: clamp(y, 0.5, H - 0.5), z });
+    x += vx * 0.2; y += vy * 0.2;
+    if (z > 0 || vz > 0) { vz -= GRAV * 0.2; z += vz * 0.2; if (z <= 0) { z = 0; vz = Math.abs(vz) > 2.5 ? -vz * 0.4 : 0; vx *= 0.75; vy *= 0.75; } }
+    else { const v = hyp(vx, vy), k = v > 0 ? Math.max(0, v - ROLL * 0.2) / v : 0; vx *= k; vy *= k; }
+  }
+  return out;
+}
 function nearestOpp(e, p, x = p.x, y = p.y) {
   let best = null, bd = 1e9;
   for (const o of e.players) { if (o.s === p.s || o.off) continue; const d = hyp(o.x - x, o.y - y); if (d < bd) { bd = d; best = o; } }
@@ -468,19 +479,23 @@ function kickBall(e, p, tx, ty, kind, receiver, forTouch) {
   p.cd = 4;
 }
 
+// V24: for the first 4 s after winning the ball a side plays forward at once, while the other one is out of shape
+const BREAK_T = 40, CROSS_BLOCK = 1;
+function onBreak(e, s) { return e.poss === s && e.tick - (e.brkAt ?? -99) < BREAK_T; }
 function gainControl(e, p, how) {
   const b = e.ball, idx = e.players.indexOf(p), prevSide = b.last;
   const f = e.flight;
   if (f && f.side === p.s && f.kind !== 'clear' && f.kind !== 'shot' && f.from !== idx) { e.m.accuratePasses[sideKey(p.s)]++; dbg(e, 'ok_' + f.kind); }
   if (f && f.side !== p.s) { dbg(e, 'int_' + f.kind); dbg(e, 's' + f.side + '_lost_int'); }
   if (!(f && f.side === p.s) && prevSide !== p.s) { e.lastPass = null; e.prevPass = null; }
+  if (e.poss !== p.s && p.pos !== 'G') e.brkAt = e.tick;   // V24: the ball has changed hands in play: a break is on
   e.lastRecv = f ? (f.side === p.s ? f.kind : 'int') : 'loose';
   e.flight = null;
   if (e.rsTaker && e.rsTaker.p !== idx) e.rsTaker = null;
   b.own = idx; b.last = p.s; b.lastP = idx; e.touch = 'site2'; b.z = 0; b.vz = 0; b.vx = p.vx; b.vy = p.vy;
   e.poss = p.s; p.gotAt = e.tick;
   // V22: late on, the side chasing the game plays quicker and the side protecting a lead takes its time on the ball
-  p.cd = Math.round((2 + Math.floor(rnd(e) * 3) + Math.round((1 - p.a.pas) * 3)) * (TEMPO[e.tac[p.s].tempo] || 1) * (1 - 0.18 * (e.gs ? e.gs[p.s] : 0)));
+  p.cd = Math.round((1 + Math.floor(rnd(e) * 3) + Math.round((1 - p.a.pas) * 3)) * (onBreak(e, p.s) ? 0.6 : 1) * (TEMPO[e.tac[p.s].tempo] || 1) * (1 - 0.18 * (e.gs ? e.gs[p.s] : 0)));
   // header from a cross inside the box → immediate attempt
   if (how === 'header') { p.cd = 0; p.headerChance = true; }
 }
@@ -505,7 +520,7 @@ function decide(e, p) {
   const pres = pressureOn(e, p);
   const pressK = ot.i === 'Alta' ? 1.5 : ot.i === 'Baixa' ? 0.55 : 1;
   const noise = 0.18 + 0.4 * (1 - (p.a.pas + p.a.sk) / 2) + (t.tempo === 'Rápido' ? 0.12 : t.tempo === 'Lento' ? -0.05 : 0) + pres * 0.22 * pressK - (short ? 0.04 : 0) + (direct ? 0.05 : 0);
-  const opts = [];
+  const opts = [], brk = onBreak(e, s);
   const lossCost = (x, y) => threat(e, other(s), x, y) * 0.85;
   const curF = fx(e, s, p.x);
   // V22: keeping the ball has a value of its own (a safe pass to a free man recycles the attack instead of forcing
@@ -522,7 +537,7 @@ function decide(e, p) {
       // V22: from long range a player would rather keep the move going, the more so with bodies in the way: the shot
       // from 25-30 m is the exception (a player told to shoot on sight still takes it on)
       const dG = hyp(goalX(e, s) - b.x, CY - b.y), far = p.headerChance || p.ins?.shoot > 0 ? 1 : clamp(1 - (dG - LONG_D) / 16, 0.3, 1) * (dG > LONG_D ? Math.max(0.5, 1 - 0.2 * crowd) : 1);
-      opts.push({ k: 'shoot', ev: adj * far * (dG > 17 ? SHOOT_K : 1) * block * (1.3 + 0.35 * p.a.sho) * (xg > 0.06 ? shootBias : Math.pow(shootBias, 0.8)) + (p.headerChance ? 0.2 : 0) });
+      opts.push({ k: 'shoot', ev: adj * far * (dG > 17 ? SHOOT_K : 1.2) * block * (1.3 + 0.35 * p.a.sho) * (xg > 0.06 ? shootBias : Math.pow(shootBias, 0.8)) + (p.headerChance ? 0.2 : 0) });
     }
   }
   p.headerChance = false;
@@ -551,7 +566,7 @@ function decide(e, p) {
     let style = 1;
     if (direct) style = qF > curF + 0.08 ? 1.3 : qF < curF ? 0.7 : 1;
     if (short) style = dist > 26 ? 0.45 : dist < 16 ? 1.15 : 1;
-    const ev0 = safe * gain * (qF > curF ? att : 1) - (1 - safe) * lossCost((b.x + rx) / 2, (b.y + ry) / 2) * (1 / risk);
+    const ev0 = safe * gain * (qF > curF ? att * (brk ? 1.25 : 1) : 1) - (1 - safe) * lossCost((b.x + rx) / 2, (b.y + ry) / 2) * (1 / risk);
     let ev = ev0 >= 0 ? ev0 * style : ev0 / style;
     if (q.pos !== 'G') ev += patience * safe * safe * (1 - recvPress);
     // V22 cut-back: from the byline inside the box the ball is pulled back to a man arriving around the penalty spot
@@ -641,12 +656,33 @@ function execute(e, p, o) {
   // V15: a high line leaves space behind: a through ball against it can put the runner clean through
   if (!beat && o.q && kind === 'through' && e.tac[other(s)].line === 'Subida' && rnd(e) < 0.5) o.q.brk = e.tick + 10;
   kickBall(e, p, o.rx, o.ry, kind, o.q);
+  if (kind === 'cross' && e.flight) {   // V24: the man in front of him gets a leg to the cross: most corners start like this
+    const v = hyp(e.ball.vx, e.ball.vy) || 1; let bk = null, bd = 4.5;
+    for (const q of e.players) {
+      if (q.s === s || q.off || q.pos === 'G') continue;
+      const dx = q.x - p.x, dy = q.y - p.y, al = (dx * e.ball.vx + dy * e.ball.vy) / v, off = Math.abs(dx * e.ball.vy - dy * e.ball.vx) / v;
+      if (al > 0.4 && al < bd && off < 1.7) { bd = al; bk = q; }
+    }
+    if (bk && rnd(e) < CROSS_BLOCK * (0.7 + 0.6 * bk.a.def)) { e.flight.bk = e.players.indexOf(bk); e.flight.bd = bd / v; }
+  }
   if (beat && e.flight) e.flight.beat = true;
   if (o.q) { o.q.run = 0; }
 }
 
 // ---------------------------------------------------------------- crosses
 /** The cross arrives: keeper claim, defensive header or attacking header. */
+// V24: a cross stopped on its way out: behind for a corner, into touch, or loose near the corner of the box
+function blockCross(e) {
+  const f = e.flight, b = e.ball, q = e.players[f.bk], s = f.side, gx = goalX(e, s), x = b.x, y = b.y, z = b.z, u = rnd(e);
+  if (q.off || x < 0.5 || x > W - 0.5 || y < 0.5 || y > H - 0.5) { f.bk = null; return; }
+  e.flight = null; b.last = q.s; b.lastP = e.players.indexOf(q); e.touch = 'site11';
+  dbg(e, 'cross_blocked');
+  if (u < 0.55) { cornerOff(e, s, gx, y); actOut(e, 'block', q, 1, x, y, z, 'corner'); return; }
+  const d = dirOf(e, s), out = y < CY ? -1 : 1;
+  if (u < 0.75) { b.vx = -d * (1 + rnd(e) * 3); b.vy = out * (8 + rnd(e) * 3); } else { b.vx = -d * (2 + rnd(e) * 5); b.vy = -out * rnd(e) * 5; }
+  b.vz = 1.5;
+  act(e, 'block', q, 1, x, y, x + b.vx * 0.6, y + b.vy * 0.6, z, hyp(b.vx, b.vy), 'loose');
+}
 function aerialDuel(e) {
   const f = e.flight, b = e.ball, s = f.side;
   // FIX (goal not given): a cross already over the goal line is out of play (checkOut decides: goal, goal kick or
@@ -687,14 +723,14 @@ function aerialDuel(e) {
 // ---------------------------------------------------------------- shooting
 // V22: finishing retuned to real conversion by distance (about 1 shot in 9, long shots seldom go in); the goals now
 // come from more shots, more of them inside the box, and many more are blocked on the way
-const GOAL_K = 1.75,
+const GOAL_K = 1.55,
       HOME_K = [1.12, 0.92], STR_EXP = 0.45;
 const LONG_D = 20,     // m: beyond this a shot is a long shot (taken less and less often)
       KEEP_V = 0.0012, // value of a safe pass to a free man (possession), in threat units
       CROSS_K = 2.0,   // readiness to cross from wide
-      AIR_D = 1.45,    // weight of the defenders in an aerial duel
+      AIR_D = 1.0,    // weight of the defenders in an aerial duel
       SHOOT_K = 1.45,  // readiness to try from outside the box (17 m and more) although it seldom goes in
-      BLOCK_K = 2.6;   // readiness of defenders to throw themselves in front of a shot
+      BLOCK_K = 4.2;   // readiness of defenders to throw themselves in front of a shot
 function homeK(e, s) { return e.neutral ? 1 : HOME_K[s]; }
 function strK(e, s) { const a = e.str?.[s] || 20, b = e.str?.[other(s)] || 20; return clamp(Math.pow(a / b, STR_EXP), 0.55, 1.8); }
 function shoot(e, p, penalty, freeKick) {
@@ -727,7 +763,7 @@ function shoot(e, p, penalty, freeKick) {
       const u = ((o.x - b.x) * dx + (o.y - b.y) * dy) / (L * L);
       if (u < 0.02 || u > 0.93) continue;
       const dl = hyp(o.x - (b.x + dx * u), o.y - (b.y + dy * u));
-      const reach = 1.5 + (u < 0.3 ? 0.4 : 0);
+      const reach = 2.3 + (u < 0.3 ? 0.4 : 0);
       if (dl < reach && rnd(e) < (0.15 + 0.2 * o.a.def) * (u < 0.5 ? 1.2 : 0.8) * BLOCK_K + (e.tac[o.s].m === 'Defender' ? 0.08 : 0)) { blocked = o; break; }
     }
   }
@@ -806,7 +842,7 @@ function resolveShot(e) {
     event(e, 'shot', sh.wall ? `Livre de ${p.nm} bate na barreira.` : `Remate de ${p.nm} bloqueado por ${bl.nm}.`, s, p, false, 'block');
     e.shot = null;
     const bx = b.x, by = b.y, bz = b.z;
-    if (rnd(e) < (sh.wall ? 0.25 : 0.62)) { cornerOff(e, s, gx, b.y); actOut(e, 'block', bl, fr, bx, by, bz, 'corner'); return true; }
+    if (rnd(e) < (sh.wall ? 0.25 : 0.58)) { cornerOff(e, s, gx, b.y); actOut(e, 'block', bl, fr, bx, by, bz, 'corner'); return true; }
     const away = gx > W / 2 ? Math.PI : 0, ang = away + (rnd(e) - 0.5) * 2.6;
     b.vx = Math.cos(ang) * 7; b.vy = Math.sin(ang) * 7; b.vz = 2; b.last = bl.s; b.lastP = sh.blocker; e.touch = 'site6';
     act(e, 'block', bl, fr, bx, by, bx + b.vx * 0.6, by + b.vy * 0.6, apexOf(bz, 2), 7, 'loose');
@@ -825,7 +861,7 @@ function resolveShot(e) {
     if (hold) { act(e, 'save', gk, fr, bx, by, gk.x, gk.y, bz, 0, 'catch.' + how); b.last = gk.s; gainControl(e, gk); keeperHold(e, gk, Math.abs(lat) >= 0.9 || bz < 0.5 ? 20 : 0); e.lastPass = null; return true; }
     // parry: corner or loose ball
     b.last = gk.s; b.lastP = sh.keeper; e.touch = 'site7';
-    if (rnd(e) < 0.5) { cornerOff(e, s, gx, b.y); actOut(e, 'save', gk, fr, bx, by, bz, 'parry.' + how); }
+    if (rnd(e) < 0.6) { cornerOff(e, s, gx, b.y); actOut(e, 'save', gk, fr, bx, by, bz, 'parry.' + how); }
     else { const d = dirOf(e, s); b.vx = -d * (4 + rnd(e) * 5); b.vy = (rnd(e) - 0.5) * 14; b.vz = 1.5; b.x = gx - d * 1.2; act(e, 'save', gk, fr, bx, by, b.x + b.vx * 0.6, b.y + b.vy * 0.6, bz, hyp(b.vx, b.vy), 'parry.' + how); }
     return true;
   }
@@ -1182,6 +1218,8 @@ function tackle(e, d, c) {
     dbg(e, 'tackle_won'); dbg(e, 's' + c.s + '_lost_tackle');
     const nearLine = c.y < 10 || c.y > H - 10, b = e.ball, bx = b.x, by = b.y;
     e.rsTaker = null;
+    // V24: near his own goal line a defender gets it behind, the safe way out
+    if (fx(e, c.s, c.x) > 0.86 && rnd(e) < 0.6) { b.last = d.s; b.lastP = e.players.indexOf(d); e.touch = 'site12'; act(e, 'tackle', d, 0, bx, by, goalX(e, c.s), by, 0, 8, 'won.out'); cornerOff(e, c.s, goalX(e, c.s), by); return; }
     if (rnd(e) < (nearLine ? 0.3 : 0.5)) { gainControl(e, d); d.cd = 3; act(e, 'tackle', d, 0, bx, by, bx, by, 0, 0, 'won'); }
     else if (nearLine && rnd(e) < 0.75) { b.own = -1; b.vx = (rnd(e) - 0.5) * 3; b.vy = (c.y < CY ? -1 : 1) * (6 + rnd(e) * 3); b.last = d.s; b.lastP = e.players.indexOf(d); e.touch = 'site8b'; e.flight = null; act(e, 'tackle', d, 0, bx, by, bx + b.vx * 0.6, by + b.vy * 0.6, 0, hyp(b.vx, b.vy), 'won.out'); }
     else { b.own = -1; const ang = rnd(e) * Math.PI * 2; b.vx = Math.cos(ang) * 4 + d.vx; b.vy = Math.sin(ang) * 4 + d.vy; b.last = d.s; b.lastP = e.players.indexOf(d); e.touch = 'site8'; e.flight = null; act(e, 'tackle', d, 0, bx, by, bx + b.vx * 0.6, by + b.vy * 0.6, 0, hyp(b.vx, b.vy), 'won.loose'); }
@@ -1320,16 +1358,20 @@ function tick(e, m) {
   const ballF = [fx(e, 0, b.x), fx(e, 1, b.x)], ballFY = [fy(e, 0, b.y), fy(e, 1, b.y)];
   const offL = [offsideLine(e, 0), offsideLine(e, 1)];
   // chasers for loose balls (one per team; keeper if the ball is in his area)
-  const chaser = [-1, -1];
-  if (!carrier && !e.restart && !e.shot && (!e.flight || e.flight.kind === 'cross-loose' || e.flight.t > 8)) {
-    const px = b.x + b.vx * 0.35, py = b.y + b.vy * 0.35;
+  const chaser = [-1, -1], chase = [null, null];
+  if (!carrier && !e.restart && !e.shot && (!e.flight || e.flight.kind === 'cross-loose' || e.flight.kind === 'clear' || e.flight.t > 8)) {
+    // V24: both sides attack a loose or cleared ball where it can be won first, not where it is now (they ran after it and
+    // a clearance rolled for four seconds with nobody near it)
+    const path = ballPath(b), px = b.x + b.vx * 0.35, py = b.y + b.vy * 0.35;
     for (const s of [0, 1]) {
       let best = -1, bt = 1e9;
       e.players.forEach((p, i) => {
         if (p.s !== s || p.off) return;
         if (p.pos === 'G' && !(Math.abs(px - ownGoalX(e, s)) < BOX_D && Math.abs(py - CY) < BOX_HALF)) return;
-        const tt = hyp(p.x - px, p.y - py) / maxSpeed(p);
-        if (tt < bt) { bt = tt; best = i; }
+        const v = maxSpeed(p); let k = 0;
+        while (k < path.length - 1 && (path[k].z > 2.2 || hyp(p.x - path[k].x, p.y - path[k].y) - 1 > v * path[k].t)) k++;
+        const q = path[k], tt = Math.max(q.t, hyp(p.x - q.x, p.y - q.y) / v);
+        if (tt < bt) { bt = tt; best = i; chase[s] = q; }
       });
       chaser[s] = best;
     }
@@ -1447,7 +1489,7 @@ function tick(e, m) {
     } else if (interceptor === i) {
       moveTo(e, p, e.flight.tx, e.flight.ty, 1);
     } else if (chaser[p.s] === i) {
-      moveTo(e, p, b.x + b.vx * 0.35, b.y + b.vy * 0.35, 1);
+      moveTo(e, p, chase[p.s].x, chase[p.s].y, 1);
     } else if (p.pos === 'G') {
       keeperMove(e, p, 0.7);
     } else if (pressers.has(i) && carrier) {
@@ -1485,7 +1527,7 @@ function tick(e, m) {
       if (inPoss && carrier) {
         const cF = fx(e, p.s, carrier.x);
         // forward runs in behind
-        const runP = (tt.m === 'Atacar' ? 0.022 : tt.m === 'Defender' ? 0.007 : 0.014) * (1 + 0.6 * e.gs[p.s]) * (p.ins?.run > 0 ? 2.2 : p.ins?.run < 0 ? 0 : 1) * (tt.pass === 'Direto' ? 1.25 : 1);
+        const runP = (tt.m === 'Atacar' ? 0.022 : tt.m === 'Defender' ? 0.007 : 0.014) * (1 + 0.6 * e.gs[p.s]) * (p.ins?.run > 0 ? 2.2 : p.ins?.run < 0 ? 0 : 1) * (tt.pass === 'Direto' ? 1.25 : 1) * (onBreak(e, p.s) ? 2.5 : 1);
         const runner = !p.ins?.stay && (p.ins?.run > 0 || p.pos === 'A' || (tt.m !== 'Defender' && (p.role === 'W' || p.role === 'AM')) || (tt.m === 'Atacar' && (p.role === 'WB' || p.role === 'FB' || p.role === 'CM')));
         // V17: runs are timed on the last defender: the runner starts from an onside position, and only
         // when the carrier is facing play with a moment on the ball (not under heavy pressure) and is not
@@ -1591,7 +1633,7 @@ function tick(e, m) {
     }
     if (p.y < 1.5) dy += 0.6; if (p.y > H - 1.5) dy -= 0.6;
     const n = hyp(dx, dy) || 1;
-    const sp = p.pos === 'G' ? 0 : 0.9;
+    const sp = p.pos === 'G' ? 0 : onBreak(e, s) ? 1 : 0.9;
     moveTo(e, p, p.x + dx / n * 6, p.y + dy / n * 6, sp);
     if (p.cd <= 0 || (pressureOn(e, p) > 0.8 && p.cd > 1 && !(e.tick < p.holdTill) && rnd(e) < 0.4)) execute(e, p, decide(e, p));
   }
@@ -1622,7 +1664,7 @@ function tick(e, m) {
     if (p.pos !== 'G') { en[p.s] += p.en; en[2 + p.s]++; }
     const sp = hyp(p.vx, p.vy);
     const ti = (e.tac[p.s].i === 'Alta' ? 1.8 : e.tac[p.s].i === 'Baixa' ? 0.65 : 1) * (e.tac[p.s].tempo === 'Rápido' ? 1.12 : e.tac[p.s].tempo === 'Lento' ? 0.92 : 1);
-    p.en = clamp(p.en - DT * (0.00022 + 0.00112 * (sp / 8) * (sp / 8)) * ti * (1.25 - 0.45 * p.a.sk), 0.25, 1);
+    p.en = clamp(p.en - DT * (CLOCK / 12) * (0.00022 + 0.00112 * (sp / 8) * (sp / 8)) * ti * (1.25 - 0.45 * p.a.sk), 0.25, 1);
   }
   e.fat = [en[2] ? en[0] / en[2] : 1, en[3] ? en[1] / en[3] : 1]; // V22: average energy of each side's outfield players
 
@@ -1647,7 +1689,8 @@ function tick(e, m) {
       if (v > 0) { const nv = Math.max(0, v - ROLL * DT); b.vx *= nv / v; b.vy *= nv / v; }
     }
     if (e.flight) e.flight.t++;
-    if (e.flight && e.flight.kind === 'cross' && e.flight.t >= e.flight.T - 2) aerialDuel(e);
+    if (e.flight && e.flight.bk != null && (e.flight.t + 0.5) * DT >= e.flight.bd) blockCross(e);
+    else if (e.flight && e.flight.kind === 'cross' && e.flight.t >= e.flight.T - 2) aerialDuel(e);
     if (e.shot) resolveShot(e);
     // V17: the aerial duel may already have put the ball out (corner): then nobody plays it. V23: or given it to somebody (the
     // keeper claiming a cross): it was won again in the same tick, which wiped his hold, and the ball left his hands at once
@@ -1683,6 +1726,7 @@ function tick(e, m) {
         else if (defHeader) { // defensive header / clearance
           const d = dirOf(e, p.s); b.vx = d * (8 + rnd(e) * 8); b.vy = (rnd(e) - 0.5) * 12; b.vz = 4; b.last = p.s; b.lastP = best; e.touch = 'site9'; e.flight = null;
           act(e, 'header', p, fr, cx, cy, cx + b.vx * 0.9, cy + b.vy * 0.9, apexOf(cz, 4), hyp(b.vx, b.vy), 'clear');
+        } else if (opp && p.pos !== 'G' && fx(e, p.s, p.x) < 0.13 && pressureOn(e, p) > 0.3 && rnd(e) < 0.2) { b.last = p.s; b.lastP = best; cornerOff(e, other(p.s), ownGoalX(e, p.s), p.y); actOut(e, 'block', p, fr, cx, cy, cz, 'corner');   // V24: hurried in front of goal, he puts it behind
         } else if (header) { gainControl(e, p, 'header'); p.wasHeader = true; e._actF = fr; shoot(e, p, false); e._actF = undefined; }
         else {
           const v = hyp(b.vx, b.vy), pres = pressureOn(e, p);
