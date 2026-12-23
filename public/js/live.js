@@ -3,6 +3,7 @@
  * os comandos do treinador (tática, substituições, intervalo) e os resultados dos outros jogos. */
 import { S, esc, num, speedSlider, actions, changes, on, emit, myClub, club, clubName, crest, matchKits, shortName, run, post, toast, isLocal, standingsOf, ext, posChip, safeColor } from './core.js';
 import { register, panel, empty } from './screens/registry.js';
+import { sound } from './sound.js';   // V25
 
 const L = window.__rfLive = { view: null, kind: null, matchId: null, since: 0, timer: null, inflight: false, shownTick: 0, shownClock: 0, shownScore: null, struct: '', evKey: '', pick: null, seen: {}, lastFetch: 0 };
 const ICON = { goal: '⚽', penalty: '⚽', 'penalty-award': '🎯', 'penalty-miss': '✖', card: '🟨', red: '🟥', injury: '✚', sub: '⇄', subwait: '⏳', tactics: '♟', shot: '◎', whistle: '📣', offside: '⚑', play: '·', pass: '·' };
@@ -23,7 +24,7 @@ const skipBtn = () => canSkip() ? `<button class="btn small ${L.skipping ? 'ghos
 const prefView = () => (L.no3d ? '2d' : localStorage.getItem('rf14-view') || '3d');   // V23: no3d = the 3D gave up in this visit; the coach's own choice is kept
 
 function destroyView() { L.view?.destroy(); L.view = null; L.kind = null; }
-function stopLive() { clearInterval(L.timer); L.timer = null; destroyView(); L.matchId = null; }
+function stopLive() { clearInterval(L.timer); L.timer = null; destroyView(); sound.stop(); L.matchId = null; }
 on('leave', stopLive);
 on('world', ({ prev, next }) => { if (S.screen === 'jogo' && prev.actingAs !== next.actingAs) { L.pick = null; destroyView(); L.matchId = null; emit('rerender'); } });
 on('live', () => { if (S.screen === 'jogo') patch(); });
@@ -56,7 +57,7 @@ register('jogo', {
           <div class="replay-tag" id="replayTag" hidden><span>REPETIÇÃO</span><button class="btn small" data-act="skip-replay">Saltar ›</button></div>
           <div id="stageOverlay"></div>
         </div>
-        <div class="stage-tools">${speedSlider(true)}${prefView() === '3d' ? `<div class="seg" id="camSeg">${cams.map(([k, l]) => `<button class="${cam === k ? 'on' : ''}" data-act="cam" data-cam="${k}">${l}</button>`).join('')}</div>` : ''}${prefView() === '3d' ? `<button class="btn small ghost" data-act="radar" title="Mostrar ou esconder o radar">Radar</button><button class="btn small ghost ${replaysOn() ? 'on' : ''}" data-act="replays" title="Repetir os golos">Repetições ${replaysOn() ? 'sim' : 'não'}</button>` : ''}<div class="seg">${[['3d', '3D'], ['2d', '2D']].map(([k, l]) => `<button class="${prefView() === k ? 'on' : ''}" data-act="live-view" data-v="${k}">${l}</button>`).join('')}</div></div>
+        <div class="stage-tools">${speedSlider(true)}${prefView() === '3d' ? `<div class="seg" id="camSeg">${cams.map(([k, l]) => `<button class="${cam === k ? 'on' : ''}" data-act="cam" data-cam="${k}">${l}</button>`).join('')}</div>` : ''}${prefView() === '3d' ? `<button class="btn small ghost" data-act="radar" title="Mostrar ou esconder o radar">Radar</button><button class="btn small ghost ${replaysOn() ? 'on' : ''}" data-act="replays" title="Repetir os golos">Repetições ${replaysOn() ? 'sim' : 'não'}</button>` : ''}${soundBtn()}<div class="seg">${[['3d', '3D'], ['2d', '2D']].map(([k, l]) => `<button class="${prefView() === k ? 'on' : ''}" data-act="live-view" data-v="${k}">${l}</button>`).join('')}</div></div>
         <div class="squad-bar" id="squadBar">${squadBarHTML(m)}</div>
         <div class="ticker"><span class="dotlive"></span><span id="ticker">${esc(home.name)} – ${esc(away.name)} · ${m.cup ? esc(S.world.live.cupStage || 'Taça') : `${m.division}.ª Divisão`}${m.derby ? ' · dérbi' : ''}</span></div>
         ${liveTabsHTML(m)}
@@ -320,6 +321,12 @@ function controlsHTML(m, side) {
 }
 const structOf = (m, side) => [m.id, m.phase, m.substitutions?.[side], (m.pendingSubs || []).length, (m.lineups?.[side] || []).join(','), m.halfReady?.[side], (m.injured || []).join(','), (m.sentOff || []).join(','), L.subOut].join('|');
 
+// V25: sound of the match on or off (the volume is in Opções)
+const soundLabel = () => (sound.on ? 'Som sim' : 'Som não');
+const soundBtn = () => `<button class="btn small ghost snd ${sound.on ? 'on' : ''}" data-act="sound" aria-pressed="${sound.on}" title="Ligar ou desligar o som do jogo">${soundLabel()}</button>`;
+actions.sound = el => { sound.toggle(); const b = el?.closest?.('button'); if (b) { b.classList.toggle('on', sound.on); b.setAttribute('aria-pressed', sound.on); b.textContent = soundLabel(); } };
+sound.init(() => !!S.world);
+
 // ---------------------------------------------------------------- mount and patch
 let mountSeq = 0;
 // V23: the graphics card dropped the picture (or the players' model did not load). It used to switch to 2D for good; now
@@ -344,6 +351,7 @@ async function mount() {
   destroyView(); L.stage = stage;
   if (L.matchId !== m.id) { L.since = 0; L.shownScore = null; L.evKey = ''; L.shownTick = 0; }
   L.matchId = m.id; L.since = 0;
+  sound.start(m.id, { home: club(m.home), derby: m.derby });   // V25
   const home = club(m.home), away = club(m.away), kits = matchKits(home, away);
   const side = sideOf(m);
   L.struct = side ? structOf(m, side) : '';
@@ -390,6 +398,7 @@ async function poll() {
     if (!r.ok) return;
     const d = await r.json();
     if (S.world?.id !== wid || L.matchId !== mid || d.matchId !== mid) return;
+    sound.push(d);   // V25: before the view, which starts showing it at once
     L.view?.push(d);
     if (d.frames?.length) L.since = d.frames[d.frames.length - 1][0];
     overlay(d.phase);
@@ -519,6 +528,7 @@ function contrastOn(hex) {
   return (r * 299 + g * 587 + b * 114) / 1000 > 150 ? '#111' : '#fff';
 }
 function onFrame(f) {
+  sound.frame(f, { replay: !!L.view?.replaying });   // V25: the sound follows the picture, repetitions too
   if (L.view?.replaying) { offsideCaption(); const lab = document.getElementById('ownerLabel'); if (lab) lab.hidden = true; const pm = document.getElementById('pMarks'); if (pm && pm.innerHTML) pm.innerHTML = ''; return; }   // a replay: score, clock, commentary and bar stay where the match is
   L.shownClock = f.clock; L.shownTick = f.playhead;
   const m = watched(); if (!m) return;

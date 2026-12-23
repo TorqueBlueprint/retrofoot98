@@ -22,6 +22,8 @@ Não precisa de instalar mais nada (o jogo não tem dependências externas; o mo
 - Durante a jornada, a caixa com o nome do treinador (em cima) escolhe de quem é o jogo que estás a ver.
 - Escolhes o modo rápido e se o mercado tem janelas. A velocidade dos jogos muda-se durante o próprio jogo, com a barra por cima do campo (0,5x a 4x).
 
+- **Cópia da carreira num ficheiro**: em *Um jogador* e em *Opções*, **Guardar cópia** descarrega um ficheiro `.rf98` com a carreira; em *Um jogador*, **Carregar cópia** mostra o que o ficheiro tem e pede confirmação. Serve para mudar de computador ou para recuperar a carreira se os dados do navegador forem limpos. Carregar nunca apaga nada sem perguntar: se já tens essa carreira, escolhes **Substituir** ou **Guardar as duas**. Só se guarda entre jornadas, e os golos para rever em 3D não vão na cópia.
+
 ### Online
 - Cada treinador joga no seu PC e precisa de uma conta (nome e palavra-passe).
 - **Mundo privado**: entras com o código de convite. **Mundo público**: qualquer pessoa entra.
@@ -40,6 +42,7 @@ Não precisa de instalar mais nada (o jogo não tem dependências externas; o mo
 - Balizas com rede a sério (telhado, rede inclinada e laterais), que abana quando a bola entra.
 - **Tática por cima do campo**: o botão Tática abre um painel sobre o jogo com táticas rápidas (Tudo ao ataque, Pressão alta, Equilibrado, Contra-ataque, Segurar o resultado) e todos os ajustes; o **radar** no canto mostra as posições de todos os jogadores.
 - O servidor continua a mandar em tudo: o 3D desenha exatamente as posições do motor de jogo, por isso todos os treinadores veem o mesmo lance.
+- **Som do jogo** (3D e 2D): o público acompanha a jogada (cresce perto da baliza, "uuh" nas ocasiões, explode num golo da casa), apito do árbitro, toques na bola, remates, luvas do guarda-redes e rede. Segue a imagem, também nas repetições. Liga-se e desliga-se no botão **Som** por baixo do campo; o volume está em *Opções*. É todo gerado pelo jogo, sem gravações.
 - Em computadores mais fracos ou telemóveis podes mudar para o **campo 2D** (botão 2D no jogo ou em *Opções*).
 - Depois de cada jornada, em **Jornada e resultados**, revês os golos em 3D.
 

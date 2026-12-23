@@ -955,3 +955,22 @@ html { scrollbar-gutter: stable; }
   .check { min-height: 40px; }
   .linkish { display: inline-block; padding: 9px 0; min-width: 40px; }
 }
+
+/* V25: the sound button stays within reach when the match fills the screen */
+html.immersive .stage-tools > .btn.snd { display: inline-flex; border-radius: 999px; white-space: nowrap; }
+@media (orientation: landscape) and (max-height: 520px) { html:has(#stage):not(.imm-off) .stage-tools > .btn.snd { display: inline-flex; border-radius: 999px; white-space: nowrap; } }
+/* ---------------------------------------------------------------- V25: copy of a career in a file */
+.copy-head { margin-top: 14px; } .copy-head h3 { margin: 0; }
+.copy-line { margin: 14px 0 0; }
+.copy-box { margin-top: 12px; padding-top: 12px; border-top: 1px solid var(--line-soft); }
+.copy-box p { margin: 0 0 8px; }
+.copy-info { margin-bottom: 14px; } .copy-info dd { overflow-wrap: anywhere; }
+.copy-choice { margin-top: 14px; }
+.copy-hint { align-items: center; } .copy-hint > span { flex: 1; }
+.hint button.copy-now { width: auto; padding: 0 10px; font: inherit; font-weight: 600; color: var(--amber); text-decoration: underline; text-underline-offset: 3px; }
+.hint button.copy-now + button { margin-left: 0; }
+@media (max-width: 700px) {
+  .save-list .save:has(.row > :nth-child(2)) { grid-template-columns: auto 1fr; }
+  .save-list .save:has(.row > :nth-child(2)) > .row { grid-column: 1 / -1; }
+  .copy-hint { flex-wrap: wrap; row-gap: 0; } .copy-hint > span { flex: 1 1 60%; } .hint button.copy-now { order: 1; flex: 0 0 100%; margin: 0; padding: 0; text-align: left; }
+}

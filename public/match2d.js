@@ -305,7 +305,7 @@
       }
       if (st.phase === 'halftime' && st.playhead >= latest - 1) overlay('INTERVALO', `${hg} – ${ag}`);
       if (st.phase === 'finished' && st.playhead >= latest - 1) overlay('FIM DO JOGO', `${hg} – ${ag}`);
-      st.onFrame?.({ clock, hg, ag, owner: own >= 0 ? st.roster[own] : null, playhead: st.playhead });
+      st.onFrame?.({ clock, hg, ag, owner: own >= 0 ? st.roster[own] : null, playhead: st.playhead, bx, by, bz });
     }
     st.raf = requestAnimationFrame(loop);
 

@@ -1,7 +1,9 @@
 /* Mundo: notícias, conversa e rivalidades (online), opções do mundo e dos treinadores no mesmo PC. */
 import { S, api, esc, season, speedSlider, actions, forms, changes, emit, isLocal, ext, timeAgo, run, post, toast, confirmBox, clubName } from '../core.js';
 import { hintsOn } from '../tutorial.js';
+import { copyOptions } from '../backup.js';
 import { register, panel, head, empty } from './registry.js';
+import { sound } from '../sound.js';
 
 register('noticias', {
   label: 'Notícias', title: 'Notícias',
@@ -38,6 +40,10 @@ register('opcoes', {
          <label class="check"><input type="checkbox" data-change="hints" ${hintsOn() ? 'checked' : ''}> Dicas de uma linha nos ecrãs mais complexos</label>
          <div class="row"><button class="btn small" data-act="tutorial-restart">Rever o tutorial</button><button class="btn small ghost" data-act="help">Como jogar</button></div>
         <label class="check"><input type="checkbox" data-change="menu3d" ${localStorage.getItem('rf14-no3d') === '1' ? '' : 'checked'}> Estádio 3D no fundo do menu principal</label></div>`)}
+      ${panel('Som dos jogos', `<div class="stack">
+        <label class="check"><input type="checkbox" data-change="sound-on" ${sound.on ? 'checked' : ''}> Som ligado</label>
+        <label class="speed"><span>Volume</span><input type="range" min="0" max="100" step="5" value="${sound.volume}" data-change="sound-vol" data-input="sound-vol" aria-label="Volume do som dos jogos"><b>${sound.volume}%</b></label>
+        <p class="muted">Público, árbitro e bola. Também se liga e desliga durante o jogo, por baixo do campo. Fica guardado neste navegador.</p></div>`)}
       ${panel('Regras deste mundo', `<div class="stack">
         ${speedSlider()}<p class="muted">Também se muda durante o jogo, na barra por cima do campo. 1x é o tempo real dos jogadores; 2x a 3x é o normal.</p>
         <label class="check"><input type="checkbox" data-change="opt-quick" ${w.quick ? 'checked' : ''} ${!host || live ? 'disabled' : ''}> Modo rápido (só resultados, sem ver o jogo)</label>
@@ -48,12 +54,16 @@ register('opcoes', {
         <form class="stack" data-form="rename-club"><label class="field"><span>Clube</span><select name="clubId">${[1, 2, 3, 4].map(d => `<optgroup label="${d}.ª Divisão">${w.clubs.filter(c => c.div === d).map(c => `<option value="${c.id}">${esc(c.name)}</option>`).join('')}</optgroup>`).join('')}</select></label>
         <label class="field"><span>Novo nome</span><input name="name" maxlength="26" autocomplete="off" placeholder="Ex.: o nome verdadeiro do teu clube"></label>
         <div><button class="btn" ${live ? 'disabled' : ''}>Mudar nome</button></div></form>`) : ''}
-      ${panel('Mundo', `<dl class="kv"><dt>Tipo</dt><dd>${isLocal() ? 'Um jogador (neste PC)' : w.type === 'private' ? 'Online privado' : 'Online público'}</dd><dt>Época</dt><dd>${season(w)}</dd>${w.inviteCode ? `<dt>Código de convite</dt><dd>${esc(w.inviteCode)}</dd>` : ''}</dl><div class="row" style="margin-top:12px"><button class="btn" data-act="leave">Voltar ao menu principal</button>${host && (isLocal() || w.members.length === 1) ? '<button class="btn danger" data-act="delete-this">Apagar este mundo</button>' : ''}</div>`)}</div>`;
+      ${panel('Mundo', `<dl class="kv"><dt>Tipo</dt><dd>${isLocal() ? 'Um jogador (neste PC)' : w.type === 'private' ? 'Online privado' : 'Online público'}</dd><dt>Época</dt><dd>${season(w)}</dd>${w.inviteCode ? `<dt>Código de convite</dt><dd>${esc(w.inviteCode)}</dd>` : ''}</dl>${copyOptions()}<div class="row" style="margin-top:12px"><button class="btn" data-act="leave">Voltar ao menu principal</button>${host && (isLocal() || w.members.length === 1) ? '<button class="btn danger" data-act="delete-this">Apagar este mundo</button>' : ''}</div>`)}</div>`;
   }
 });
 function gfxNow() { try { return localStorage.getItem('rf14-gfx') || (/Mobi|Android|iPhone|iPad/i.test(navigator.userAgent) ? 'baixa' : 'alta'); } catch { return 'alta'; } }
 actions['gfx-mode'] = el => { try { localStorage.setItem('rf14-gfx', el.dataset.v); } catch { /* private mode */ } emit('rerender'); toast(`Qualidade do 3D: ${el.innerText}. Aplica-se no próximo jogo.`); };
 actions['view-mode'] = el => { localStorage.setItem('rf14-view', el.dataset.v); emit('rerender'); toast(el.dataset.v === '3d' ? 'Os jogos vão ser mostrados em 3D.' : 'Os jogos vão ser mostrados em 2D.'); };
+// V25: sound of the matches
+changes['sound-on'] = el => { sound.toggle(el.checked); if (el.checked) sound.sample(); };
+changes['sound-vol'] = el => { sound.setVolume(el.value); sound.sample(); };
+document.addEventListener('input', e => { const el = e.target.closest?.('[data-input=sound-vol]'); if (!el) return; sound.setVolume(el.value); const b = el.parentElement.querySelector('b'); if (b) b.textContent = `${el.value}%`; });
 changes.menu3d = el => localStorage.setItem('rf14-no3d', el.checked ? '0' : '1');
 changes['opt-quick'] = el => run(() => post('options', { quick: el.checked }), el.checked ? 'Modo rápido ativado.' : 'Modo normal ativado.');
 changes['opt-windows'] = el => run(() => post('options', { windows: el.checked }), el.checked ? 'Janelas de transferências ativadas.' : 'Mercado sempre aberto.');

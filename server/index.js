@@ -11,6 +11,7 @@ const features = require('./features');
 const tactics = require('./tactics');
 const market = require('./market');
 const round = require('./round');
+const backup = require('./backup');   // V25: a career saved to a file and loaded back
 const { youth, club, social, honours, transfers } = round;
 const VERSION = require('../package.json').version;
 
@@ -124,21 +125,25 @@ function createSession(user, res, req) {
 // and keys that could reach an object's prototype (__proto__, constructor, prototype) are dropped at any depth.
 const MAX_BODY = 65536;
 const BAD_KEYS = new Set(['__proto__', 'constructor', 'prototype']);
-function readJSON(req) {
+/** The body of a request as text, `max` bytes at most (413 before reading when Content-Length says so). */
+function readText(req, max) {
   return new Promise((resolve, reject) => {
     const tooBig = () => Object.assign(new Error('Pedido demasiado grande.'), { code: 413 });
-    if (Number(req.headers['content-length'] || 0) > MAX_BODY) { reject(tooBig()); return; }
+    if (Number(req.headers['content-length'] || 0) > max) { reject(tooBig()); return; }
     const chunks = []; let size = 0, done = false;
-    req.on('data', x => { if (done) return; size += x.length; if (size > MAX_BODY) { done = true; reject(tooBig()); return; } chunks.push(x); });
+    req.on('data', x => { if (done) return; size += x.length; if (size > max) { done = true; reject(tooBig()); return; } chunks.push(x); });
     req.on('end', () => {
       if (done) return; done = true;
-      const text = chunks.every(c => typeof c === 'string') ? chunks.join('') : Buffer.concat(chunks.map(c => typeof c === 'string' ? Buffer.from(c) : c)).toString('utf8');
-      let v; try { v = JSON.parse(text || '{}', (k, val) => BAD_KEYS.has(k) ? undefined : val); } catch { return reject(Object.assign(new Error('JSON inválido.'), { code: 400 })); }
-      if (!v || typeof v !== 'object' || Array.isArray(v)) return reject(Object.assign(new Error('Pedido inválido.'), { code: 400 }));
-      resolve(v);
+      resolve(chunks.every(c => typeof c === 'string') ? chunks.join('') : Buffer.concat(chunks.map(c => typeof c === 'string' ? Buffer.from(c) : c)).toString('utf8'));
     });
     req.on('error', e => { if (!done) { done = true; reject(e); } });
   });
+}
+async function readJSON(req) {
+  const text = await readText(req, MAX_BODY);
+  let v; try { v = JSON.parse(text || '{}', (k, val) => BAD_KEYS.has(k) ? undefined : val); } catch { fail(400, 'JSON inválido.'); }
+  if (!v || typeof v !== 'object' || Array.isArray(v)) fail(400, 'Pedido inválido.');
+  return v;
 }
 function clientEvent(wid, revision) { const set = streams.get(wid); if (!set) return; for (const res of [...set]) { if (res.destroyed) { set.delete(res); continue; } res.write(`event: update\ndata: ${JSON.stringify({ revision, when: Date.now() })}\n\n`); } }
 function lobbyEvent() { for (const res of [...lobbyStreams]) { if (res.destroyed) { lobbyStreams.delete(res); continue; } res.write(`event: update\ndata: ${JSON.stringify({ when: Date.now() })}\n\n`); } }
@@ -279,6 +284,56 @@ const cleanName = (raw, min = 3, max = 24) => { const name = String(raw || '').n
 
 const WORLD_ROUTES = 'stream|revision|live-frames|live-frame|club|tactics|ready|staff|training|offers|respond|loan-buy|live-continue|live-sub|live-tactics|live-skip|captain|physio|listing|career|auction|clause|academy|youth|scout|stadium|sponsor|contract|chat|highlights|quick|options|coach-add|coach-remove|delete|free-agent|release|rename-club';
 
+// ---------------------------------------------------------------- V25: a copy of a career in a file
+// Only for one-player careers, and only in the browser build or for the local player on the PC where the game is
+// installed (nobody else may send bodies this big). The rules of what is accepted live in backup.js.
+//   GET  /api/backup/save?id=         the text of the copy
+//   POST /api/backup/check            what a copy holds; nothing is stored
+//   POST /api/backup/load?as=         new | replace | both; the answer comes only after the save is on the disk (or in IndexedDB)
+async function backupApi(req, res, url, account) {
+  if (!WEB_MODE && !(account.local && isLocalRequest(req))) fail(403, 'As cópias de carreiras só existem no modo um jogador, no PC onde o jogo está instalado.');
+  if (!hit('backup:' + account.id, 120, 3600000)) fail(429, 'Demasiadas cópias seguidas. Aguarda um pouco.');
+  const act = url.pathname.slice('/api/backup/'.length);
+  const explain = e => { if (e.why) console.warn('Cópia de carreira recusada:', e.why); throw e; };
+  if (act === 'save' && req.method === 'GET') {
+    const w = getWorld(account, String(url.searchParams.get('id') || ''));
+    if (w.hostId !== account.id) fail(403, 'Só quem criou a carreira pode guardar uma cópia.');
+    let text; try { text = backup.write(w, { game: VERSION }); } catch (e) { explain(e); }
+    return send(res, 200, { text, ...backup.summary(w, account) });
+  }
+  if (!['check', 'load'].includes(act)) fail(404, 'Rota não encontrada.');
+  if (req.method !== 'POST') fail(405, 'Método inválido.');
+  const text = await readText(req, backup.MAX_TEXT);
+  let copy; try { copy = backup.read(text, account); } catch (e) { explain(e); }
+  const w = copy.world, same = db.worlds.find(x => x.id === w.id), mine = same && same.type === 'local' && same.hostId === account.id ? same : null;
+  const here = mine && { name: mine.name, season: mine.season, round: mine.round, live: mine.stage === 'live' };
+  if (act === 'check') return send(res, 200, { ...backup.summary(w, account), savedAt: copy.savedAt, exists: here });
+  const as = url.searchParams.get('as') || 'new';
+  if (!['new', 'replace', 'both'].includes(as)) fail(400, 'Pedido inválido.');
+  if (as === 'new' && mine) fail(409, 'Já tens esta carreira. Escolhe se a queres substituir ou guardar as duas.');
+  if (as === 'replace' && !mine) fail(409, 'A carreira que ias substituir já não existe. Tenta carregar a cópia outra vez.');
+  if (as === 'replace' && mine.stage === 'live') fail(409, 'A jornada dessa carreira está a decorrer. Acaba-a primeiro ou escolhe guardar as duas.');
+  if (as !== 'replace') {
+    if (db.worlds.length >= 150) fail(409, 'Limite de mundos atingido nesta instalação.');
+    if (!account.local && db.worlds.filter(x => x.hostId === account.id).length >= 6) fail(409, 'Já tens 6 mundos criados. Apaga um antes de carregar outro.');
+    if (same) w.id = game.id();
+    if (as === 'both') w.name = backup.copyName(w.name, new Set(db.worlds.map(x => x.name)));
+  }
+  ensureAll(w);
+  const before = db.worlds;
+  db.worlds = as === 'replace' ? before.map(x => x === mine ? w : x) : [...before, w];
+  let stored = true;
+  try { commit(w); if (fs.persisted) stored = await fs.persisted(); }
+  catch (e) {
+    // it did not fit: take it out (or put the old one back), so that the careers that were here go on being saved
+    db.worlds = as === 'replace' ? db.worlds.map(x => x === w ? mine : x) : db.worlds.filter(x => x !== w);
+    console.error('Cópia não guardada:', e);
+    try { commit(); } catch { /* the disk is still full: what was saved before is untouched */ }
+    fail(507, `${e.name === 'QuotaExceededError' || e.code === 'ENOSPC' ? 'Não há espaço para guardar esta carreira' : 'Não foi possível guardar esta carreira'}. Nada mudou: as carreiras que já tinhas estão intactas.`);
+  }
+  return send(res, 200, { id: w.id, name: w.name, season: w.season, round: w.round, savedAt: copy.savedAt, stored });
+}
+
 async function api(req, res, url) {
   rateLimit(req);
   if (req.method !== 'GET' && req.method !== 'HEAD') {
@@ -286,7 +341,7 @@ async function api(req, res, url) {
     if (!jsonBody(req)) fail(415, 'Os pedidos têm de ser enviados em JSON.');
   }
   const p = url.pathname;
-  if (p === '/api/config' && req.method === 'GET') return send(res, 200, { version: VERSION, localGuest: isLocalRequest(req), web: WEB_MODE, speedRange: [0.5, 6] });
+  if (p === '/api/config' && req.method === 'GET') return send(res, 200, { version: VERSION, localGuest: isLocalRequest(req), web: WEB_MODE, backup: WEB_MODE || isLocalRequest(req), speedRange: [0.5, 6] });
   if (p === '/api/me' && req.method === 'GET') { let me = null; try { me = pubAccount(requireUser(req)); } catch { /* not signed in */ } return send(res, 200, { user: me }); }
   if (p === '/api/guest' && req.method === 'POST') {
     if (!isLocalRequest(req)) fail(403, 'O modo sem conta só funciona no PC onde o jogo está instalado. Cria uma conta para jogar online.');
@@ -362,6 +417,7 @@ async function api(req, res, url) {
     w.members.push({ userId: account.id, clubId: null, ready: false }); ensureAll(w);
     game.log(w, `${account.name} entrou no mundo.`); commit(w); return send(res, 200, { id: w.id });
   }
+  if (p.startsWith('/api/backup/')) return backupApi(req, res, url, account);
   const m = p.match(new RegExp(`^/api/worlds/([a-f0-9]+)(?:/(${WORLD_ROUTES}))?$`));
   if (!m) fail(404, 'Rota não encontrada.');
   const w = getWorld(account, m[1]), act = m[2] || '';

@@ -9,6 +9,7 @@ import './screens/market.js';
 import './screens/comps.js';
 import './screens/world.js';
 import './live.js';
+import { copyButton, loadButton, loadLine } from './backup.js';
 
 const app = document.getElementById('app');
 let menuBg = null, menuPane = 'home';
@@ -112,16 +113,16 @@ function authForm(reason) {
 }
 const countrySelect = () => `<label class="field"><span>País</span><select name="country">${Object.entries(COUNTRIES).map(([k, v]) => `<option value="${k}">${FLAGS[k]} ${v}</option>`).join('')}</select></label>`;
 function saveRow(w) {
-  return `<div class="save"><span class="tag ${w.stage === 'live' ? 'amber' : ''}">${w.stage === 'live' ? 'A jogar' : season(w)}</span><div><b>${esc(w.name)}</b><small>${FLAGS[w.country] || ''} ${COUNTRIES[w.country] || ''} · jornada ${w.round + 1} de 24 · ${w.players} treinador${w.players === 1 ? '' : 'es'}${w.mode === 'career' ? ' · carreira' : w.mode === 'free' ? ' · equipa à escolha' : ''}${w.quick ? ' · modo rápido' : ''}</small></div><div class="row"><button class="btn primary small" data-act="enter" data-id="${w.id}">Jogar</button>${w.host ? `<button class="btn ghost small" data-act="delete-world" data-id="${w.id}" title="Apagar">Apagar</button>` : ''}</div></div>`;
+  return `<div class="save"><span class="tag ${w.stage === 'live' ? 'amber' : ''}">${w.stage === 'live' ? 'A jogar' : season(w)}</span><div><b>${esc(w.name)}</b><small>${FLAGS[w.country] || ''} ${COUNTRIES[w.country] || ''} · jornada ${w.round + 1} de 24 · ${w.players} treinador${w.players === 1 ? '' : 'es'}${w.mode === 'career' ? ' · carreira' : w.mode === 'free' ? ' · equipa à escolha' : ''}${w.quick ? ' · modo rápido' : ''}</small></div><div class="row"><button class="btn primary small" data-act="enter" data-id="${w.id}">Jogar</button>${copyButton(w)}${w.host ? `<button class="btn ghost small" data-act="delete-world" data-id="${w.id}" title="Apagar">Apagar</button>` : ''}</div></div>`;
 }
 function soloPane() {
   if (!S.user) {
-    if (S.config.localGuest) return `<div class="sheet"><h2>Um jogador</h2><p class="lead">Joga neste PC sem criar conta. Podes juntar amigos que jogam à vez no mesmo computador.</p><button class="btn primary big" data-act="guest">Começar</button><p class="muted" style="margin-top:14px">Também podes <button class="linkish" data-act="menu" data-pane="online">entrar com uma conta</button> para guardar as carreiras com o teu nome.</p></div>`;
+    if (S.config.localGuest) return `<div class="sheet"><h2>Um jogador</h2><p class="lead">Joga neste PC sem criar conta. Podes juntar amigos que jogam à vez no mesmo computador.</p><button class="btn primary big" data-act="guest">Começar</button><p class="muted" style="margin-top:14px">Também podes <button class="linkish" data-act="menu" data-pane="online">entrar com uma conta</button> para guardar as carreiras com o teu nome.</p>${loadLine()}</div>`;
     return authForm('Entra para jogar sozinho');
   }
   const saves = S.worlds.filter(w => w.type === 'local');
-  return `<div class="sheet"><h2>Um jogador</h2><p class="lead">A tua carreira, guardada neste servidor. Os amigos que estão contigo jogam à vez: cada um escolhe o clube e passa a vez quando acabar.</p>
-    ${saves.length ? `<h3>As tuas carreiras</h3><div class="save-list">${saves.map(saveRow).join('')}</div>` : ''}
+  return `<div class="sheet"><h2>Um jogador</h2><p class="lead">A tua carreira, guardada ${S.config.web ? 'neste navegador' : 'neste servidor'}. Os amigos que estão contigo jogam à vez: cada um escolhe o clube e passa a vez quando acabar.</p>
+    ${saves.length ? `<div class="row between copy-head"><h3>As tuas carreiras</h3>${loadButton()}</div><div class="save-list">${saves.map(saveRow).join('')}</div>` : loadLine()}
     <h3 style="margin-top:18px">Novo jogo</h3>
     <form class="stack" data-form="new-solo">
       <fieldset class="modes"><legend class="sr">Modo de jogo</legend>
@@ -393,6 +394,7 @@ on('stage', ({ from, to, next }) => {
 on('refresh', () => refresh().catch(() => {}));
 on('rerender', () => renderScreen(true));
 on('shell', () => renderShell());
+on('menu', pane => { if (!S.world) showMenu(pane); });   // V25: after a career was loaded from a file
 
 actions.go = el => { closeModal(true); S.screen = el.dataset.screen; if (el.dataset.tab) S.params[S.screen] = el.dataset.tab; refreshChrome(); renderScreen(); pushScreen(); };
 actions.leave = () => leaveWorld();

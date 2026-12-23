@@ -1,5 +1,6 @@
 /* Ecrãs do clube: escolher clube, início, carreira, finanças, staff e formação. */
 import { S, emit, esc, num, money, season, POS, actions, forms, changes, me, myClub, club, clubName, ownerOf, ext, locked, isLocal, standingsOf, crest, posChip, portrait, stars, knowDots, skillText, valueOf, findPlayer, bar, timeAgo, modal, closeModal, run, post, toast, confirmBox, DIV_CAP } from '../core.js';
+import { copyNotice } from '../backup.js';
 import { register, panel, head, tabs, empty, SCREENS, seenThisRound } from './registry.js';
 
 // V22: a player who cannot play the next match (injured, or suspended after a red card) and the mark shown for it everywhere
@@ -162,7 +163,8 @@ register('inicio', {
       kickoffNotice(),
       // V22 (UI-6): without a choice by round 3 the fixed sponsor comes in and the first payments are lost
       e.club && (!e.club.sponsor || e.club.sponsorOffers?.length) && w.round < 3 ? `<div class="notice"><b>Falta escolher o patrocinador.</b> Sem patrocinador não recebes nada nas primeiras jornadas; depois da 3.ª fica o fixo. <button class="linkish" data-act="go" data-screen="financas">Escolher agora</button></div>` : '',
-      t.budget < 0 ? `<div class="notice red"><b>Saldo negativo.</b> A dívida paga juros todas as jornadas. Vende jogadores ou corta salários. <button class="linkish" data-act="go" data-screen="financas">Ver finanças</button></div>` : ''
+      t.budget < 0 ? `<div class="notice red"><b>Saldo negativo.</b> A dívida paga juros todas as jornadas. Vende jogadores ou corta salários. <button class="linkish" data-act="go" data-screen="financas">Ver finanças</button></div>` : '',
+      copyNotice()   // V25
     ].join('');
     const news = (w.history || []).slice(0, 6).map(h => `<li><time>${timeAgo(h.at)}</time><span>${esc(h.text)}</span></li>`).join('');
     const coaches = w.members.filter(x => x.clubId || x.userId === w.actingAs).map(x => `<li class="row between"><span>${esc(x.name)} · <span class="muted">${esc(clubName(x.clubId))}</span></span><span class="tag ${x.ready ? 'turf' : ''}">${x.ready ? 'pronto' : 'a preparar'}</span></li>`).join('');
