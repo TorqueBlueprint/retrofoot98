@@ -10,7 +10,7 @@
 //  · settled() / turnStep(): no stepping on the spot from decimetre jitter, no body that snaps round in one frame.
 // Test switch: window.__rfOutfieldOff = true turns reach() and look() off (to measure the difference).
 
-import { travelled } from './legs.js?v=mxzc541f';
+import { travelled } from './legs.js?v=mxzwoqgv';
 
 const actTime = a => a[0] - 1 + (a[1] || 0);
 const wrap = a => Math.atan2(Math.sin(a), Math.cos(a));
@@ -21,8 +21,9 @@ const off = () => typeof window !== 'undefined' && window.__rfOutfieldOff;
 
 // clips cut out of the libraries (seconds in the source clip; contact from the start of the cut)
 const DERIVED = {
-  Tackle_Stand: { src: 'Tackle_A', from: 0.33, to: 0.8, contact: 0.33 },     // standing tackle: a step and the leg hooked across, cut before he falls
-  Poke: { src: 'Kick_B', from: 0, to: 0.5, contact: 0.25 },                  // a poke at the ball (the toe is furthest out at 0.25 s)
+  Tackle_Stand: { src: 'Tackle_A', from: 0.33, to: 0.8, contact: 0.29 },     // standing tackle: a step and the leg hooked across, cut before he falls (V23: it met the ball with the foot 40 cm up)
+  Poke: { src: 'Kick_B', from: 0, to: 0.5, contact: 0.18 },                  // a poke at the ball (V23: the toe goes through it at 0.18 s; at 0.25 s it is already over it)
+  Header_Run: { src: 'Header_Jump', from: 0.9, to: 1.47, contact: 0.23 },     // V23: a jump header on the run: from the take-off to the landing, he runs up to it and on from it
   Chest: { src: 'Header_A', from: 0.25, to: 1.45, contact: 0.5 },            // ball at chest height: leans back and takes it on the chest
   Volley: { src: 'Strike', from: 0, to: 1.3, contact: 0.55 },                // the same swing met later, with the foot a metre up: a waist-high ball
   Header_Nod: { src: 'Header_Stand', from: 0, to: 1.43, contact: 0.5 }       // the standing header for a player still drifting (Header_Stand itself is cancelled as soon as he moves)
@@ -30,13 +31,13 @@ const DERIVED = {
 // where the part that meets the ball is at the clip's contact: [to his left, up, forward] in metres on a 1.8 m player
 // (measured on the bones). up = 0: a ball on the grass.
 const TOUCH = {
-  Poke: [-0.22, 0, 0.66], D_Poke: [-0.22, 0, 0.66], Tackle_Stand: [0.26, 0, 0.95], Slide_Tackle: [0.12, 0, 1.0], Pass_Run: [-0.1, 0, 0.75],
-  Header_Stand: [0, 1.66, 0.17], Header_Nod: [0, 1.66, 0.17], Header_Jump: [0.03, 2.03, 0.15], Soccer_Header: [0.03, 2.03, 0.15], D_HeadLate: [0.03, 2.03, 0.15],
+  Poke: [-0.22, 0, 0.52], D_Poke: [-0.22, 0, 0.52], Tackle_Stand: [-0.03, 0, 0.66], Slide_Tackle: [0.12, 0, 1.0], Pass_Run: [-0.1, 0, 0.75],
+  Header_Stand: [0, 1.66, 0.17], Header_Nod: [0, 1.66, 0.17], Header_Jump: [0.03, 2.03, 0.15], Soccer_Header: [0.03, 2.03, 0.15], Header_Run: [0.03, 2.03, 0.15],
   Chest: [0, 1.28, 0.05], Knee_Ball: [0.17, 0.88, 0.32], Recv_Foot: [-0.2, 0, 0.4], Recv_Foot_L: [0.2, 0, 0.4], Receive_Ball: [0.28, 0, 0.25], D_Block: [-0.1, 0.45, 0.4], Volley: [0.05, 1.07, 1.03]
 };
 // how far the body may be carried to the ball [along the grass, upwards] (m)
-const REACH_MAX = { Slide_Tackle: [0.9, 0], Tackle_Stand: [1.1, 0], Poke: [0.8, 0], D_Poke: [0.8, 0], Pass_Run: [0.8, 0],
-  Header_Jump: [0.8, 0.55], Soccer_Header: [0.8, 0.55], D_HeadLate: [0.8, 0.55], Header_Stand: [0.7, 0.12], Header_Nod: [0.7, 0.12] };
+const REACH_MAX = { Slide_Tackle: [0.9, 0], Tackle_Stand: [0.8, 0], Poke: [0.8, 0], D_Poke: [0.8, 0], Pass_Run: [0.8, 0],
+  Header_Jump: [0.8, 0.55], Soccer_Header: [0.8, 0.55], Header_Run: [0.8, 0.55], Header_Stand: [0.7, 0.12], Header_Nod: [0.7, 0.12] };
 // standing touches: they give way as soon as the engine carries him off (no skating in a trap pose)
 const SOFT = new Set(['Chest', 'Knee_Ball', 'Header_Nod']);
 const KICKS = new Set(['pass', 'long', 'through', 'cross', 'clear', 'throw', 'shot', 'header', 'volley', 'pen']);
@@ -103,7 +104,7 @@ export function planned(p, a, clip) {
 
 /**
  * The tackle. Standing or slow: a poke of the foot when the ball is close, a step in with the leg hooked across when it
- * is not. On the run: a stab at the ball in stride; the slide only at pace and from the front or the side — from
+ * is not. On the run: a stab at the ball in stride (V23: Stab, the kicking leg only, laid over his run in legs.js); the slide only at pace and from the front or the side — from
  * behind it is the foul itself, never a clean tackle.
  */
 export function tackleClip(p, a, ctx) {
@@ -121,8 +122,8 @@ export function tackleClip(p, a, ctx) {
   let slide = false;
   if (v >= 3.4 && p.A.Slide_Tackle) slide = behind ? o === 'foul' && h < 60 : h < ({ 'won.out': 80, foul: 55, 'won.loose': 40, lost: 30, won: 15 }[o] ?? 25);
   if (slide) return planned(p, a, ['Slide_Tackle', 1.25, 'Tackle_Stand', 0.45]);
-  if (v >= 2.6 && p.A.Pass_Run) return planned(p, a, ['Pass_Run', 0.55, 'Poke', 0.45]);
-  if (p.A.Tackle_Stand && (d > 1.0 || (v > 1.6 && h % 2 === 0))) return planned(p, a, ['Tackle_Stand', 0.45, 'Poke', 0.45]);
+  if (v >= 1.1 && p.A.Stab) return ['Stab', 0.4, 'Poke', 0.45];  // (carried to the ball by his path, not by reach(): plantOffset in legs.js)
+  if (p.A.Tackle_Stand && d > 1.0) return planned(p, a, ['Tackle_Stand', 0.45, 'Poke', 0.45]);
   return planned(p, a, ['Poke', 0.45, 'Kick_Soccerball', 0.45]);
 }
 
@@ -147,9 +148,9 @@ export function touchMoment(p, a, ctx) {
 /**
  * What the engine calls a header, by the height of the ball at the touch: a jump for a high ball (reach() lifts him the
  * rest), a standing header at head height, and below that it is not a header at all — a waist-high volley.
- * late = true: the short take-off for a player arriving on the run (defenders).
+ * V23: on the run (v > 1.2) he takes off out of his stride (Header_Run); the whole Header_Jump, with its crouch, slid.
  */
-export function headerClip(p, a, ctx, late) {
+export function headerClip(p, a, ctx) {
   touchMoment(p, a, ctx);
   const t = a.vt, bz = ballHeightAt(ctx, t), v = speedAt(ctx, p.i, t) ?? 0;
   // V22: the engine gives a cross to a defender up to 3 m from where it comes down, and he does not move: what the
@@ -163,14 +164,14 @@ export function headerClip(p, a, ctx, late) {
   // (a.headAt, see headLift in stadium3d.js) and he jumps for a header at goal, or nods a knock-down standing
   if (a[2] === 'header' && bz < 1.5) {
     const o = String(a[ctx.A.OUT] || ''), jump = !/^(knock|corner|clear)$/.test(o) || v > 3;
-    const clip = jump ? (late && v > 2 && p.A.D_HeadLate ? 'D_HeadLate' : 'Header_Jump') : v < 0.8 ? 'Header_Stand' : 'Header_Nod';
+    const clip = jump ? (v > 1.2 && p.A.Header_Run ? 'Header_Run' : 'Header_Jump') : v < 0.8 ? 'Header_Stand' : 'Header_Nod';
     a.headZ = bz; a.headAt = TOUCH[clip][1] * (p.model.scale.y / p.baseScale) - 0.11;
-    return planned(p, a, [clip, jump ? 1.1 : 0.9, 'Soccer_Header', 1.1]);
+    return planned(p, a, [clip, clip === 'Header_Run' ? 0.57 : jump ? 1.1 : 0.9, 'Soccer_Header', 1.1]);
   }
   if (bz < 0.8) return v > 1.8 && p.A.Strike_Run ? ['Strike_Run', 0.8, 'Strike', 0.8] : ['Strike', 0.85, 'Kick_Soccerball', 0.45];
   if (bz < 1.3 && p.A.Volley) return planned(p, a, ['Volley', 0.9, 'Strike', 0.85]);
   if (bz < 1.8 && v < 4) return planned(p, a, [v < 0.8 ? 'Header_Stand' : 'Header_Nod', 0.9, 'Soccer_Header', 1.1]);
-  return planned(p, a, late && v > 2.0 && p.A.D_HeadLate ? ['D_HeadLate', 1.1, 'Header_Jump', 1.1] : ['Header_Jump', 1.1, 'Soccer_Header', 1.1]);
+  return planned(p, a, v > 1.2 && p.A.Header_Run ? ['Header_Run', 0.57, 'Header_Jump', 1.1] : ['Header_Jump', 1.1, 'Soccer_Header', 1.1]);
 }
 
 /**
@@ -325,7 +326,7 @@ export function settled(p, real, standing) {
 export function finishSlide(p, real) {
   const a = p.cur === 'Slide_Tackle' && p.A.Slide_Tackle, left = a ? a.getClip().duration - 0.12 - a.time : 0;
   if (left <= 0.05) return false;
-  if (real > 1) a.timeScale = Math.max(a.timeScale, 1.7);
+  if (real > 1 || (p.mot && Math.hypot(p.mot.ox, p.mot.oz) > 0.6)) a.timeScale = Math.max(a.timeScale, 1.7);
   p.busy = left / a.timeScale;
   return true;
 }

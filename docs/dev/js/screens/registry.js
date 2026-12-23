@@ -1,5 +1,5 @@
 /* Ecrãs do jogo: cada módulo regista os seus aqui. */
-import { S } from '../core.js?v=mxzc541f';
+import { S } from '../core.js?v=mxzwoqgv';
 export const SCREENS = {};
 // V21: six calm sections in the side menu; the pages of each one are tabs at the top of the content.
 // `sub` says what is inside (for newcomers), `tabs` renames a page in the tab strip, `also` lights the section for pages outside the menu.
