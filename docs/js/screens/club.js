@@ -1,6 +1,6 @@
 /* Ecrãs do clube: escolher clube, início, carreira, finanças, staff e formação. */
-import { S, emit, esc, num, money, season, POS, actions, forms, changes, me, myClub, club, clubName, ownerOf, ext, locked, isLocal, standingsOf, crest, posChip, portrait, stars, knowDots, skillText, valueOf, findPlayer, bar, timeAgo, modal, closeModal, run, post, toast, confirmBox, DIV_CAP } from '../core.js?v=mxtekv6f';
-import { register, panel, head, tabs, empty, SCREENS, seenThisRound } from './registry.js?v=mxtekv6f';
+import { S, emit, esc, num, money, season, POS, actions, forms, changes, me, myClub, club, clubName, ownerOf, ext, locked, isLocal, standingsOf, crest, posChip, portrait, stars, knowDots, skillText, valueOf, findPlayer, bar, timeAgo, modal, closeModal, run, post, toast, confirmBox, DIV_CAP } from '../core.js?v=my0g9she';
+import { register, panel, head, tabs, empty, SCREENS, seenThisRound } from './registry.js?v=my0g9she';
 
 // V22: a player who cannot play the next match (injured, or suspended after a red card) and the mark shown for it everywhere
 export const unavailable = p => (p.injury || 0) > 0 || (p.susp || 0) > 0;

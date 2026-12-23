@@ -1708,10 +1708,12 @@ function shoot(e, p, penalty, freeKick) {
   const tx = outcome === 'blocked' ? blocked.x : gx + (gx > W / 2 ? 1.5 : -1.5);
   // carry the line point on to the aim point behind the line (straight path from the ball)
   if (yl !== null) { const k = Math.abs(gx - b.x) > 0.3 ? (tx - b.x) / (gx - b.x) : 1; ty = b.y + (yl - b.y) * k; }
-  const v = penalty ? 24 : 21 + 9 * p.a.sho;
+  let v = penalty ? 24 : 21 + 9 * p.a.sho;
   const d = hyp(tx - b.x, ty - b.y) || 1;
   // height tz is reached at the goal line (for goal / off), at the aim point otherwise
   const dz = yl !== null ? Math.max(0.5, Math.min(d, d * Math.abs(gx - b.x) / (Math.abs(tx - b.x) || 1))) : d;
+  // V23: lifted from right in front of goal the ball went up like a rocket (70 m high) to clear the bar: there it is a slower, steep shot
+  if (tz > 0) v = Math.min(v, dz * 13 / tz);
   b.vx = (tx - b.x) / d * v; b.vy = (ty - b.y) / d * v; b.z = 0.15;
   b.vz = tz > 0 ? (tz + GRAV * (dz / v) * (dz / v) / 2) / (dz / v) : 0.6;
   b.own = -1; b.last = s; b.lastP = e.players.indexOf(p); e.touch = 'site5';
@@ -1790,7 +1792,7 @@ function scoreGoal(e, s, scorer, penalty, header, ownGoal) {
   startGhost(e);
   e.ball.vx *= 0.15; e.ball.vy *= 0.15; e.ball.vz = 0; e.ball.z = Math.min(e.ball.z, 1);
   e.celebrate = 25; refOf(e); e.stop[e.half - 1] += 45;
-  e.restart = { type: 'kickoff', side: other(s), x: W / 2, y: CY, taker: -1, wait: 45 };
+  e.restart = { type: 'kickoff', side: other(s), x: W / 2, y: CY, taker: -1, wait: 60 };   // V23: time to celebrate and to walk back
   e.lastPass = null;
 }
 
@@ -2216,6 +2218,8 @@ function tick(e, m) {
     if (r.taker < 0 || !live(e.players[r.taker])) { const tk = chooseTaker(e); r.taker = tk ? e.players.indexOf(tk) : -1; }
     const taker = e.players[r.taker];
     r.wait--;
+    // V23: after a goal the ball stayed in the net until the very tick of the kick-off, 50 m away: it is back on the spot ~2 s before
+    if (r.type === 'kickoff' && r.wait === 20 && Math.abs(b.x - r.x) > 1) { e.ghost = null; b.x = r.x; b.y = r.y; b.z = 0; b.vx = b.vy = b.vz = 0; b.own = -1; }
     if (taker) {
       const sx = r.tk ? r.tk.x : r.x - (r.type === 'corner' ? 0 : dirOf(e, taker.s) * 0.6), sy = r.tk ? r.tk.y : r.y;
       // V21: a fouled taker gets up first; nobody sprints to a free kick that waits for the wall
@@ -2234,7 +2238,8 @@ function tick(e, m) {
       // V21: never from a distance — corners used to be "taken" with the taker still 12–32 m away once the patience ran out.
       // Out of patience he takes it as soon as he is there; only after ~14 s is he put on the ball
       else if (r.wait < -25 - HOLD - (r.wall ? 60 : 0)) {
-        if (there) takeRestart(e, taker);
+        // V23: late or not, he stops and looks up first (a taker with a long way to the flag used to hit it on the run)
+        if (there) { if (r.held >= Math.min(HOLD, 9)) takeRestart(e, taker); }
         else if (r.wait < -140) { taker.x = sx; taker.y = sy; taker.vx = taker.vy = 0; takeRestart(e, taker); }
       }
     }
@@ -2583,7 +2588,9 @@ function tick(e, m) {
     if (e.flight) e.flight.t++;
     if (e.flight && e.flight.kind === 'cross' && e.flight.t >= e.flight.T - 2) aerialDuel(e);
     if (e.shot) resolveShot(e);
-    else if (!e.restart) { // V17: the aerial duel may already have put the ball out (corner): then nobody plays it
+    // V17: the aerial duel may already have put the ball out (corner): then nobody plays it. V23: or given it to somebody (the
+    // keeper claiming a cross): it was won again in the same tick, which wiped his hold, and the ball left his hands at once
+    else if (!e.restart && b.own < 0) {
       // control / interception
       let best = -1, bd = 1e9;
       // FIX (goal not given): a ball that has already crossed a goal line is out of play (a goal between the posts):
@@ -4304,7 +4311,13 @@ function tick(w, now = Date.now()) {
     for (let i = 0; i < n && (m.phase === 'first' || m.phase === 'second'); i++) changed = runTick(w, m, now) || changed;
   }
   if (w.live.skip) changed = fastForward(w, now) || changed;
-  const completed = w.live.matches.every(m => m.phase === 'finished');
+  // V23: the picture runs ~2 s behind the engine (more after a replay): the round closed while the coach was still
+  // watching the last seconds of his match. It waits for the final whistle, and longer for a late goal and its replay
+  const HOLD = w.quick || w.live.skip ? 0 : Number(process.env.MATCH_END_HOLD_MS ?? 6000);
+  for (const m of w.live.matches) if (m.phase === 'finished' && !m.doneAt) m.doneAt = now;
+  const mine = w.live.matches.filter(m => humans(w, m).length), seen = mine.length ? mine : w.live.matches;
+  const late = m => m.eng && m.events.some(e => e.type === 'goal' && e.tick > m.eng.tick - 12 * TICK_HZ * speedFor(w));
+  const completed = w.live.matches.every(m => m.phase === 'finished') && seen.every(m => now - m.doneAt >= (HOLD && late(m) ? HOLD + 12000 : HOLD));
   return { changed, completed };
 }
 
@@ -4356,7 +4369,9 @@ function framesSince(m, since, w) {
   const fs = store(m.id).frames;
   let out = fs;
   if (Number.isFinite(since) && since > 0) { const i = fs.findIndex(f => f[0] > since); out = i < 0 ? [] : fs.slice(i); }
-  if (out.length > 160) out = out.slice(-160);
+  // V23: only a view that has just opened starts near the present. One that is following gets everything it missed: the cut
+  // to 160 frames left a hole whenever the browser fell behind (2.7 s at 6x) and the match jumped over it
+  if (out.length > 160 && !(since > 0)) out = out.slice(-160);
   if (!out.length && m.eng && (!fs.length || !(since > 0))) out = [engine.frame(m.eng)];
   const from = out.length ? out[0][0] - 40 : (m.eng?.tick || 0) - 40;
   const moments = m.events.filter(e => e.res && e.tick >= from).map(e => ({ tick: e.tick, res: e.res, text: e.text, pid: e.playerId || undefined, off: e.off }));

@@ -12,17 +12,16 @@
 //  · the body turns to where the ball is sent while the kick plays (no shots fired out of the side of the body);
 //  · after his own shot: goal -> knee slide when he arrives running, then arms up (team-mates turn to him and
 //    celebrate); saved -> disbelief / anger; wide or over -> head back / disappointed; blocked -> angry;
-//  · runs in behind: always run facing forward (never the defenders' backpedal or strafes when going towards the
-//    opponents' goal), an explosive burst on the last defender's shoulder;
+//  · runs in behind and all other running: the shared legs (legs.js), a forward facing where he runs;
 //  · holding the ball up with the back to goal: Receive_Ball / Trap_C on the first touch, back into the marker;
 //  · dribbles: Spin only when he really beats a tackle (and is not at full speed), the Dribble run otherwise;
-//  · offside: stops (Run_Stop) and argues towards the assistant's flag;
+//  · offside: stops and argues towards the assistant's flag;
 //  · kick-off: an alert ready stance (Soccer_Idle) at the centre circle, facing the ball.
 //
 // Test helpers: window.__rfAnim_att = {} collects counters (see note()); window.__rfAttBaseline = true makes the
 // hooks only measure (the shared defaults play), to compare before/after.
 
-import { ensureClips, awayFromBall, tackleClip, headerClip, touchClip, giveWay, reach, look, turnStep, steadyGait } from './outfield.js?v=mxtekv6f';
+import { ensureClips, awayFromBall, tackleClip, headerClip, touchClip, giveWay, reach, look, turnStep, setPiece, gesture } from './outfield.js?v=my0g9she';
 
 const F = 1;                                   // action field: fraction of the tick
 const actTime = a => a[0] - 1 + (a[F] || 0);
@@ -30,15 +29,15 @@ const W = 105, CY = 34;
 const SHOT_KINDS = new Set(['shot', 'volley']);
 const KICK = new Set(['pass', 'long', 'through', 'cross', 'clear', 'throw', 'shot', 'header', 'volley', 'pen']);
 const SHOT_CLIPS = new Set(['Strike', 'Strike_Run', 'Scissor_Kick', 'Soccer_Pass', 'Kick_Soccerball', 'Kick_B']);
-const HEAD_CLIPS = new Set(['Header_Jump', 'Header_A', 'Header_Stand', 'Soccer_Header', 'Volley']);
-const JUMP_HEAD = new Set(['Header_Jump', 'Soccer_Header']);
-const AIM_CLIPS = new Set(['Strike', 'Strike_Run', 'Volley', 'Header_Nod', 'Soccer_Pass', 'Kick_Soccerball', 'Scissor_Kick', 'Header_Jump', 'Header_A', 'Header_Stand', 'Soccer_Header', 'Penalty_B', 'Penalty_Kick']);
+const HEAD_CLIPS = new Set(['Header_Jump', 'Header_Run', 'Header_A', 'Header_Stand', 'Soccer_Header', 'Volley']);
+const JUMP_HEAD = new Set(['Header_Jump', 'Header_Run', 'Soccer_Header']);
+const AIM_CLIPS = new Set(['Strike', 'Strike_Run', 'Volley', 'Header_Nod', 'Soccer_Pass', 'Kick_Soccerball', 'Scissor_Kick', 'Header_Jump', 'Header_Run', 'Header_A', 'Header_Stand', 'Soccer_Header', 'Penalty_B', 'Penalty_Kick']);
 const BACKWARDS = new Set(['Jog_Backward', 'Strafe_Left', 'Strafe_Right', 'Strafe_Walk_L', 'Strafe_Walk_R', 'Jog_Diag_BL', 'Jog_Diag_BR']);
 const CORE_CELEB = new Set(['Victory', 'Celebrate_Victory', 'Celebrate_Fist_Pump', 'Cheer', 'FistPump', 'Excited', 'Clapping', 'Disappointed', 'Defeated', 'Angry', 'Surprised']);
 const REACT_CLIPS = new Set([...CORE_CELEB, 'KneeSlide', 'Arguing', 'Run_Stop']);
 const STRIDE = { Walk2: 1.48, Jog_Forward: 2.36, Run: 3.68, Dribble: 2.39, Sprint: 5.28, Jog_Backward: 1.97, Strafe_Left: 4.05, Strafe_Right: 4.05,
   Strafe_Walk_L: 1.56, Strafe_Walk_R: 1.34, Jog_Diag_FL: 2.41, Jog_Diag_FR: 2.43, Jog_Diag_BL: 2.23, Jog_Diag_BR: 2.05 };
-const OWN_FEET = new Set(['Strike_Run', 'Run_Turn_180', 'Turn_L90', 'Turn_R90', 'Slide_Tackle', 'Run_Stop', 'Idle_Sprint', 'Soccer_Tackle', 'Header_Jump', 'KneeSlide', 'Sprint_Turn']);
+const OWN_FEET = new Set(['Strike_Run', 'Run_Turn_180', 'Turn_L90', 'Turn_R90', 'Slide_Tackle', 'Run_Stop', 'Idle_Sprint', 'Soccer_Tackle', 'Header_Jump', 'Header_Run', 'KneeSlide', 'Sprint_Turn']);
 // clips of the second library that stadium3d.js does not time: contact moment (s) measured on the bones
 // (Scissor_Kick: right foot 1.7 m up and at its fastest at 0.78-0.83 s)
 const NEW_CONTACT = { Scissor_Kick: 0.8 };
@@ -63,17 +62,11 @@ function S(ctx) {
   return s;
 }
 const rateOf = st => Math.max(0.3, (st.hz / 10) * (st.slow || 1));
-const tsOf = st => Math.max(1, Math.min(2, (st.hz / 10) * (st.slow || 1) * 0.55));
 
 // which way the player's team attacks (+1 = towards +x): the own keeper stands in the own half
 function attackDir(p, ctx) {
   for (const k of ctx.st.players) if (k.gk && k.side === p.side && k.holder.visible && Math.abs(k.pos.x) > 5) return k.pos.x > 0 ? -1 : 1;
   return p.side ? -1 : 1;
-}
-// x of the second-last opponent (the offside line), world metres
-function offsideLineX(p, ctx, dir) {
-  const xs = ctx.st.players.filter(q => q.side !== p.side && q.holder.visible).map(q => q.pos.x * dir).sort((a, b) => b - a);
-  return xs.length > 1 ? xs[1] * dir : null;
 }
 function nearestFoe(p, ctx) {
   let best = null, bd = 1e9;
@@ -135,7 +128,7 @@ function clipForAct(p, a, ctx) {
     aim();
     // V21: by the height of the ball at the touch — a real jump for a high cross, a standing header at head height,
     // a volley when the engine's "header" is too low for the head
-    return pick(headerClip(p, a, ctx), o);
+    { const c = headerClip(p, a, ctx); p._attSync = a.vt ?? actTime(a); return pick(c, o); }   // V22: timed on the ball's closest pass
   }
   if (kind === 'tackle') return pick(tackleClip(p, a, ctx));   // V21: a forward pressing: poke, stab in stride, the odd slide
   if (kind === 'cross') { aim(); return pick(running && !rs ? ['Strike_Run', 0.8, 'Kick_Soccerball', 0.45] : ['Strike', 0.85, 'Kick_Soccerball', 0.45]); }
@@ -229,7 +222,12 @@ function stepReact(p, ctx, m) {
   }
   // a standing reaction while the engine walks him away: stop it instead of sliding over the grass
   const moving = r.clip === 'KneeSlide' ? m.real > 7 : r.clip === 'Run_Stop' ? m.real > 3.5 : m.real > 1.7;
-  if (moving) { note('reactCut:' + r.clip); endReact(p, ctx, m.real); return false; }
+  if (moving) {
+    note('reactCut:' + r.clip); endReact(p, ctx, m.real);
+    // V22: the engine runs him off: the reaction carries on as a gesture over the run
+    gesture(p, ctx, R.why === 'goal' ? 'G_ArmsUp' : R.why === 'block' ? 'G_Shock' : R.why === 'offside' ? 'G_What' : 'G_HandsHead');
+    return false;
+  }
   R.el += dt; p.busy = Math.max(0.05, R.dur - R.el);
   if (r.clip === 'KneeSlide') p.model.position.z = -kneeZ(p.A.KneeSlide.time) * (p.model.scale.y / p.baseScale);
   // facing: the goal he shot at, the assistant's flag, where he runs…
@@ -268,7 +266,7 @@ function firePending(p, ctx, m) {
   if (st.rp || st.playhead - P.tick > st.hz * (P.res === 'goal' ? 1.5 : 5)) { p._attPending = null; note('pendingLost:' + P.res); return false; }
   if (p.busy > 0.15 && !CORE_CELEB.has(p.cur) && p.cur !== 'Breathing_Idle') return false;   // still finishing the shot
   // a standing reaction waits until he slows down (a scorer arriving at speed slides on his knees instead)
-  if (m.real > 1.2 && P.res !== 'goal' && !(P.res === 'offside' && m.real > 2.6)) return false;
+  if (m.real > 1.2 && P.res !== 'goal') return false;
   p._attPending = null;
   const dir = attackDir(p, ctx), goal = { x: dir * W / 2, z: 0 }, v = (p.i * 7 + P.tick) % 4;
   let list = null;
@@ -280,7 +278,7 @@ function firePending(p, ctx, m) {
   else if (P.res === 'block') list = [{ clip: 'Angry', dur: 1.5 }];
   else if (P.res === 'offside') {
     const ar = { x: p.pos.x, z: (p.pos.z > 0 ? 1 : -1) * 35 };            // the assistant on the nearer touchline
-    list = (m.real > 2.6 && p.A.Run_Stop ? [{ clip: 'Run_Stop', dur: 0.75 / tsOf(st), ts: tsOf(st), face: 'run', fade: 0.1 }] : []).concat([{ clip: 'Arguing', dur: 2.2, from: 0.4, face: ar }]);
+    list = [{ clip: 'Arguing', dur: 2.2, from: 0.4, face: ar }];
   }
   return list ? startReact(p, ctx, list, P.res) : false;
 }
@@ -291,24 +289,6 @@ function busyStep(p, ctx, m, yaw, k) {
   turn(p, yaw, k, m.dt);
   ctx.trotBlend(p, 0, m.dt * 3); p.busy -= m.dt; p.lastReal = m.real;
   if (p.busy <= 0) ctx.play(p, 'Breathing_Idle', 0.3);
-  return true;
-}
-// the forward run: walk · jog · run · sprint facing where he goes (as the shared default, without the 8-way modes)
-function runForward(p, ctx, m) {
-  const { real, speed, dt } = m;
-  turn(p, angTo(p.vel.x, p.vel.z), 9, dt);
-  const up = n => p.cur === n ? -0.3 : 0.2;
-  let name;
-  if (real > 4.6 + up('Sprint')) name = 'Sprint';
-  else if (real > 3.0 + up('Run') + (p.cur === 'Sprint' ? -0.3 : 0)) name = 'Run';
-  else if (p.A.Walk2 && real < 1.9 - up('Walk2') + (p.cur === 'Jog_Forward' ? -0.3 : 0)) name = 'Walk2';
-  else name = 'Jog_Forward';
-  name = steadyGait(p, name, real, dt);
-  ctx.play(p, name);
-  const w = name === 'Walk2' ? ctx.clamp(real / 1.2, 0.55, 1) : 1;
-  p.A[name].timeScale = ctx.clamp(speed / (ctx.strideOf(p, name) * w), 0.3, 8);
-  ctx.trotBlend(p, (1 - w) / w, dt);
-  p.mode = 'fwd'; p.modeT = 0; p.lastReal = real;
   return true;
 }
 function locomotion(p, m, ctx) {
@@ -330,6 +310,7 @@ function locomotion(p, m, ctx) {
   if (st.paused || st.free) { if (p._attR) { p._attR = null; p.model.position.z = 0; } return undefined; }
 
   if (st.rp && p._attR) { p._attR = null; p.model.position.z = 0; p.busy = 0; }
+  if (!p._attR && setPiece(p, m, ctx)) return true;             // V22: the set-piece routine (stand off the ball, run up)
   if (p._attR && stepReact(p, ctx, m)) return true;
   if (firePending(p, ctx, m)) return true;
 
@@ -384,24 +365,7 @@ function locomotion(p, m, ctx) {
       return true;
     }
   }
-  if (p.owner) return undefined;
-
-  const vAtt = p.vel.x * dir / m.rate;            // real m/s towards the opponents' goal
-  // the burst on the last defender's shoulder: from a jog into a sprint in one explosive start
-  if (m.real > 4.3 && m.prevReal < 2.4 && vAtt > 2.5 && p.A.Idle_Sprint && st.playhead - (p._attBurst ?? -1e9) > st.hz * 4) {
-    const line = offsideLineX(p, ctx, dir);
-    if (line != null && Math.abs(p.pos.x - line) < 5) {
-      p._attBurst = st.playhead; turn(p, angTo(p.vel.x, p.vel.z), 12, m.dt);
-      ctx.play(p, 'Idle_Sprint', 0.1); const ts = ctx.clamp(m.rate * 0.75, 1, 2.2); p.A.Idle_Sprint.timeScale = ts;
-      p.busy = p.A.Idle_Sprint.getClip().duration / ts * 0.6; p.lastReal = m.real; note('burst');
-      return true;
-    }
-  }
-  // runs towards goal (or any fast run) face forward: no backpedal / strafe / diagonal jog on a forward run
-  if (m.faceTo && m.real > 0.6 && m.real < 5.2 && (vAtt > 0.5 || m.real > 3.0)) {
-    const a = wrap(angTo(p.vel.x, p.vel.z) - angTo(m.faceTo.x - p.pos.x, m.faceTo.z - p.pos.z));
-    if (Math.abs(a) >= 0.6 || (p.mode && p.mode !== 'fwd')) return runForward(p, ctx, m);
-  }
+  // V23: free and moving: the shared legs (legs.js) choose the gait, its pace and the way he faces
   return undefined;
 }
 
