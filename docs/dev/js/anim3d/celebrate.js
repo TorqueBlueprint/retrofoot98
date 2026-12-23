@@ -4,7 +4,7 @@
 // gather round, the others come after him or cheer where they are, the opponents walk back with their heads down. Shortly
 // before the kick-off the picture cuts, as on television, to everybody in his place at the centre.
 // The camera follows the ball, so meanwhile the ball leads it (unseen) to the scorer; the real one lies in the net.
-import { gesture } from './outfield.js?v=my0g9she';
+import { gesture } from './outfield.js?v=my0kvggp';
 
 const W = 105, H = 68;
 const clamp = (v, a, b) => Math.max(a, Math.min(b, v));

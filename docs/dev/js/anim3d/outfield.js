@@ -10,7 +10,7 @@
 //  · settled() / turnStep(): no stepping on the spot from decimetre jitter, no body that snaps round in one frame.
 // Test switch: window.__rfOutfieldOff = true turns reach() and look() off (to measure the difference).
 
-import { travelled } from './legs.js?v=my0g9she';
+import { travelled } from './legs.js?v=my0kvggp';
 
 const actTime = a => a[0] - 1 + (a[1] || 0);
 const wrap = a => Math.atan2(Math.sin(a), Math.cos(a));
@@ -152,7 +152,8 @@ export function touchMoment(p, a, ctx) {
  */
 export function headerClip(p, a, ctx) {
   touchMoment(p, a, ctx);
-  const t = a.vt, bz = ballHeightAt(ctx, t), v = speedAt(ctx, p.i, t) ?? 0;
+  // (V24: still running half a second before it: it is a header on the run too, the crouch of Header_Jump was skated)
+  const t = a.vt, bz = ballHeightAt(ctx, t), v = Math.max(speedAt(ctx, p.i, t) ?? 0, 0.6 * (speedAt(ctx, p.i, t - 5) ?? 0));
   // V22: the engine gives a cross to a defender up to 3 m from where it comes down, and he does not move: what the
   // lunge of reach() cannot cover, the ball's picture covers — its path bends to his head (a.pull, field metres)
   if (a[2] === 'header' && !a.pull) {
@@ -326,7 +327,8 @@ export function settled(p, real, standing) {
 export function finishSlide(p, real) {
   const a = p.cur === 'Slide_Tackle' && p.A.Slide_Tackle, left = a ? a.getClip().duration - 0.12 - a.time : 0;
   if (left <= 0.05) return false;
-  if (real > 1 || (p.mot && Math.hypot(p.mot.ox, p.mot.oz) > 0.6)) a.timeScale = Math.max(a.timeScale, 1.7);
+  const behind = p.mot ? Math.hypot(p.mot.ox, p.mot.oz) : 0;       // (V24: the match has left him well behind: up he jumps, or he is dragged after it on his knees)
+  if (real > 1 || behind > 0.6) a.timeScale = Math.max(a.timeScale, behind > 2 ? 2.3 : 1.7);
   p.busy = left / a.timeScale;
   return true;
 }
@@ -358,6 +360,9 @@ export function pickGait(p, v, dt, owner) {
 /** One frame of turning towards yaw: eased (k) and never faster than a body can turn (rad/s on screen). */
 export function turnStep(p, yaw, k, dt, max = 8) {
   p.yawWant = yaw;                                               // V23: read by the shared legs (stadium3d.js locomoteOutfield)
+  // V24: a header, a slide or a block on the run turns him only as far from his run as hips and shoulders go
+  const mo = p.legs && p.busy > 0 && !p.sp && p.mot, v = mo ? Math.hypot(mo.vx, mo.vz) : 0;
+  if (v > 1.8) { const run = Math.atan2(mo.vx, mo.vz), lim = Math.PI - (Math.PI - 0.95) * smooth((v - 1.8) / 1.7); yaw = run + Math.max(-lim, Math.min(lim, wrap(yaw - run))); }
   const d = wrap(yaw - p.yaw) * Math.min(1, dt * k), m = max * dt;
   p.yaw += Math.max(-m, Math.min(m, d));
 }
@@ -438,7 +443,7 @@ export function setPiece(p, m, ctx) {
   }
   const ox = tgt.x - r.pos.x, oz = tgt.z - r.pos.z, od = Math.hypot(ox, oz), step = Math.min(od, ws * dt);
   if (od > 1e-4) { r.pos.x += ox / od * step; r.pos.z += oz / od * step; }
-  if (until < 0 && !kick && (od < 0.08 || until < -1.5)) { p.sp = null; if (p.mot) { p.mot.ox = r.pos.x - p.mot.tx; p.mot.oz = r.pos.z - p.mot.tz; } p.holder.position.set(r.pos.x, 0, r.pos.z); return false; }   // (V23: what is left to his place is walked off, see motion())
+  if (until < 0 && !kick && (od < 0.08 || until < -1.5 || !(p.busy > 0))) { p.sp = null; if (p.mot) { const o = p.mot; o.ox = r.pos.x - o.tx; o.oz = r.pos.z - o.tz; o.x = r.pos.x; o.z = r.pos.z; o.s = 0; o.held = false; } p.holder.position.set(r.pos.x, 0, r.pos.z); return false; }   // (V23: what is left to his place is walked off, see motion(); V24: from the moment the kick is over: he turns and runs back into play)
   p.holder.position.set(r.pos.x, 0, r.pos.z);
   r.vx = od > 1e-4 && dt > 0 ? ox / od * step / dt / gr : 0; r.vz = od > 1e-4 && dt > 0 ? oz / od * step / dt / gr : 0;   // V23: for the legs (m/s of match time)
   const wsp = dt > 0 ? step / dt : 0; r.v += (wsp / gr - r.v) * Math.min(1, dt * 12);
