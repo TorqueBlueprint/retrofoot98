@@ -974,3 +974,54 @@ html.immersive .stage-tools > .btn.snd { display: inline-flex; border-radius: 99
   .save-list .save:has(.row > :nth-child(2)) > .row { grid-column: 1 / -1; }
   .copy-hint { flex-wrap: wrap; row-gap: 0; } .copy-hint > span { flex: 1 1 60%; } .hint button.copy-now { order: 1; flex: 0 0 100%; margin: 0; padding: 0; text-align: left; }
 }
+/* V25: end-of-match summary (js/summary.js) */
+.sum-goals { max-width: 760px; margin: 8px auto 0; font-size: var(--step-0); }
+.sum-goals ul { align-content: start; }
+.sum-goals li { display: flex; align-items: center; justify-content: flex-start; gap: 8px; min-height: 26px; }
+.sum-goals ul:first-child li { flex-direction: row-reverse; }
+.sum-goals .btn { flex: none; margin: 0; }
+.sum-read { display: grid; grid-template-columns: minmax(0, 1.5fr) minmax(260px, 1fr); gap: 16px; margin-top: 16px; padding-top: 14px; border-top: 1px solid var(--line-soft); align-items: start; }
+.sum-read h4, .sum-h, .sum-squads h4 { margin: 0 0 8px; font-family: var(--head); font-size: var(--step-1); font-weight: 700; }
+.sum-h { margin-top: 16px; }
+.sum-why ul { list-style: none; margin: 0; padding: 0; display: grid; gap: 8px; max-width: 62ch; }
+.sum-why li { border-left: 3px solid var(--amber); padding: 3px 0 3px 11px; text-wrap: pretty; }
+.sum-side { display: grid; gap: 10px; }
+.sum-mom, .sum-place { display: flex; align-items: center; gap: 11px; background: var(--slate); border: 1px solid var(--line-soft); border-radius: var(--radius-s); padding: 9px 11px; }
+.sum-mom img { width: 46px; height: 46px; border-radius: 6px; flex: none; }
+.sum-mom > span:nth-of-type(1), .sum-place > span:last-child { flex: 1; min-width: 0; display: grid; }
+.sum-mom .linkish, .sum-squad .linkish { color: inherit; text-decoration: none; text-align: left; font-weight: inherit; padding: 0; min-width: 0; min-height: 0; }
+.sum-mom .linkish:hover, .sum-squad .linkish:hover { text-decoration: underline; }
+.sum-mom b { font-family: var(--head); font-size: var(--step-1); }
+.sum-mom .sb-rt { font-size: var(--step-1); padding: 4px 8px; }
+.sum-pos { font-family: var(--head); font-weight: 800; font-size: 1.5rem; min-width: 46px; text-align: center; white-space: nowrap; }
+.sum-pos.up { color: var(--turf); } .sum-pos.down { color: #ff9a87; }
+.sum-go { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 8px; margin-top: 16px; }
+.sum-squads { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 14px; }
+.sum-squads h4 { display: flex; align-items: center; gap: 6px; font-size: var(--step-0); min-height: 38px; }
+.sum-squad { list-style: none; margin: 0; padding: 0; }
+.sum-squad li { display: flex; align-items: center; gap: 6px; min-height: 28px; padding: 2px 4px; border-bottom: 1px solid var(--line-soft); font-size: var(--step--1); }
+.sum-squad li.mom { background: rgba(255, 180, 0, 0.14); }
+.sum-squad .nm { flex: 1; min-width: 0; overflow: hidden; }
+.sum-squad .nm, .sum-squad .nm button { white-space: nowrap; text-overflow: ellipsis; }
+.sum-squad .nm button { display: block; max-width: 100%; overflow: hidden; }
+.sum-squad .ic { display: inline-flex; align-items: center; gap: 3px; flex: none; }
+.sum-squad .sb-rt { flex: none; }
+.sum-in { color: var(--turf); } .sum-out { color: var(--dim); }
+.sum-inj { color: #ff9a87; font-style: normal; font-size: 0.85em; }
+.sum-ev { list-style: none; margin: 0; padding: 0; display: grid; gap: 4px; }
+.sum-ev li { display: grid; grid-template-columns: 32px 20px 1fr; align-items: center; gap: 6px; }
+.sum-none { margin: 0; }
+@media (max-width: 860px) {
+  .sum-read { grid-template-columns: minmax(0, 1fr); }
+  /* the way on is always at hand while the result is on screen */
+  .sum-go { position: sticky; bottom: calc(58px + env(safe-area-inset-bottom, 0px)); z-index: 5; background: var(--panel); margin: 14px -14px -14px; padding: 10px 14px; border-top: 1px solid var(--line-soft); border-radius: 0 0 var(--radius) var(--radius); }
+  .sum-go .btn { flex: 1 1 auto; }
+}
+@media (max-width: 560px) {
+  .round-summary .final-score { align-items: start; gap: 8px; } .round-summary .final-score strong { align-self: center; } .round-summary .final-score b { font-size: var(--step-1); line-height: 1.15; }
+  .sum-goals li > span { flex: 1; min-width: 0; }   .sum-goals small { display: block; line-height: 1.25; } .sum-goals li { align-items: start; line-height: 1.3; } .sum-goals .btn { padding: 0; width: 40px; } .sum-goals .lbl { display: none; }
+  .sum-go .more { display: none; }   /* the results are right below, and in the Provas tab */
+  .sum-squads { gap: 10px; } .sum-squad li { gap: 4px; padding: 2px 0; } .sum-squad .pos { display: none; }
+}
+.round-summary .statrow > span:nth-of-type(3) { text-align: right; }
+.sum-goals ul:last-child { text-align: left; }

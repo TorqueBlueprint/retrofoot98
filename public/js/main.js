@@ -10,6 +10,7 @@ import './screens/comps.js';
 import './screens/world.js';
 import './live.js';
 import { copyButton, loadButton, loadLine } from './backup.js';
+import { recapWaiting } from './summary.js';
 
 const app = document.getElementById('app');
 let menuBg = null, menuPane = 'home';
@@ -388,7 +389,7 @@ on('stage', ({ from, to, next }) => {
     S.screen = 'resumo';
     // on one PC the round always starts with the host's turn
     if (isLocal() && S.world.actingAs !== S.user.id) setCoach(S.user.id).then(() => renderShell()); else renderShell();
-    toast('Todos os jogos terminaram.');
+    if (!recapWaiting()) toast('Todos os jogos terminaram.');   // V25: the summary of his match says it
   }
 });
 on('refresh', () => refresh().catch(() => {}));
@@ -422,7 +423,7 @@ function showTurn(coach) {
   document.body.appendChild(div);
   div.querySelector('button').focus();
 }
-actions['take-turn'] = async el => { el.closest('.turn-screen')?.remove(); await setCoach(el.dataset.id); S.screen = myClub() ? 'inicio' : 'clubes'; renderShell(); };
+actions['take-turn'] = async el => { el.closest('.turn-screen')?.remove(); await setCoach(el.dataset.id); S.screen = recapWaiting() ? 'resumo' : myClub() ? 'inicio' : 'clubes'; renderShell(); };   // V25: his own match first
 changes.coach = async el => { await setCoach(el.value); if (S.world.stage !== 'live') S.screen = myClub() ? (S.screen === 'clubes' ? 'inicio' : S.screen) : 'clubes'; renderShell(); };
 
 // ---------------------------------------------------------------- event delegation

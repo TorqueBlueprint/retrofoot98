@@ -8,6 +8,7 @@ const features = require('./features');
 const tactics = require('./tactics');
 const social = require('./social');
 const ratings = require('./ratings');
+const summary = require('./summary');
 
 const id = () => core.id();
 const clamp = core.clamp;
@@ -140,6 +141,7 @@ function openRound(w) {
 function add(m, type, text, side, player) {
   const minute = m.eng && (m.phase === 'first' || m.phase === 'second' || m.phase === 'injury') ? engine.minuteLabel(m.eng) : m.minute;
   m.events.push({ minute, tick: m.eng?.tick, type, text, side, playerId: player?.id || null, res: type === 'injury' ? 'injury' : undefined });
+  summary.onEvent(m, m.events.at(-1));   // V25: changes and injuries for the end-of-match summary
   if (m.events.length > 80) m.events.shift();
 }
 
@@ -174,12 +176,12 @@ function runTick(w, m, now) {
   store(m.id).frames.push(fr);
   // V16: the ball actions of this tick (kick, touch, save, tackle…), kept next to the frames and keyed by tick
   const acts = engine.drainActions(e);
-  if (acts.length) { const sa = store(m.id).acts; for (const a of acts) sa.push(a); ratings.feed(m, acts, engine.roster(e)); }
+  if (acts.length) { const sa = store(m.id).acts; for (const a of acts) sa.push(a); const ros = engine.roster(e); ratings.feed(m, acts, ros); summary.feed(m, acts, ros); }
   social.feed(w, m, fr);
   for (let k = m.events.lastIndexOf(lastEv) + 1; k < m.events.length; k++) {
     const ev = m.events[k];
     if (ev.type === 'goal') social.capture(w, m, ev, store(m.id).frames, engine.roster(e));
-    ratings.onEvent(m, ev, engine.roster(e));
+    ratings.onEvent(m, ev, engine.roster(e)); summary.onEvent(m, ev);
     // V14.4: per-player goals and shots for the live player list (the commentary keeps only the last 80 lines)
     if (ev.playerId && (ev.type === 'goal' || ev.type === 'shot' || ev.type === 'penalty-miss')) {
       const ps = (m.pstats ||= {}), r = (ps[ev.playerId] ||= { g: 0, sh: 0 });

@@ -44,6 +44,8 @@ Não precisa de instalar mais nada (o jogo não tem dependências externas; o mo
 - O servidor continua a mandar em tudo: o 3D desenha exatamente as posições do motor de jogo, por isso todos os treinadores veem o mesmo lance.
 - **Som do jogo** (3D e 2D): o público acompanha a jogada (cresce perto da baliza, "uuh" nas ocasiões, explode num golo da casa), apito do árbitro, toques na bola, remates, luvas do guarda-redes e rede. Segue a imagem, também nas repetições. Liga-se e desliga-se no botão **Som** por baixo do campo; o volume está em *Opções*. É todo gerado pelo jogo, sem gravações.
 - Em computadores mais fracos ou telemóveis podes mudar para o **campo 2D** (botão 2D no jogo ou em *Opções*).
+- No fim de cada jornada aparece o **resumo do teu jogo**: marcadores (com repetição), melhor em campo, notas das duas equipas, números lado a lado, cartões e lesões, duas ou três frases tiradas dos números e o que mudou na tabela. Enter fecha. Os últimos 5 jogos ficam em **Jornada e resultados**.
+- Na ficha de cada jogador vês a nota média na época e quantas vezes foi o melhor em campo.
 - Depois de cada jornada, em **Jornada e resultados**, revês os golos em 3D.
 
 ## Menus

@@ -1,7 +1,7 @@
 'use strict';
 // RetroFoot '98 V13.2 · Fim de jornada (liga ou taça) e vista do mundo para cada treinador.
 const game = require('./core'), live = require('./live'), features = require('./features'), tactics = require('./tactics'), market = require('./market');
-const transfers = require('./transfers');
+const transfers = require('./transfers'), summary = require('./summary');
 game.marketOpen = w => transfers.windowOpen(w);
 const youth = require('./youth'), club = require('./club'), social = require('./social'), honours = require('./honours');
 function ensureAll(w) { w.options ||= { speed: 'normal', windows: true }; features.ensureWorld(w); youth.ensureWorld(w); club.ensureWorld(w); transfers.ensureFreeAgents(w); }
@@ -17,7 +17,7 @@ function stateForWorld(w, u, account) {
   if (w.live && snap.live) Object.assign(snap.live, { cup: w.live.cup || null, cupName: w.live.cupName || null, cupStage: w.live.cupStage || null, quick: !!w.live.quick });
   let nextDerby = null;
   if (me && w.stage !== 'live') { const f = w.fixtures[me.div - 1]?.[w.round]?.find(g => g.home === me.id || g.away === me.id); if (f) nextDerby = social.derbyOf(w, game.club(w, f.home), game.club(w, f.away)); }
-  return { ...snap, quick: !!w.quick, ext: { ...features.view(w, u.id), auctions: market.view(w), clauses: clauseView(w, me), youth: youth.view(w, me), club: club.view(w, me), social: social.view(w, u.id), ...honours.view(w, u.id), tacticOptions: tactics.OPTIONS, market: transfers.view(w, me), nextDerby, isHost: w.hostId === u.id, kickoff: me && w.stage !== 'live' ? live.kickoffPlan(me).swaps : [] } };
+  return { ...snap, quick: !!w.quick, ext: { ...features.view(w, u.id), auctions: market.view(w), clauses: clauseView(w, me), youth: youth.view(w, me), club: club.view(w, me), social: social.view(w, u.id), ...honours.view(w, u.id), tacticOptions: tactics.OPTIONS, market: transfers.view(w, me), recaps: summary.view(w, u.id), lastRound: w.lastRound || null, nextDerby, isHost: w.hostId === u.id, kickoff: me && w.stage !== 'live' ? live.kickoffPlan(me).swaps : [] } };
 }
 /**
  * V21: after the matches. Injuries heal one round at a time (those picked up today start counting next round), a
@@ -56,6 +56,8 @@ function recover(w) {
 /** League round or cup round finished: standings, finances, careers, cups, auctions, youth, social, honours. */
 function completeRound(w) {
   const outcomes = live.results(w); w._events = []; honours.recordScorers(w);
+  // V25: end-of-match summaries (before anything moves: table, squads, season). A fault here must never hold the round
+  try { summary.collect(w); } catch (e) { console.error('Resumo do jogo:', e); }
   recover(w);
   const label = w.live.cup ? `${w.live.cupName} · ${w.live.cupStage}` : `Jornada ${w.round + 1}`;
   social.finishRound(w, label); live.clearFrames(w);
