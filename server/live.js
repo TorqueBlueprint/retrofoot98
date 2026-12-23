@@ -19,10 +19,11 @@ const TICK_HZ = 1 / engine.DT; // 10 engine ticks per simulated second
 // Quick mode: the whole round is played in ~15 s, without half-time or injury pauses.
 const QUICK_SPEED = 26;
 // V14: each world chooses how fast the matches are shown (cinema is best to enjoy the 3D view).
-const SPEEDS = { cinema: 1.5, rapido: 5 };
+const MAX_SPEED = 4;   // V24: it was 6x: players crossed the screen at 150 km/h (94 mph)
+const SPEEDS = { cinema: 1.5, rapido: MAX_SPEED };
 // MATCH_SPEED (environment) overrides the world option: used by the automatic tests and by advanced setups.
-// V14.1: the speed is a number chosen with a slider (0.5x to 6x), and it can change during the match.
-const speedFor = w => w?.quick ? QUICK_SPEED : process.env.MATCH_SPEED ? speed() : Number(w?.options?.speedX) || SPEEDS[w?.options?.speed] || 2;
+// V14.1: the speed is a number chosen with a slider (0.5x to 4x; careers saved with more play at 4x), and it can change during the match.
+const speedFor = w => w?.quick ? QUICK_SPEED : process.env.MATCH_SPEED ? speed() : Math.min(MAX_SPEED, Number(w?.options?.speedX) || SPEEDS[w?.options?.speed] || 2);
 const FRAME_KEEP = 900;
 
 // In-memory frame buffers (never written to disk).
@@ -519,4 +520,4 @@ function framesSince(m, since, w) {
 }
 function clearFrames(w) { for (const m of w.live?.matches || []) frameStore.delete(m.id); }
 
-module.exports = { kickoffPlan, fixLineup, speedFor, SPEEDS, openRound, tick, skipRound, stepMatch, results, ownMatch, ownSide, applySub, halfContinue, tacticalChange, publicMatch, framesSince, clearFrames, speed };
+module.exports = { kickoffPlan, fixLineup, speedFor, SPEEDS, MAX_SPEED, openRound, tick, skipRound, stepMatch, results, ownMatch, ownSide, applySub, halfContinue, tacticalChange, publicMatch, framesSince, clearFrames, speed };

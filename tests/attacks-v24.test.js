@@ -47,3 +47,11 @@ test('V24 bola solta: ninguém deixa uma bola livre mais de 4,5 segundos', () =>
   assert.ok(tot.longLoose / N <= 2.4, `bolas esquecidas por jogo ${(tot.longLoose / N).toFixed(2)}`);
 });
 
+
+test('V24 velocidade: o máximo é 4x, também nas carreiras gravadas com mais', () => {
+  const live = require('../server/live'), was = process.env.MATCH_SPEED; delete process.env.MATCH_SPEED;
+  try {
+    assert.equal(live.speedFor({ options: { speedX: 6 } }), 4); assert.equal(live.speedFor({ options: { speed: 'rapido' } }), 4);
+    assert.equal(live.speedFor({ options: { speedX: 1.5 } }), 1.5); assert.equal(live.speedFor({ options: {} }), 2);
+  } finally { if (was !== undefined) process.env.MATCH_SPEED = was; }
+});

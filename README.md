@@ -20,7 +20,7 @@ Não precisa de instalar mais nada (o jogo não tem dependências externas; o mo
 - No PC onde o jogo está instalado não precisas de conta: carregas em **Começar** e crias a carreira.
 - **Amigos no mesmo PC**: ao criar a carreira, ou mais tarde em *Opções*, juntas até 7 amigos. Cada um escolhe o seu clube. Quando um acaba, carrega em **Terminar a vez** e aparece o ecrã "Passa o rato a…" para o seguinte. Quando todos terminam, a jornada começa.
 - Durante a jornada, a caixa com o nome do treinador (em cima) escolhe de quem é o jogo que estás a ver.
-- Escolhes o modo rápido e se o mercado tem janelas. A velocidade dos jogos muda-se durante o próprio jogo, com a barra por cima do campo (0,5x a 6x).
+- Escolhes o modo rápido e se o mercado tem janelas. A velocidade dos jogos muda-se durante o próprio jogo, com a barra por cima do campo (0,5x a 4x).
 
 ### Online
 - Cada treinador joga no seu PC e precisa de uma conta (nome e palavra-passe).
@@ -33,7 +33,7 @@ Não precisa de instalar mais nada (o jogo não tem dependências externas; o mo
 - Os 22 jogadores usam o modelo e as animações Mixamo do estádio da Motoropolis, mais as novas: correr, sprint, conduzir a bola, passe, remate forte, cabecear, carrinho, correr de lado e de costas (os defesas não tiram os olhos da bola), cair nas faltas, lançamento lateral, defesas, mergulhos, pontapé de baliza e reposição com a mão do guarda-redes, três festejos diferentes e desânimo depois dos golos.
 - Bancadas com público (que salta nos golos), placard, publicidade fictícia e torres de iluminação.
 - Câmaras: **TV** (como nas transmissões), **Alto**, **Baliza** e **Perto**. O nome de quem tem a bola aparece por cima dele.
-- **Barra de velocidade** por cima do campo: arrasta para os lados (0,5x a 6x). Só o criador do mundo a mexe.
+- **Barra de velocidade** por cima do campo: arrasta para os lados (0,5x a 4x). Só o criador do mundo a mexe.
 - **Câmara lenta automática nos remates**: o remate, a defesa ou o golo são mostrados quase em tempo real, mesmo com o jogo rápido. A bola aparece maior quando a câmara está longe.
 - Quando a bola sai, entra na baliza ou é defendida para canto, faz o trajeto completo antes da reposição.
 - O público mexe-se: braços, saltos e acenos, e explode nos golos.

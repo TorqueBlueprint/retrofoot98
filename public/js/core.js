@@ -97,12 +97,13 @@ export function findPlayer(pid) { for (const c of S.world.clubs) { const p = c.p
 export function bar(v, max = 50, cls = '') { const k = Math.max(0, Math.min(100, v / max * 100)); return `<span class="attr ${cls}"><i><u style="width:${k}%"></u></i><b>${esc(v)}</b></span>`; }
 
 // ---------------------------------------------------------------- match speed slider
-export const speedOf = w => Number(w?.options?.speedX) || ({ cinema: 1.5, normal: 3, rapido: 5 })[w?.options?.speed] || 2;
+const MAX_SPEED = 4;                                             // the same as in server/live.js
+export const speedOf = w => Math.min(MAX_SPEED, Number(w?.options?.speedX) || ({ cinema: 1.5, normal: 3, rapido: MAX_SPEED })[w?.options?.speed] || 2);
 export const speedLabel = v => `${String(v).replace('.', ',')}x`;
-/** Slider 0,5x–6x. Only the world's creator can move it (on one PC that is the player who created the career). */
+/** Slider 0,5x–4x. Only the world's creator can move it (on one PC that is the player who created the career). */
 export function speedSlider(compact = false) {
   const w = S.world, v = speedOf(w), can = w.hostId === S.user?.id;
-  return `<label class="speed ${compact ? 'compact' : ''}" title="${can ? 'Velocidade do jogo: arrasta para os lados' : 'Só o criador do mundo muda a velocidade'}"><span>${compact ? 'Vel.' : 'Velocidade dos jogos'}</span><input type="range" min="0.5" max="6" step="0.25" value="${v}" data-change="speedx" data-input="speedx" ${can ? '' : 'disabled'} aria-label="Velocidade do jogo"><b>${speedLabel(v)}</b></label>`;
+  return `<label class="speed ${compact ? 'compact' : ''}" title="${can ? 'Velocidade do jogo: arrasta para os lados' : 'Só o criador do mundo muda a velocidade'}"><span>${compact ? 'Vel.' : 'Velocidade dos jogos'}</span><input type="range" min="0.5" max="${MAX_SPEED}" step="0.25" value="${v}" data-change="speedx" data-input="speedx" ${can ? '' : 'disabled'} aria-label="Velocidade do jogo"><b>${speedLabel(v)}</b></label>`;
 }
 
 // ---------------------------------------------------------------- toast, modal, confirm

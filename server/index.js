@@ -398,7 +398,7 @@ async function api(req, res, url) {
     w.options ||= {};
     if (b.speedX !== undefined) {
       const v = Math.round(Number(b.speedX) * 4) / 4;
-      if (!(v >= 0.5 && v <= 6)) fail(400, 'Velocidade entre 0,5x e 6x.');
+      if (!(v >= 0.5 && v <= live.MAX_SPEED)) fail(400, `Velocidade entre 0,5x e ${live.MAX_SPEED}x.`);
       w.options.speedX = v;
       if (Object.keys(b).length === 1) return ok(); // the slider during a match: no news item
     }
