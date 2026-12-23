@@ -18,7 +18,7 @@
 // Measurements: window.__rfAnim_def (always on, cheap). window.__rfDefOff = true turns the rules off (measures the
 // shared default), to compare before/after in the same build.
 
-import { ensureClips, awayFromBall, tackleClip, headerClip, touchClip, touchMoment, planned, giveWay, reach, look, turnStep, setPiece, finishSlide } from './outfield.js?v=my0g9she';
+import { ensureClips, awayFromBall, tackleClip, headerClip, touchClip, touchMoment, planned, giveWay, reach, look, turnStep, setPiece, finishSlide } from './outfield.js?v=my0m553n';
 
 const STRIDE = { Walk2: 1.48, Jog_Forward: 2.36, Run: 3.68, Dribble: 2.39, Sprint: 5.28, Jog_Backward: 1.97, Strafe_Left: 4.05, Strafe_Right: 4.05,
   Strafe_Walk_L: 1.56, Strafe_Walk_R: 1.34, Jog_Diag_FL: 2.41, Jog_Diag_FR: 2.43, Jog_Diag_BL: 2.23, Jog_Diag_BR: 2.05 };
