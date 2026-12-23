@@ -46,15 +46,16 @@ export const LEG_CLIPS = new Set([...NODES, ...STANCES]);
 const SIDE_L = /(Hips|Left(UpLeg|Leg|Foot|Toe))/, SIDE_R = /(Hips|Right(UpLeg|Leg|Foot|Toe))/, LOWER = /(Hips|UpLeg|Leg|Foot|Toe)/;
 const OVER = {
   Strike_Run: ['Strike_Run', 5, SIDE_L], Pass_Run: ['Strike_Run', 1.9, SIDE_L], Pass_Run_L: ['Strike_Run', 1.9, SIDE_R, true],
+  Stab: ['Strike_Run', 4, SIDE_L],                                                         // a tackle in stride: the leg stabbed through the ball and back (def.js, outfield.js)
   Pass_Short: ['Soccer_Pass', 1.7, SIDE_L], Pass_Short_L: ['Soccer_Pass', 1.7, SIDE_R, true], // the inside of the foot, low and short
   Recv_Foot: ['Kick_B', 2.5, SIDE_L], Recv_Foot_L: ['Kick_B', 2.5, SIDE_R, true],           // the leg put out to the ball and giving with it: a first touch
   Throw_In: ['Throw_In', 5, LOWER], Throw_In2: ['Throw_In2', 5, LOWER]                      // both feet on the grass, as the rule wants
 };
-export const OVER_LEGS = new Set(Object.keys(OVER)), OVER_CONTACT = { Strike_Run: 0.525, Pass_Run: 0.53, Pass_Run_L: 0.54, Pass_Short: 0.515, Pass_Short_L: 0.525, Recv_Foot: 0.17, Recv_Foot_L: 0.17 };
+export const OVER_LEGS = new Set(Object.keys(OVER)), OVER_CONTACT = { Strike_Run: 0.525, Stab: 0.525, Pass_Run: 0.53, Pass_Run_L: 0.54, Pass_Short: 0.515, Pass_Short_L: 0.525, Recv_Foot: 0.17, Recv_Foot_L: 0.17 };
 // seconds of the swing after the contact, before the run takes the leg back
-export const overTail = name => name === 'Strike_Run' ? 0.34 : name.startsWith('Throw') ? 0.6 : 0.22;
+export const overTail = name => name === 'Strike_Run' ? 0.34 : name === 'Stab' ? 0.12 : name.startsWith('Throw') ? 0.6 : 0.22;
 // clips made while walking or running up: how the hips travelled in them [forward, to his left, m/s], until when (s)
-const TRAVEL = { Strike: [2.15, 0, 1.1], Volley: [2.15, 0, 1.1], Penalty_Kick: [2.2, -0.6, 1.15], Penalty_B: [2.2, -0.6, 1.1] };
+const TRAVEL = { Strike: [2.15, 0, 1.1], Volley: [2.15, 0, 1.1], Penalty_Kick: [2.2, -0.6, 1.15], Penalty_B: [2.2, -0.6, 1.1], Tackle_Stand: [2.6, 0, 0.35] };
 /** Metres [forward, left] the body moves between second t of a clip and its contact c (negative = still to come). */
 export function travelled(name, t, c, out) {
   const T = TRAVEL[name]; if (!T) { out[0] = out[1] = 0; return out; }
@@ -117,7 +118,7 @@ export function setWindow(frames, lo, u) {
 }
 const PLANT_PRE = 0.12, PLANT_POST = 0.25;                       // real seconds either side of the contact
 const _tr = [0, 0];
-const FOOT = { Strike: [-0.25, 0.35], Soccer_Pass: [-0.29, 0.22], Strike_Run: [-0.38, 0.38], Pass_Run: [-0.36, 0.38], Pass_Run_L: [0.36, 0.38], Pass_Short: [-0.16, 0.36], Pass_Short_L: [0.15, 0.34] };   // where the kicking foot is at the contact [to his left, forward]
+const FOOT = { Strike: [-0.25, 0.35], Soccer_Pass: [-0.29, 0.22], Strike_Run: [-0.38, 0.38], Stab: [-0.38, 0.4], Pass_Run: [-0.36, 0.38], Pass_Run_L: [0.36, 0.38], Pass_Short: [-0.16, 0.36], Pass_Short_L: [0.15, 0.34] };   // where the kicking foot is at the contact [to his left, forward]
 const mot = p => p.mot || (p.mot = { fresh: false, x: 0, z: 0, vx: 0, vz: 0, ax: 0, az: 0, lx: 0, lz: 0, ox: 0, oz: 0, held: false, s: 0, seg: -1, dtM: 0, tx: 0, tz: 0 });
 /**
  * For a ball move (p.plant, set with its clip in stadium3d.js): how far off his path the picture has him, so that the foot
@@ -134,7 +135,7 @@ function plantOffset(p, a, frames, x, z) {
   const f = pl.t - Math.floor(pl.t), q0 = frames[k].q, q1 = (frames[k + 1]?.q || q0), ex = q0[a] + (q1[a] - q0[a]) * f, ez = q0[a + 1] + (q1[a + 1] - q0[a + 1]) * f, sz = p.model.scale.y / p.baseScale;
   let ox = 0, oz = 0; const ft = pl.dir != null && FOOT[p.cur];
   if (ft) {                                                      // the spot from which that foot meets the ball, if it is within half a step of the engine's
-    const S = Math.sin(pl.dir), C = Math.cos(pl.dir), far = run ? 0.4 : 0.5;
+    const S = Math.sin(pl.dir), C = Math.cos(pl.dir), far = p.cur === 'Stab' ? 1.4 : run ? 0.4 : 0.5;   // (a tackle in stride: the engine decides it up to 2.5 m from the ball, he puts on a spurt for it)
     ox = pl.bx - (ft[0] * C + ft[1] * S) * sz - ex; oz = pl.bz - (-ft[0] * S + ft[1] * C) * sz - ez;
     const g = Math.hypot(ox, oz); if (g > far) { ox *= far / g; oz *= far / g; }
   }
@@ -145,6 +146,7 @@ function plantOffset(p, a, frames, x, z) {
   const o = Math.hypot(ox, oz), q = w * (o > 1 ? 1 / o : 1); _of[0] = ox * q; _of[1] = oz * q;
   return w;
 }
+const DOWN = new Set(['Stand_Up', 'Fall_Flat', 'Tripping', 'SweepFall', 'KnockedDown', 'Trip', 'Injured_Down']);
 const DOWN_MAX = 5, FASTEST = 9.5, PUSH_OFF = 11;                // m, m/s, m/s²
 /**
  * Where player i is drawn now and how he moves: fills p.mot (metres, m/s of match time). dtM = match seconds since the
@@ -172,7 +174,7 @@ export function motion(p, i, frames, dtM, pace, dt) {
   else if (jump > 12 * dtM + 0.15) { m.ox = px - x; m.oz = pz - z; }                // never a hop: he runs to the new curve
   const v = Math.hypot(vx, vz), vl = Math.hypot(lx, lz);
   let still = 0;                                                 // how much of his speed the picture takes away
-  if (!cut && p.cur === 'Stand_Up' && p.busy > 0) {              // getting up: nobody slides over the grass on his knees, he runs after it once he is up
+  if (!cut && p.busy > 0 && (DOWN.has(p.cur) || (p.cur === 'Slide_Tackle' && p.A.Slide_Tackle.time > 0.85))) {   // on the grass, getting up: nobody slides over the grass on his knees, he runs after it once he is up
     m.held = false; still = 1; m.ox = px - x; m.oz = pz - z;
     const o = Math.hypot(m.ox, m.oz); if (o > DOWN_MAX) { m.ox *= DOWN_MAX / o; m.oz *= DOWN_MAX / o; }
   } else {
@@ -182,6 +184,7 @@ export function motion(p, i, frames, dtM, pace, dt) {
       // never a hop: no faster over the grass than a quick step
       let sx = x + _of[0] - px, sz = z + _of[1] - pz; const o = Math.hypot(sx, sz), lim = (Math.max(v, 3) + 2.5) * dtM; if (o > lim) { sx *= lim / o; sz *= lim / o; }
       m.ox = px + sx - x; m.oz = pz + sz - z; still = OVER_LEGS.has(p.cur) ? 0 : w;
+      if (p.cur === 'Stab' && dtM > 1e-6) { vx = sx / dtM; vz = sz / dtM; }           // the spurt to the ball is run, not slid
     } else {
       // standing: he stays on his spot while the engine's place only drifts under him
       if (m.held) { if (vl > 0.75 || v > 0.9 || Math.hypot(x - px, z - pz) > 0.95 || cut) { m.held = false; m.ox = px - x; m.oz = pz - z; } }

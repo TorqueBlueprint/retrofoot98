@@ -25,11 +25,11 @@ const KICK_KINDS = new Set(['pass', 'long', 'through', 'cross', 'clear', 'throw'
 const MID_CONTACT = { Knee_Ball: 0.5, Trap_D: 1.27, Kick_B: 0.43 };
 // clips played standing: when the engine carries him off at pace they give way to running legs
 const MID_STANDING = new Set(['Knee_Ball', 'Trap_D', 'Trap_C', 'Receive_Ball', 'Header_Stand', 'Soccer_Pass']);
-const KICK_CLIPS = new Set(['Pass_Run', 'Pass_Run_L', 'Pass_Short', 'Pass_Short_L', 'Soccer_Pass', 'Strike', 'Strike_Run', 'Kick_Soccerball', 'Kick_B', 'Penalty_Kick', 'Penalty_B', 'Throw_In', 'Header_Stand', 'Header_Jump', 'Header_A', 'Soccer_Header', 'Volley']);
+const KICK_CLIPS = new Set(['Pass_Run', 'Pass_Run_L', 'Pass_Short', 'Pass_Short_L', 'Soccer_Pass', 'Strike', 'Strike_Run', 'Kick_Soccerball', 'Kick_B', 'Penalty_Kick', 'Penalty_B', 'Throw_In', 'Header_Stand', 'Header_Jump', 'Header_Run', 'Header_A', 'Soccer_Header', 'Volley']);
 const RECV_CLIPS = new Set(['Receive_Ball', 'Recv_Foot', 'Recv_Foot_L', 'Chest', 'Trap_C', 'Trap_D', 'Knee_Ball', 'Header_Stand']);
-const TACKLE_CLIPS = new Set(['Poke', 'Tackle_Stand', 'Pass_Run', 'Kick_Soccerball', 'Slide_Tackle']);
+const TACKLE_CLIPS = new Set(['Poke', 'Tackle_Stand', 'Stab', 'Pass_Run', 'Kick_Soccerball', 'Slide_Tackle']);
 const MOVING = new Set(['Walk2', 'Jog_Forward', 'Run', 'Sprint', 'Dribble', 'Jog_Backward', 'Strafe_Left', 'Strafe_Right', 'Strafe_Walk_L', 'Strafe_Walk_R', 'Jog_Diag_FL', 'Jog_Diag_FR', 'Jog_Diag_BL', 'Jog_Diag_BR']);
-const OWN_FEET = new Set(['Strike_Run', 'Run_Turn_180', 'Turn_L90', 'Turn_R90', 'Slide_Tackle', 'Run_Stop', 'Idle_Sprint', 'Soccer_Tackle', 'Header_Jump', 'Spin']);
+const OWN_FEET = new Set(['Strike_Run', 'Run_Turn_180', 'Turn_L90', 'Turn_R90', 'Slide_Tackle', 'Run_Stop', 'Idle_Sprint', 'Soccer_Tackle', 'Header_Jump', 'Header_Run', 'Spin']);
 const IDX0 = 8;
 const wrap = a => Math.atan2(Math.sin(a), Math.cos(a));
 const now = () => performance.now() / 1000;

@@ -29,15 +29,15 @@ const W = 105, CY = 34;
 const SHOT_KINDS = new Set(['shot', 'volley']);
 const KICK = new Set(['pass', 'long', 'through', 'cross', 'clear', 'throw', 'shot', 'header', 'volley', 'pen']);
 const SHOT_CLIPS = new Set(['Strike', 'Strike_Run', 'Scissor_Kick', 'Soccer_Pass', 'Kick_Soccerball', 'Kick_B']);
-const HEAD_CLIPS = new Set(['Header_Jump', 'Header_A', 'Header_Stand', 'Soccer_Header', 'Volley']);
-const JUMP_HEAD = new Set(['Header_Jump', 'Soccer_Header']);
-const AIM_CLIPS = new Set(['Strike', 'Strike_Run', 'Volley', 'Header_Nod', 'Soccer_Pass', 'Kick_Soccerball', 'Scissor_Kick', 'Header_Jump', 'Header_A', 'Header_Stand', 'Soccer_Header', 'Penalty_B', 'Penalty_Kick']);
+const HEAD_CLIPS = new Set(['Header_Jump', 'Header_Run', 'Header_A', 'Header_Stand', 'Soccer_Header', 'Volley']);
+const JUMP_HEAD = new Set(['Header_Jump', 'Header_Run', 'Soccer_Header']);
+const AIM_CLIPS = new Set(['Strike', 'Strike_Run', 'Volley', 'Header_Nod', 'Soccer_Pass', 'Kick_Soccerball', 'Scissor_Kick', 'Header_Jump', 'Header_Run', 'Header_A', 'Header_Stand', 'Soccer_Header', 'Penalty_B', 'Penalty_Kick']);
 const BACKWARDS = new Set(['Jog_Backward', 'Strafe_Left', 'Strafe_Right', 'Strafe_Walk_L', 'Strafe_Walk_R', 'Jog_Diag_BL', 'Jog_Diag_BR']);
 const CORE_CELEB = new Set(['Victory', 'Celebrate_Victory', 'Celebrate_Fist_Pump', 'Cheer', 'FistPump', 'Excited', 'Clapping', 'Disappointed', 'Defeated', 'Angry', 'Surprised']);
 const REACT_CLIPS = new Set([...CORE_CELEB, 'KneeSlide', 'Arguing', 'Run_Stop']);
 const STRIDE = { Walk2: 1.48, Jog_Forward: 2.36, Run: 3.68, Dribble: 2.39, Sprint: 5.28, Jog_Backward: 1.97, Strafe_Left: 4.05, Strafe_Right: 4.05,
   Strafe_Walk_L: 1.56, Strafe_Walk_R: 1.34, Jog_Diag_FL: 2.41, Jog_Diag_FR: 2.43, Jog_Diag_BL: 2.23, Jog_Diag_BR: 2.05 };
-const OWN_FEET = new Set(['Strike_Run', 'Run_Turn_180', 'Turn_L90', 'Turn_R90', 'Slide_Tackle', 'Run_Stop', 'Idle_Sprint', 'Soccer_Tackle', 'Header_Jump', 'KneeSlide', 'Sprint_Turn']);
+const OWN_FEET = new Set(['Strike_Run', 'Run_Turn_180', 'Turn_L90', 'Turn_R90', 'Slide_Tackle', 'Run_Stop', 'Idle_Sprint', 'Soccer_Tackle', 'Header_Jump', 'Header_Run', 'KneeSlide', 'Sprint_Turn']);
 // clips of the second library that stadium3d.js does not time: contact moment (s) measured on the bones
 // (Scissor_Kick: right foot 1.7 m up and at its fastest at 0.78-0.83 s)
 const NEW_CONTACT = { Scissor_Kick: 0.8 };
