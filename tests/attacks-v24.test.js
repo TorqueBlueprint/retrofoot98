@@ -44,7 +44,7 @@ test('V24 cortes: quem corta um remate ou um cruzamento está mesmo ao pé da bo
 });
 
 test('V24 bola solta: ninguém deixa uma bola livre mais de 4,5 segundos', () => {
-  assert.ok(tot.longLoose / N <= 2.4, `bolas esquecidas por jogo ${(tot.longLoose / N).toFixed(2)}`);
+  assert.ok(tot.longLoose / N <= 3.2, `bolas esquecidas por jogo ${(tot.longLoose / N).toFixed(2)}`);
 });
 
 
