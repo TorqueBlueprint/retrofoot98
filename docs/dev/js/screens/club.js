@@ -1,6 +1,7 @@
 /* Ecrãs do clube: escolher clube, início, carreira, finanças, staff e formação. */
-import { S, emit, esc, num, money, season, POS, actions, forms, changes, me, myClub, club, clubName, ownerOf, ext, locked, isLocal, standingsOf, crest, posChip, portrait, stars, knowDots, skillText, valueOf, findPlayer, bar, timeAgo, modal, closeModal, run, post, toast, confirmBox, DIV_CAP } from '../core.js?v=my0m553n';
-import { register, panel, head, tabs, empty, SCREENS, seenThisRound } from './registry.js?v=my0m553n';
+import { S, emit, esc, num, money, season, POS, actions, forms, changes, me, myClub, club, clubName, ownerOf, ext, locked, isLocal, standingsOf, crest, posChip, portrait, stars, knowDots, skillText, valueOf, findPlayer, bar, timeAgo, modal, closeModal, run, post, toast, confirmBox, DIV_CAP } from '../core.js?v=my0ufpe3';
+import { copyNotice } from '../backup.js?v=my0ufpe3';
+import { register, panel, head, tabs, empty, SCREENS, seenThisRound } from './registry.js?v=my0ufpe3';
 
 // V22: a player who cannot play the next match (injured, or suspended after a red card) and the mark shown for it everywhere
 export const unavailable = p => (p.injury || 0) > 0 || (p.susp || 0) > 0;
@@ -24,9 +25,12 @@ function profileExtras(p, c, mine) {
   const bars = form.length ? `<div class="form-bars">${form.map(f => { const v = f.r / 10, cls = v >= 8 ? 'top' : v >= 7 ? 'good' : v < 6 ? 'bad' : ''; return `<span class="fb ${cls}" title="Nota ${v.toFixed(1)}${f.g ? ` · ${f.g} golo(s)` : ''}${f.a ? ` · ${f.a} assist.` : ''}"><i style="height:${Math.max(8, (v - 3) / 7 * 100)}%"></i><b>${v.toFixed(1)}</b>${f.g ? '<em>⚽</em>' : ''}</span>`; }).join('')}</div>` : '<p class="muted" style="margin:0">Ainda não jogou esta época.</p>';
   const sc = (ext().scorers || []).find(x => x.id === p.id);
   const goals = sc ? sc.goals + (sc.cup || 0) : form.reduce((a, f) => a + (f.g || 0), 0);
+  const ms = p.ms?.s === S.world.season && p.ms.n ? p.ms : null, mavg = ms && ms.r / ms.n / 10;   // V25: season tally
   const tiles = [
     ['Forma', avg ? `<b class="sb-rt ${avg >= 7 ? 'good' : avg < 6 ? 'bad' : ''}">${avg.toFixed(1)}</b> <small class="muted">média</small>` : '—'],
     [sc ? 'Golos na época' : 'Golos (últimos jogos)', `<b>${goals}</b>`],
+    ...(ms ? [['Nota média na época', `<b class="sb-rt ${mavg >= 7 ? 'good' : mavg < 6 ? 'bad' : ''}">${mavg.toFixed(1)}</b> <small class="muted">${ms.n} ${ms.n === 1 ? 'jogo' : 'jogos'}</small>`]] : []),
+    ...(ms?.m ? [['Melhor em campo', `<b>${ms.m}</b> <small class="muted">${ms.m === 1 ? 'vez' : 'vezes'} na época</small>`]] : []),
     ['Condição', `<b>${p.fitness ?? 100}%</b>`],
     ...(unavailable(p) ? [['Disponível?', `<b class="neg-v">${p.injury > 0 ? `Lesionado · ${p.injury} jogo(s)` : `Castigado · ${p.susp} jogo(s)`}</b>`]] : []),
     ...(p.morale !== undefined ? [['Moral', `<b>${p.morale}</b>`]] : [])
@@ -162,7 +166,8 @@ register('inicio', {
       kickoffNotice(),
       // V22 (UI-6): without a choice by round 3 the fixed sponsor comes in and the first payments are lost
       e.club && (!e.club.sponsor || e.club.sponsorOffers?.length) && w.round < 3 ? `<div class="notice"><b>Falta escolher o patrocinador.</b> Sem patrocinador não recebes nada nas primeiras jornadas; depois da 3.ª fica o fixo. <button class="linkish" data-act="go" data-screen="financas">Escolher agora</button></div>` : '',
-      t.budget < 0 ? `<div class="notice red"><b>Saldo negativo.</b> A dívida paga juros todas as jornadas. Vende jogadores ou corta salários. <button class="linkish" data-act="go" data-screen="financas">Ver finanças</button></div>` : ''
+      t.budget < 0 ? `<div class="notice red"><b>Saldo negativo.</b> A dívida paga juros todas as jornadas. Vende jogadores ou corta salários. <button class="linkish" data-act="go" data-screen="financas">Ver finanças</button></div>` : '',
+      copyNotice()   // V25
     ].join('');
     const news = (w.history || []).slice(0, 6).map(h => `<li><time>${timeAgo(h.at)}</time><span>${esc(h.text)}</span></li>`).join('');
     const coaches = w.members.filter(x => x.clubId || x.userId === w.actingAs).map(x => `<li class="row between"><span>${esc(x.name)} · <span class="muted">${esc(clubName(x.clubId))}</span></span><span class="tag ${x.ready ? 'turf' : ''}">${x.ready ? 'pronto' : 'a preparar'}</span></li>`).join('');

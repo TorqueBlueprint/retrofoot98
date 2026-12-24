@@ -41,9 +41,26 @@
     tx.oncomplete = () => { if (failed) { failed = 0; note('Jogo guardado de novo.'); } };
     tx.onerror = tx.onabort = () => retry(batch, tx.error);
   }
+  // always the text as it is now: a newer write may already be on its way, and an old one must not land on top of it
+  function again(batch) { for (const k of batch.keys()) if (!pending.has(k)) pending.set(k, files.has(k) ? files.get(k) : null); }
+  // V25: writes what is waiting and answers only when the browser confirmed it (true), or fails without insisting, so
+  // that whoever asked can undo. False: this browser keeps nothing (no IndexedDB).
+  function persisted() {
+    if (!db) return Promise.resolve(false);
+    if (!pending.size) return Promise.resolve(true);
+    clearTimeout(flushTimer);
+    const batch = new Map(pending); pending.clear();
+    return new Promise((resolve, reject) => {
+      const no = err => { again(batch); clearTimeout(flushTimer); flushTimer = setTimeout(flush, 2000); reject(err || new Error('IndexedDB')); };
+      let tx;
+      try { tx = db.transaction(STORE, 'readwrite'); const st = tx.objectStore(STORE); for (const [k, v] of batch) { if (v === null) st.delete(k); else st.put(v, k); } }
+      catch (e) { try { tx?.abort(); } catch { /* already over */ } return no(e); }
+      tx.oncomplete = () => resolve(true);
+      tx.onabort = () => no(tx.error);
+    });
+  }
   function retry(batch, err) {
-    for (const [k, v] of batch) if (!pending.has(k)) pending.set(k, v);
-    failed++;
+    again(batch); failed++;
     if (failed === 1 || failed % 10 === 0) note('Não foi possível guardar o jogo neste navegador' + (err?.name === 'QuotaExceededError' ? ' (espaço cheio)' : '') + '. Vamos tentar outra vez.', true);
     clearTimeout(flushTimer); flushTimer = setTimeout(flush, Math.min(30000, 2000 * failed));
   }
@@ -69,6 +86,7 @@
     statSync(p) { if (!fsShim.existsSync(p)) throw enoent(p); return { isFile: () => files.has(norm(p)), size: (files.get(norm(p)) || '').length }; },
     rmSync(p) { p = norm(p); for (const k of [...files.keys()]) if (k === p || k.startsWith(p + '/')) { files.delete(k); schedule(k, null); } },
     readdirSync(p) { p = norm(p) + '/'; return [...new Set([...files.keys()].filter(k => k.startsWith(p)).map(k => k.slice(p.length).split('/')[0]))]; },
+    persisted,
     createReadStream() { throw new Error('createReadStream não existe no navegador'); }
   };
   const pathShim = {
@@ -243,7 +261,6 @@
       document.getElementById('app').innerHTML = '<div class="boot"><div><h2>O RetroFoot já está aberto noutra janela.</h2><p class="muted">Fecha a outra janela (ou separador) e recarrega esta página. Assim nenhuma das duas apaga o progresso da outra.</p></div></div>';
       throw Object.assign(new Error('open elsewhere'), { shown: true });
     }
-    try { navigator.storage?.persist?.(); } catch { /* ask the browser not to clear the saves when space runs low */ }
     try {
       db = await openDB();
       await new Promise((resolve) => {
@@ -252,6 +269,8 @@
         cur.onerror = () => resolve();
       });
     } catch (e) { console.warn('Sem IndexedDB: as carreiras não ficam guardadas.', e); }
+    // ask the browser not to clear the saves when space runs low, once there are saves (V25: not again when it already said yes)
+    if (files.has(STATE)) navigator.storage?.persisted?.().then(yes => yes || navigator.storage.persist?.()).catch(() => {});
     for (const [k, v] of Object.entries(W.SEED_FILES)) if (!files.has(k)) files.set(k, v);
     checkSaves();
     window.process = processShim; window.Buffer = BufferShim;

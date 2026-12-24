@@ -2,6 +2,195 @@
 (function () {
 'use strict';
 const SOURCES = {
+"server/backup.js": function (module, exports, require, __dirname, __filename) {
+'use strict';
+// RetroFoot '98 V25 · a career in a file: what goes into the copy and, above all, what is accepted back.
+// The file is untrusted input (anyone can edit or invent one). Nothing here touches the saves: write() and read()
+// only build and check objects; index.js stores the result, and takes it back out if it cannot be stored.
+//  - only one-player careers between two rounds; account ids, sessions and passwords are never written nor read;
+//  - every string in the file loses the characters that could open a tag or an attribute, on top of esc() in the screens;
+//  - known fields must have the right type and range (SHAPE); unknown ones are kept (the game grows) but only as plain data;
+//  - before it is accepted, the career has to produce its screens and kick off a round on a throwaway copy.
+const core = require('./core'), live = require('./live'), features = require('./features'), tactics = require('./tactics'), round = require('./round');
+
+const FORMAT = 'retrofoot98-career', VERSION = 1;
+const MAX_TEXT = 8 * 1024 * 1024;   // the JSON text (the same as MAX_JSON in public/js/backup-file.js)
+const MAX_NODES = 600000, MAX_DEPTH = 14, MAX_STRING = 2000, MAX_LIST = 5000;
+const HOST = '@anfitriao';          // stands for the account that owns the career, which is another one on another computer
+const MSG = {
+  foreign: 'Este ficheiro não é uma cópia de carreira do RetroFoot.',
+  broken: 'O ficheiro está danificado e não dá para o abrir. Usa outra cópia.',
+  newer: 'Esta cópia foi feita com uma versão mais recente do jogo. Recarrega a página para atualizar o jogo e tenta outra vez.',
+  online: 'Só se podem carregar carreiras de um jogador.',
+  live: 'A jornada está a decorrer. Acaba-a primeiro e guarda a cópia a seguir.',
+  big: 'O ficheiro é demasiado grande para ser uma cópia de carreira.'
+};
+/** An error with a message for the player. `why` is only for tests and the console: where the check failed. */
+const bad = (k, why = '') => Object.assign(new Error(MSG[k]), { code: k === 'live' ? 409 : k === 'big' ? 413 : 400, kind: k, why });
+const isObj = v => !!v && typeof v === 'object' && !Array.isArray(v);
+
+// ---------------------------------------------------------------- plain data only
+const PROTO = new Set(['__proto__', 'constructor', 'prototype']);
+const NATIVE = new Set(Object.getOwnPropertyNames(Object.prototype));   // "toString"... must not be used as a table key either
+const SECRET = /^(accounts?|sessions?|passwords?|hash|salt|tokens?|cookies?|email)$/i;
+// < > " ` cannot survive in any text of a loaded career; control characters and direction overrides go too
+const LOOKALIKE = { '<': '‹', '>': '›', '"': '”', '`': '´' };
+const tame = s => s.replace(/[<>"`]/g, c => LOOKALIKE[c]).replace(/[\p{Cc}\u202A-\u202E\u2066-\u2069]/gu, ' ');
+/** A new object with the same plain data: size limits, no prototype keys, no secrets, tame text, ids swapped by `swap`. */
+function plain(value, swap) {
+  let nodes = 0;
+  const text = s => { if (s.length > MAX_STRING) throw bad('broken', 'texto enorme'); return swap(tame(s)); };
+  const walk = (v, depth) => {
+    if (++nodes > MAX_NODES || depth > MAX_DEPTH) throw bad('broken', 'demasiados dados');
+    if (v === null || typeof v === 'boolean') return v;
+    if (typeof v === 'string') return text(v);
+    if (typeof v === 'number') { if (!Number.isFinite(v) || Math.abs(v) > 1e13) throw bad('broken', 'número'); return v; }
+    if (Array.isArray(v)) { if (v.length > MAX_LIST) throw bad('broken', 'lista enorme'); return v.map(x => walk(x, depth + 1)); }
+    const keys = Object.keys(v); if (keys.length > MAX_LIST) throw bad('broken', 'lista enorme');
+    const out = {};
+    for (const k of keys) {
+      if (PROTO.has(k)) throw bad('broken', 'chave ' + k);
+      if (k.length > 90) throw bad('broken', 'chave enorme');
+      if (SECRET.test(k)) continue;
+      const key = text(k); if (PROTO.has(key)) throw bad('broken', 'chave ' + key);
+      out[key] = walk(v[k], depth + 1);
+    }
+    return out;
+  };
+  return walk(value, 0);
+}
+/** Swaps one user id for another, alone or inside a pair ("id|id": the head-to-head records, whose halves are sorted). */
+const swapper = (from, to) => s => s === from ? to : s.includes('|') && s.split('|').includes(from) ? s.split('|').map(x => x === from ? to : x).sort().join('|') : s;
+
+// ---------------------------------------------------------------- the shape of a career
+// Each rule gets (value, path). A missing or null field is fine (old saves) unless it is wrapped in must().
+const no = (path, v) => { throw bad('broken', `${path} = ${String(typeof v === 'object' ? JSON.stringify(v) : v).slice(0, 60)}`); };
+const opt = f => (v, p) => { if (v !== undefined && v !== null) f(v, p); };
+const must = f => (v, p) => { if (v === undefined || v === null) no(p, v); f(v, p); };
+const num = (min = -1e13, max = 1e13) => opt((v, p) => { if (typeof v !== 'number' || v < min || v > max) no(p, v); });
+const int = (min, max) => opt((v, p) => { if (!Number.isInteger(v) || v < min || v > max) no(p, v); });
+const bool = opt((v, p) => { if (typeof v !== 'boolean') no(p, v); });
+const str = (max = 200) => opt((v, p) => { if (typeof v !== 'string' || v.length > max) no(p, v); });
+const word = opt((v, p) => { if (typeof v !== 'string' || v.length > 60 || NATIVE.has(v)) no(p, v); });   // used to look things up
+const oneOf = list => opt((v, p) => { if (!list.includes(v)) no(p, v); });
+const ID = /^[A-Za-z]?[0-9a-f]{6,64}$/;
+const id = opt((v, p) => { if (typeof v !== 'string' || !ID.test(v)) no(p, v); });
+const list = (f, max) => opt((v, p) => { if (!Array.isArray(v) || v.length > max) no(p, v); v.forEach((x, i) => f(x, `${p}[${i}]`)); });
+const obj = fields => opt((v, p) => { if (!isObj(v)) no(p, v); for (const k in fields) fields[k](v[k], `${p}.${k}`); });
+const map = (f, key = ID) => opt((v, p) => { if (!isObj(v)) no(p, v); for (const k of Object.keys(v)) { if (!key.test(k) || NATIVE.has(k)) no(p + ' chave', k); f(v[k], `${p}.${k}`); } });
+
+const O = tactics.OPTIONS, YEAR = int(1900, 9999), ROUND = int(-1, 1e6), N = num(), COUNT = int(0, 1e6), POS = oneOf(['G', 'D', 'M', 'A']);
+const FORMATION = oneOf(Object.keys(core.FORMATIONS));
+const STATS = obj({ speed: must(num(0, 99)), pass: must(num(0, 99)), shot: must(num(0, 99)), defense: must(num(0, 99)), keeping: must(num(0, 99)) });
+const PLAYER = must(obj({
+  id: must(id), name: must(str(60)), pos: must(POS), nat: word, skill: must(num(1, 99)), pot: num(0, 99), age: must(int(10, 70)), wage: num(0), baseWage: num(0), stats: STATS,
+  fitness: num(0, 100), morale: num(0, 100), injury: int(0, 100), susp: int(0, 100), contract: int(0, 20), listPrice: num(0), ask: num(0),
+  form: list(must(obj({ r: must(num(0, 100)), g: COUNT, a: COUNT })), 20), loan: obj({ owner: must(id), borrower: id, wageShare: num(0, 100) }), sellOn: obj({ origin: id, percent: num(0, 100) }), paid: obj({ a: N, at: ROUND }),
+  clauseLevel: word, freeSigned: N, freeSince: N, noResaleUntil: N, protectedUntil: N, releasedBy: id, releasedUntil: N, renewSeason: N, renewTries: N, seasonGrowth: N, seasonStats: N,
+  academy: bool, youth: bool, unhappy: bool, historical: bool, tries: map(N, /^[\w-]{1,64}$/)
+}));
+const TACTICS = obj({ line: oneOf(O.line), tempo: oneOf(O.tempo), width: oneOf(O.width), pass: oneOf(O.pass), trap: bool, cornerCB: bool, setp: map(id, /^[a-z]{1,12}$/i) });
+const PLAN_B = obj({ enabled: bool, minute: num(0, 130), when: oneOf(O.when), set: obj({ m: oneOf(O.mentality), i: oneOf(O.intensity), line: oneOf(O.line), tempo: oneOf(O.tempo), width: oneOf(O.width), pass: oneOf(O.pass) }) });
+const INSTRUCTIONS = map(must(obj({ adx: N, ady: N, px: N, py: N, run: N, shoot: N, mark: bool, stay: bool, role: word })));
+const CLUB = must(obj({
+  id: must(id), name: must(str(60)), baseName: str(60), nat: word, div: must(int(1, 4)), budget: must(N), morale: num(0, 100), formation: must(FORMATION), mentality: oneOf(O.mentality), intensity: oneOf(O.intensity),
+  players: must(list(PLAYER, 60)), youth: list(PLAYER, 40), lineup: must(list(must(id), 11)), captainId: id, viceId: id, academy: int(0, 3), debtRounds: COUNT, administrations: COUNT, trainingAt: N, lastCrowd: N, youthHumanSeason: N,
+  ledger: list(must(obj({ a: must(N), j: N, l: str(200), s: N })), 500), staff: map(int(0, 5), new RegExp(`^(${Object.keys(core.STAFF_ROLES).join('|')})$`)),
+  stadium: obj({ level: must(int(1, 5)), price: oneOf(['Barato', 'Normal', 'Caro']), build: obj({ to: must(int(1, 5)), ready: must(N) }) }), scoutUsed: obj({ n: N, round: N }),
+  sponsor: obj({ kind: word, name: str(80), text: str(300), season: N, perRound: N, bonus: N, auto: bool, goal: obj({ key: word, label: str(120) }) }),
+  tactics: TACTICS, instructions: INSTRUCTIONS, planB: PLAN_B, activeSlot: int(0, 2), tacticSlots: list(obj({ name: str(60), formation: FORMATION, mentality: oneOf(O.mentality), intensity: oneOf(O.intensity), tactics: TACTICS, instructions: INSTRUCTIONS, planB: PLAN_B }), 3)
+}));
+const PENS = obj({ home: must(COUNT), away: must(COUNT) });
+const GAME = must(obj({ home: must(id), away: must(id), hg: COUNT, ag: COUNT, pens: PENS, winner: id, cup: word, scorersH: list(str(300), 50), scorersA: list(str(300), 50) }));
+const CUP = must(obj({ key: word, name: must(str(60)), season: must(YEAR), champion: id, runnerUp: id, remaining: must(list(must(id), 64)), weeks: must(list(must(COUNT), 20)), draw: obj({ stage: must(str(60)), size: COUNT, pairs: must(list(GAME, 32)) }), rounds: list(must(obj({ stage: str(60), games: must(list(GAME, 32)) })), 20) }));
+const MEMBER = must(obj({
+  userId: must(id), owner: id, localName: str(60), clubId: id, ready: bool, offer: obj({ clubId: must(id), expires: N }), lastOffer: N, firedSeason: N, rep: num(0, 100), played: COUNT, wins: COUNT, draws: COUNT, losses: COUNT, dismissals: COUNT, streak: N, unbeaten: N,
+  trophies: list(must(str(120)), 500), career: list(must(obj({ season: N, round: N, text: str(300) })), 200), ach: map(must(obj({ at: N, round: N, season: N })), /^[\w-]{1,60}$/)
+}));
+const SHAPE = must(obj({
+  id: must(id), name: must(str(60)), country: must(oneOf(Object.keys(core.seed.RETRO_DB))), startingDivision: must(oneOf(['4', 'all'])), mode: oneOf(['career', 'free']), hostId: must(id), season: must(YEAR), round: must(int(0, 23)), roundsPlayed: must(COUNT), revision: COUNT,
+  createdAt: N, youthSeason: N, readyTimeoutMinutes: N, quick: bool, patchName: str(200), highlightsLabel: str(120), options: obj({ speed: word, speedX: num(0.5, 6), windows: bool }),
+  clubs: must(list(CLUB, 32)), members: must(list(MEMBER, 8)), freeAgents: list(PLAYER, 500),
+  fixtures: must(list(must(list(must(list(must(obj({ home: must(id), away: must(id) })), 8)), 24)), 4)),
+  standings: must(map(must(obj({ played: must(COUNT), won: must(COUNT), drawn: must(COUNT), lost: must(COUNT), gf: must(COUNT), ga: must(COUNT), pts: must(int(-200, 200)), form: str(40) })))),
+  lastResults: must(list(GAME, 32)), lastCupResults: obj({ name: str(60), stage: str(60), games: must(list(GAME, 32)) }),
+  offers: must(list(must(obj({ id: must(id), playerId: must(id), playerName: str(60), buyerId: must(id), sellerId: must(id), kind: word, status: word, turn: word, amount: N, ask: N, maxPay: N, option: N, installments: N, sellOn: N, wageShare: N, duration: N, rounds: N, expires: N, createdRound: N, ai: bool, note: str(300) })), 300)),
+  loans: must(list(must(obj({ id: must(id), playerId: must(id), borrowerId: must(id), ownerId: must(id), dueAt: N, option: N })), 500)),
+  auctions: list(must(obj({ id: must(id), playerId: must(id), playerName: str(60), sellerId: must(id), bidderId: id, pos: POS, status: word, age: N, skill: N, bid: N, start: N, reserve: N, aiLimit: N, endsAt: N, createdAt: N, bids: list(must(obj({ clubId: id, amount: N, at: N, ai: bool })), 200) })), 300),
+  transferNews: list(() => {}, 500), history: must(list(must(obj({ at: N, season: must(YEAR), round: must(N), text: must(str(600)) })), 300)), cupQueue: list(must(oneOf(Object.keys(features.CUPS))), 10),
+  cups: obj({ season: must(YEAR), list: must(map(CUP, new RegExp(`^(${Object.keys(features.CUPS).join('|')})$`))) }), cupHistory: list(must(obj({ season: N, name: str(60), champion: id, runnerUp: id })), 200),
+  scout: map(must(map(num(0, 9)))), scorers: map(must(map(must(obj({ name: str(60), clubId: id, goals: COUNT, cup: COUNT })))), /^\d{4}$/),
+  h2h: map(must(obj({ games: COUNT, draws: COUNT, wins: map(COUNT), goals: map(COUNT) })), /^[A-Za-z]?[0-9a-f]{6,64}\|[A-Za-z]?[0-9a-f]{6,64}$/),
+  honours: list(must(obj({ season: must(YEAR), champions: map(id, /^[1-4]$/), topScorer: obj({ name: str(60), clubId: id, goals: COUNT }), coachOfYear: obj({}) })), 500)
+}));
+
+/** Rules between fields: who is who, and nothing pointing outside the career. */
+function related(w) {
+  const clubs = new Set(w.clubs.map(c => c.id)), say = m => { throw bad('broken', m); };
+  if (w.clubs.length !== 32 || clubs.size !== 32) say('clubes');
+  for (const d of [1, 2, 3, 4]) if (w.clubs.filter(c => c.div === d).length !== 8) say('divisões');
+  const seen = new Set();
+  for (const p of [...w.clubs.flatMap(c => [...c.players, ...(c.youth || [])]), ...(w.freeAgents || [])]) { if (seen.has(p.id)) say('jogador repetido'); seen.add(p.id); }
+  for (const c of w.clubs) { if (c.players.length < 1) say('plantel vazio'); if (!w.standings[c.id]) say('classificação'); }
+  if (w.fixtures.length !== 4 || w.fixtures.some(d => d.length !== 24 || d.some(r => r.some(g => !clubs.has(g.home) || !clubs.has(g.away) || g.home === g.away)))) say('calendário');
+  for (const c of Object.values(w.cups?.list || {})) if (c.remaining.some(x => !clubs.has(x)) || c.draw?.pairs.some(g => !clubs.has(g.home) || !clubs.has(g.away))) say('taça');
+  const users = new Set(w.members.map(m => m.userId)), taken = w.members.map(m => m.clubId).filter(Boolean);
+  if (users.size !== w.members.length || !users.has(w.hostId)) say('treinadores');
+  if (new Set(taken).size !== taken.length || taken.some(x => !clubs.has(x))) say('clube do treinador');
+}
+/** The last test, on a throwaway copy: the career opens for every coach, enters the list and the ranking, and kicks off. */
+function rehearse(w) {
+  try {
+    const c = JSON.parse(JSON.stringify(w)); round.ensureAll(c);
+    for (const m of c.members) JSON.stringify(round.stateForWorld(c, { id: m.userId }, () => null));
+    round.honours.ranking({ accounts: [{ id: c.hostId, name: '' }], worlds: [c] });
+    if (c.members.every(m => m.clubId)) live.openRound(c);
+  } catch (e) { throw bad('broken', 'ensaio: ' + e.message); }
+}
+
+// ---------------------------------------------------------------- write and read
+/** The JSON text of a copy of this career. It is read back before it is handed over: a copy that would not load is no copy. */
+function write(w, { game = '', now = Date.now() } = {}) {
+  if (w.type !== 'local') throw bad('online');
+  if (w.stage === 'live' || w.live) throw bad('live');
+  const { chat, code, ...rest } = w;   // the chat and the invitation code belong to online worlds
+  const world = plain(JSON.parse(JSON.stringify(rest)), swapper(w.hostId, HOST));
+  const text = JSON.stringify({ format: FORMAT, v: VERSION, game: String(game), savedAt: now, world });
+  try { read(text, { id: w.hostId }); } catch (e) { throw Object.assign(new Error('Não foi possível fazer a cópia desta carreira.'), { code: 409, kind: 'unsafe', why: e.why || e.message }); }
+  return text;
+}
+/** Text of a copy → { world, savedAt }, with the career belonging to `account`. Throws with a message for the player. */
+function read(text, account) {
+  if (typeof text !== 'string' || text.length > MAX_TEXT) throw bad('big');
+  let v; try { v = JSON.parse(text); } catch { throw bad('broken', 'JSON'); }
+  if (!isObj(v) || v.format !== FORMAT) throw bad('foreign');
+  if (!Number.isInteger(v.v) || v.v < 1) throw bad('broken', 'versão');
+  if (v.v > VERSION) throw bad('newer');
+  if (!isObj(v.world)) throw bad('broken', 'sem carreira');
+  if (v.world.type !== 'local') throw bad('online');
+  if ((v.world.stage || 'prepare') !== 'prepare' || v.world.live) throw bad('broken', 'jornada a meio');
+  const w = plain(v.world, swapper(HOST, account.id));
+  if (w.hostId !== account.id) throw bad('broken', 'anfitrião');
+  delete w.chat;
+  Object.assign(w, { type: 'local', code: null, stage: 'prepare', live: null, deadline: null });
+  if (Array.isArray(w.members)) for (const m of w.members) if (isObj(m)) { m.ready = false; if (m.userId === w.hostId) delete m.owner; else m.owner = account.id; }
+  SHAPE(w, 'carreira'); related(w); rehearse(w);
+  const at = Number(v.savedAt);
+  return { world: w, savedAt: Number.isFinite(at) && at > 0 && at < 8.64e15 ? at : null };
+}
+/** What the player sees before saying yes. Taken from the career itself, not from what the file says about it. */
+function summary(w, account = null) {
+  const host = w.members.find(m => m.userId === w.hostId), club = w.clubs.find(c => c.id === host?.clubId);
+  return { career: w.name, coach: host?.localName || (account && !account.local ? account.name : '') || 'Treinador', others: w.members.filter(m => m !== host).map(m => m.localName || 'Treinador'), club: club?.name || null, div: club?.div || null, season: w.season, round: w.round, mode: w.mode || null };
+}
+/** A free name for the second copy of a career: "Jogo 2026 (cópia)", "Jogo 2026 (cópia 2)"... */
+function copyName(name, taken) {
+  const base = name.replace(/ \(cópia(?: \d+)?\)$/, '');
+  for (let k = 1; ; k++) { const end = k === 1 ? ' (cópia)' : ` (cópia ${k})`, n = base.slice(0, 55 - end.length).trimEnd() + end; if (!taken.has(n)) return n; }
+}
+module.exports = { FORMAT, VERSION, MAX_TEXT, HOST, MSG, write, read, summary, copyName };
+
+},
 "server/club.js": function (module, exports, require, __dirname, __filename) {
 'use strict';
 // RetroFoot '98 V13.2 · Finanças com consequências: estádio, bilhetes, patrocínios por objetivos, contratos e falência.
@@ -1035,7 +1224,9 @@ function makePlayer(e, side, slot, pl, num, ins) {
     cd: 0, tk: 0, run: 0, rx: 0, ry: 0, num, a: attrsOf(pl),
     // V17 off-ball state: smoothed target (gx, gy) and the tick it was last used (gt), zonal mark id (mk),
     // side a team-mate slid to open a passing lane (ls). Declared here so every player has the same shape.
-    gx: 0, gy: 0, gt: -9, mk: null, ls: 0
+    gx: 0, gy: 0, gt: -9, mk: null, ls: 0,
+    // V25: on the ground after a parry until this tick; a second ball won in front of goal is hit at once until this one
+    down: 0, snap: 0
   };
 }
 
@@ -1399,8 +1590,11 @@ function kickBall(e, p, tx, ty, kind, receiver, forTouch) {
   }
   const lofted = kind === 'cross' || kind === 'long' || kind === 'clear' || (kind === 'pass' && d > 30) || kind === 'throw-high';
   if (lofted) {
-    const T = clamp(dd / (kind === 'clear' ? 22 : 19), 0.7, 2.3);
-    b.vx = (ex - b.x) / T; b.vy = (ey - b.y) / T; b.vz = GRAV * T / 2 * (kind === 'cross' ? 0.95 : 1); b.z = 0.2; e._T = Math.round(T / DT);
+    let T = clamp(dd / (kind === 'clear' ? 22 : 19), 0.7, 2.3), vz = GRAV * T / 2;
+    // V25: a cross reaches its target at head height (it used to come down there: at head height it was still 4 m short,
+    // so half of them went past everybody who had run to the spot)
+    if (kind === 'cross') { T = Math.round(T / DT) * DT; vz = (CROSS_Z - 0.2) / T + GRAV * (T + DT) / 2; }
+    b.vx = (ex - b.x) / T; b.vy = (ey - b.y) / T; b.vz = vz; b.z = 0.2; e._T = Math.round(T / DT);
   } else {
     const arrive = (kind === 'through' ? 6 : 9) + dd * 0.2, a = ROLL;
     const v0 = clamp(Math.sqrt(arrive * arrive + 2 * a * dd), 8, 30);
@@ -1413,6 +1607,7 @@ function kickBall(e, p, tx, ty, kind, receiver, forTouch) {
     act(e, ak, p, 0, b.x, b.y, ex, ey, lofted ? apexOf(b.z, b.vz) : 0, hyp(b.vx, b.vy), 0, restartOf(e, p));
   }
   e.flight = { kind, from: e.players.indexOf(p), to: receiver ? e.players.indexOf(receiver) : -1, tx: ex, ty: ey, side: p.s, t: 0, lofted, T: lofted ? e._T : 0 };
+  if (kind === 'cross') e.flight.gk = keeperComes(e, p.s, ex, ey, e._T * DT);
   e.prevPass = e.lastPass; e.lastPass = { from: e.players.indexOf(p), side: p.s, tick: e.tick };
   if (['pass', 'through', 'cross', 'long', 'throw', 'throw-high'].includes(kind)) e.m.passes[sideKey(p.s)]++;
   p.cd = 4;
@@ -1420,6 +1615,10 @@ function kickBall(e, p, tx, ty, kind, receiver, forTouch) {
 
 // V24: for the first 4 s after winning the ball a side plays forward at once, while the other one is out of shape
 const BREAK_T = 40, CROSS_BLOCK = 1;
+// V25
+const CROSS_Z = 2,     // m: height at which a cross reaches its target
+      LOCK_T = 6,      // ticks in which the man who headed, punched or blocked the ball away cannot play it again himself
+      SNAP_T = 12, SNAP_CD = 2, SNAP_K = 1.5; // second ball in front of goal: for SNAP_T ticks he shoots more readily (SNAP_K), after SNAP_CD ticks at most
 function onBreak(e, s) { return e.poss === s && e.tick - (e.brkAt ?? -99) < BREAK_T; }
 function gainControl(e, p, how) {
   const b = e.ball, idx = e.players.indexOf(p), prevSide = b.last;
@@ -1435,6 +1634,8 @@ function gainControl(e, p, how) {
   e.poss = p.s; p.gotAt = e.tick;
   // V22: late on, the side chasing the game plays quicker and the side protecting a lead takes its time on the ball
   p.cd = Math.round((1 + Math.floor(rnd(e) * 3) + Math.round((1 - p.a.pas) * 3)) * (onBreak(e, p.s) ? 0.6 : 1) * (TEMPO[e.tac[p.s].tempo] || 1) * (1 - 0.18 * (e.gs ? e.gs[p.s] : 0)));
+  // V25: a second ball won in front of goal is hit before the defence is set again
+  if (!(f && f.side === p.s) && p.pos !== 'G' && fx(e, p.s, b.x) > 0.75 && Math.abs(b.y - CY) < 16) { p.snap = e.tick + SNAP_T; p.cd = Math.min(p.cd, SNAP_CD); }
   // header from a cross inside the box → immediate attempt
   if (how === 'header') { p.cd = 0; p.headerChance = true; }
 }
@@ -1464,7 +1665,7 @@ function decide(e, p) {
   const curF = fx(e, s, p.x);
   // V22: keeping the ball has a value of its own (a safe pass to a free man recycles the attack instead of forcing
   // it): more for a short-passing side, for the better eleven (it can afford patience) and for a side ahead late on
-  const patience = KEEP_V * (short ? 1.5 : direct ? 0.55 : 1) * Math.pow(strK(e, s), 4) * (1 - 0.6 * Math.min(0, gs)) * (t.tempo === 'Lento' ? 1.2 : 1);
+  const patience = KEEP_V * (short ? 1.5 : direct ? 0.55 : 1) * Math.pow(strK(e, s), 4) * (1 - 0.6 * Math.min(0, gs)) * (t.tempo === 'Lento' ? 1.2 : 1) * (curF < 0.6 ? PAT_OWN : 1);
 
   // shoot
   if (p.pos !== 'G') {
@@ -1475,8 +1676,8 @@ function decide(e, p) {
       const adj = xg * (0.8 + 0.6 * p.a.sho) * (1 - pres * 0.3) * Math.max(0.45, 1 - 0.09 * crowd);
       // V22: from long range a player would rather keep the move going, the more so with bodies in the way: the shot
       // from 25-30 m is the exception (a player told to shoot on sight still takes it on)
-      const dG = hyp(goalX(e, s) - b.x, CY - b.y), far = p.headerChance || p.ins?.shoot > 0 ? 1 : clamp(1 - (dG - LONG_D) / 16, 0.3, 1) * (dG > LONG_D ? Math.max(0.5, 1 - 0.2 * crowd) : 1);
-      opts.push({ k: 'shoot', ev: adj * far * (dG > 17 ? SHOOT_K : 1.2) * block * (1.3 + 0.35 * p.a.sho) * (xg > 0.06 ? shootBias : Math.pow(shootBias, 0.8)) + (p.headerChance ? 0.2 : 0) });
+      const dG = hyp(goalX(e, s) - b.x, CY - b.y), snap = (p.snap || 0) > e.tick, far = p.headerChance || snap || p.ins?.shoot > 0 ? 1 : clamp(1 - (dG - LONG_D) / 16, 0.3, 1) * (dG > LONG_D ? Math.max(0.5, 1 - 0.2 * crowd) : 1);
+      opts.push({ k: 'shoot', ev: adj * far * (snap ? SNAP_K : 1) * (dG > 17 ? SHOOT_K : 1.2) * block * (1.3 + 0.35 * p.a.sho) * (xg > 0.06 ? shootBias : Math.pow(shootBias, 0.8)) + (p.headerChance ? 0.2 : 0) });
     }
   }
   p.headerChance = false;
@@ -1614,13 +1815,34 @@ function execute(e, p, o) {
 function blockCross(e) {
   const f = e.flight, b = e.ball, q = e.players[f.bk], s = f.side, gx = goalX(e, s), x = b.x, y = b.y, z = b.z, u = rnd(e);
   if (q.off || x < 0.5 || x > W - 0.5 || y < 0.5 || y > H - 0.5) { f.bk = null; return; }
-  e.flight = null; b.last = q.s; b.lastP = e.players.indexOf(q); e.touch = 'site11';
+  e.flight = null; b.last = q.s; b.lastP = e.players.indexOf(q); e.touch = 'site11'; e.lock = e.tick + LOCK_T;
   dbg(e, 'cross_blocked');
   if (u < 0.55) { cornerOff(e, s, gx, y); actOut(e, 'block', q, 1, x, y, z, 'corner'); return; }
   const d = dirOf(e, s), out = y < CY ? -1 : 1;
   if (u < 0.75) { b.vx = -d * (1 + rnd(e) * 3); b.vy = out * (8 + rnd(e) * 3); } else { b.vx = -d * (2 + rnd(e) * 5); b.vy = -out * rnd(e) * 5; }
   b.vz = 1.5;
   act(e, 'block', q, 1, x, y, x + b.vx * 0.6, y + b.vy * 0.6, z, hyp(b.vx, b.vy), 'loose');
+}
+// V25
+const DUEL_R = 2.2,                      // m: who is near enough to jump for a cross
+      HDR_CORNER = 0.56, HDR_V = 10.5,   // defensive headers behind for a corner; speed of the others (m/s, +0-8)
+      CLAIM_R = 2.2, CLAIM_P = 0.45, CLAIM_K = 0.4, CLAIM_CROWD = 0.4, // the keeper comes for a cross: reach, chance, his skill, with attackers there
+      PUNCH_P = 0.45;                    // ...and punches instead of catching with attackers around him
+/** V25: the keeper decides as the cross is struck: he comes for one dropping near his six-yard box that he can reach,
+ *  seldom when attackers are waiting there. */
+function keeperComes(e, s, tx, ty, T) {
+  const gx = goalX(e, s), gk = e.players.find(p => p.s !== s && p.pos === 'G' && !p.off);
+  if (!gk || Math.abs(tx - gx) > 8 || Math.abs(ty - CY) > 10 || hyp(gk.x - tx, gk.y - ty) - 1 > maxSpeed(gk) * (T - 0.5)) return -1;
+  const crowd = e.players.some(p => p.s === s && !p.off && hyp(p.x - tx, p.y - ty) < 4);
+  return rnd(e) < (CLAIM_P + CLAIM_K * gk.a.kee) * (crowd ? CLAIM_CROWD : 1) ? e.players.indexOf(gk) : -1;
+}
+/** V25: with attackers around him the keeper punches: the ball drops around the edge of the box, away from the middle. */
+function punch(e, gk, lx, ly) {
+  const b = e.ball, d = dirOf(e, gk.s), bz = b.z, side = ly < CY - 1 ? -1 : ly > CY + 1 ? 1 : rnd(e) < 0.5 ? -1 : 1;
+  gk.x = lx - d * 0.3; gk.y = ly; e.flight = null;
+  b.vx = d * (7 + rnd(e) * 4); b.vy = side * rnd(e) * 6; b.vz = 4.5; b.z = Math.max(bz, 1.8);
+  b.last = gk.s; b.lastP = e.players.indexOf(gk); e.touch = 'site13'; gk.down = e.tick + LOCK_T; dbg(e, 'cross_punch');
+  act(e, 'save', gk, 1, lx, ly, lx + b.vx * 1.2, ly + b.vy * 1.2, bz, hyp(b.vx, b.vy), 'parry.centre.high');
 }
 function aerialDuel(e) {
   const f = e.flight, b = e.ball, s = f.side;
@@ -1631,10 +1853,12 @@ function aerialDuel(e) {
   const near = (side, r) => e.players.filter(p => p.s === side && !p.off && !p.inj && hyp(p.x - lx, p.y - ly) < r);
   const gk = e.players.find(p => p.s !== s && p.pos === 'G' && !p.off);
   // keeper comes for crosses dropping in the six-yard area
-  if (gk && Math.abs(lx - gx) < 7.5 && Math.abs(ly - CY) < 10 && hyp(gk.x - lx, gk.y - ly) < 6.5 && rnd(e) < 0.45 + 0.4 * gk.a.kee) {
+  // V25: only when he set off for it as the ball was struck (keeperComes) and got there: he is no longer put on a ball metres away
+  if (gk && f.gk === e.players.indexOf(gk) && hyp(gk.x - lx, gk.y - ly) < CLAIM_R) {
+    if (near(s, 2.5).length && rnd(e) < PUNCH_P) { punch(e, gk, lx, ly); return; }
     gk.x = lx; gk.y = ly; dbg(e, 'cross_gk'); act(e, 'save', gk, 1, lx, ly, lx, ly, b.z, 0, 'claim.centre.high'); gainControl(e, gk); keeperHold(e, gk, 0); return;
   }
-  const atk = near(s, 3), def = near(other(s), 3).filter(p => p.pos !== 'G');
+  const atk = near(s, DUEL_R), def = near(other(s), DUEL_R).filter(p => p.pos !== 'G');
   if (!atk.length && !def.length) { f.kind = 'cross-loose'; return; } // nobody there: drops loose
   const A = atk.reduce((m, p) => Math.max(m, 0.5 * p.a.sk + 0.3 * p.a.spd + 0.2 + (p.pos === 'A' ? 0.08 : 0)), 0);
   const D = def.reduce((m, p) => m + 0.6 * p.a.def + 0.25 + (p.pos === 'D' ? 0.08 : 0), 0) * AIR_D; // V22: defenders win most crosses
@@ -1643,33 +1867,41 @@ function aerialDuel(e) {
     const p = atk.sort((a, c) => hyp(a.x - lx, a.y - ly) - hyp(c.x - lx, c.y - ly))[0];
     dbg(e, 'cross_att');
     p.x = lx - dirOf(e, s) * 0.3; p.y = ly;
-    if (rnd(e) < 0.72) { gainControl(e, p, 'header'); p.wasHeader = true; shoot(e, p, false); }
+    if (rnd(e) < 0.66) { gainControl(e, p, 'header'); p.wasHeader = true; shoot(e, p, false); }
     else { // knock down / nod across
-      e.flight = null; b.vz = 0; b.z = 1; const ang = rnd(e) * Math.PI * 2; b.vx = Math.cos(ang) * 4; b.vy = Math.sin(ang) * 4; b.last = s; b.lastP = e.players.indexOf(p); e.touch = 'site3';
-      act(e, 'header', p, 1, lx, ly, lx + b.vx * 0.45, ly + b.vy * 0.45, 1, 4, 'knock');
+      e.flight = null; b.vz = 0; b.z = clamp(b.z, 1, 2.2); const ang = rnd(e) * Math.PI * 2; b.vx = Math.cos(ang) * 4; b.vy = Math.sin(ang) * 4; b.last = s; b.lastP = e.players.indexOf(p); e.touch = 'site3'; e.lock = e.tick + LOCK_T;
+      act(e, 'header', p, 1, lx, ly, lx + b.vx * 0.45, ly + b.vy * 0.45, b.z, 4, 'knock');
     }
     return;
   }
   const d0 = def.length ? def.sort((a, c) => hyp(a.x - lx, a.y - ly) - hyp(c.x - lx, c.y - ly))[0] : null;
   dbg(e, 'cross_def');
   if (!d0) { f.kind = 'cross-loose'; return; }
-  e.flight = null; b.last = d0.s; b.lastP = e.players.indexOf(d0); e.touch = 'site4';
-  if (rnd(e) < 0.52) { b.x = d0.x; b.y = d0.y; cornerOff(e, s, gx, d0.y); actOut(e, 'header', d0, 1, lx, ly, 1.9, 'corner'); return; }
-  const d = dirOf(e, d0.s); b.vx = d * (9 + rnd(e) * 9); b.vy = (rnd(e) - 0.5) * 16; b.vz = 5; b.z = 1.8;
+  e.flight = null; b.last = d0.s; b.lastP = e.players.indexOf(d0); e.touch = 'site4'; e.lock = e.tick + LOCK_T;
+  if (rnd(e) < HDR_CORNER) { cornerOff(e, s, gx, ly); actOut(e, 'header', d0, 1, lx, ly, 1.9, 'corner'); return; }
+  const d = dirOf(e, d0.s); b.vx = d * (HDR_V + rnd(e) * 8); b.vy = (rnd(e) - 0.5) * 14; b.vz = 5; b.z = 1.8;
   act(e, 'header', d0, 1, lx, ly, lx + b.vx * 1.2, ly + b.vy * 1.2, apexOf(1.8, 5), hyp(b.vx, b.vy), 'clear');
 }
 
 // ---------------------------------------------------------------- shooting
 // V22: finishing retuned to real conversion by distance (about 1 shot in 9, long shots seldom go in); the goals now
 // come from more shots, more of them inside the box, and many more are blocked on the way
-const GOAL_K = 1.55,
+const GOAL_K = 1.29,
       HOME_K = [1.12, 0.92], STR_EXP = 0.45;
-const LONG_D = 20,     // m: beyond this a shot is a long shot (taken less and less often)
+const LONG_D = 20.5,     // m: beyond this a shot is a long shot (taken less and less often)
       KEEP_V = 0.0012, // value of a safe pass to a free man (possession), in threat units
       CROSS_K = 2.0,   // readiness to cross from wide
-      AIR_D = 1.0,    // weight of the defenders in an aerial duel
-      SHOOT_K = 1.45,  // readiness to try from outside the box (17 m and more) although it seldom goes in
-      BLOCK_K = 4.2;   // readiness of defenders to throw themselves in front of a shot
+      AIR_D = 1.15,   // weight of the defenders in an aerial duel
+      SHOOT_K = 1.55,  // readiness to try from outside the box (17 m and more) although it seldom goes in
+      BLOCK_K = 4;   // readiness of defenders to throw themselves in front of a shot
+// V25
+const STR_FIN = 0.7,                    // weight of the gap in strength in the finishing: with more shots the better side already gains more
+      HEAD_XG = 0.55, HEAD_BLK = 0.4,   // a header against a shot from the same place: chance of a goal, of being blocked
+      ON_BASE = 0.2,                    // base chance of a shot being on target
+      PAT_OWN = 0.7,                    // value of keeping the ball before the last 40% of the pitch (they get forward sooner)
+      GK_LONG = 0.7,                    // goal kicks hit long
+      GK_WAIT = 12, GK_LOOK = 10, KO_WAIT = 56, // ticks: pause before a goal kick, the keeper's look up, the kick-off after a goal
+      FOLLOW_T = 25, FOLLOW_N = 2;      // ticks and men that follow a shot in for the rebound
 function homeK(e, s) { return e.neutral ? 1 : HOME_K[s]; }
 function strK(e, s) { const a = e.str?.[s] || 20, b = e.str?.[other(s)] || 20; return clamp(Math.pow(a / b, STR_EXP), 0.55, 1.8); }
 function shoot(e, p, penalty, freeKick) {
@@ -1679,13 +1911,13 @@ function shoot(e, p, penalty, freeKick) {
   const header = !!p.wasHeader; p.wasHeader = false;
   const volley = !header && !penalty && b.z > 0.5;
   const crowd = penalty || freeKick ? 0 : laneCrowd(e, s, b.x, b.y);
-  let xg = penalty ? 0.76 : baseXG(e, s, b.x, b.y) * (header ? 0.55 : 1) * (freeKick ? 0.5 : 1) * (1 - pres * 0.3) * Math.max(0.45, 1 - 0.09 * crowd);
+  let xg = penalty ? 0.76 : baseXG(e, s, b.x, b.y) * (header ? HEAD_XG : 1) * (freeKick ? 0.5 : 1) * (1 - pres * 0.3) * Math.max(0.45, 1 - 0.09 * crowd);
   const raw = xg;
   // mentality: attacking sides commit more bodies forward (better chances, more exposed at the back)
   const MA = { Atacar: 1.2, Normal: 1, Defender: 0.86 }, MD = { Atacar: 1.12, Normal: 1, Defender: 0.74 };
   let adj = xg * (1.1 + 0.65 * p.a.sho) * (0.82 + 0.18 * p.en) * (keeper ? 1.4 - 0.44 * keeper.a.kee : 1.6) * (MA[e.tac[s].m] || 1) * (MD[e.tac[other(s)].m] || 1) * ((e.spirit?.[s] || 1) / (e.spirit?.[other(s)] || 1)) * (e.tac[s].width === 'Estreito' ? 0.93 : 1);
   // V15: finishing tuned to real goal rates, plus home ground and the gap in quality between the two elevens
-  adj *= GOAL_K * homeK(e, s) * strK(e, s);
+  adj *= GOAL_K * homeK(e, s) * Math.pow(strK(e, s), STR_FIN);
   // V22: tired legs leave space (the defending side's average energy), and so does a side that has thrown men forward
   // to chase the game; a side sitting on its lead gives less away
   if (!penalty) { const gd = e.gs ? e.gs[other(s)] : 0; adj *= (1 + 0.8 * (1 - (e.fat ? e.fat[other(s)] : 1))) * (1 + (gd > 0 ? 0.12 : 0.07) * gd) * (1 + 0.06 * (e.gs ? e.gs[s] : 0)); }
@@ -1703,10 +1935,10 @@ function shoot(e, p, penalty, freeKick) {
       if (u < 0.02 || u > 0.93) continue;
       const dl = hyp(o.x - (b.x + dx * u), o.y - (b.y + dy * u));
       const reach = 2.3 + (u < 0.3 ? 0.4 : 0);
-      if (dl < reach && rnd(e) < (0.15 + 0.2 * o.a.def) * (u < 0.5 ? 1.2 : 0.8) * BLOCK_K + (e.tac[o.s].m === 'Defender' ? 0.08 : 0)) { blocked = o; break; }
+      if (dl < reach && rnd(e) < (0.15 + 0.2 * o.a.def) * (u < 0.5 ? 1.2 : 0.8) * BLOCK_K * (header ? HEAD_BLK : 1) + (e.tac[o.s].m === 'Defender' ? 0.08 : 0)) { blocked = o; break; }
     }
   }
-  const pOn = clamp(adj + 0.13 + 0.22 * p.a.sho - 0.12 * pres, adj + 0.06, 0.9); // V22: about 1 shot in 3 on target
+  const pOn = clamp(adj + ON_BASE + 0.22 * p.a.sho - 0.12 * pres, adj + 0.06, 0.9); // V22: about 1 shot in 3 on target
   const r = rnd(e);
   let outcome = blocked ? 'blocked' : r < adj ? 'goal' : r < pOn ? 'saved' : 'off';
   if (outcome === 'saved' && !keeper) outcome = 'goal'; // keeper sent off: nobody in goal
@@ -1744,16 +1976,21 @@ function shoot(e, p, penalty, freeKick) {
   const tx = outcome === 'blocked' ? blocked.x : gx + (gx > W / 2 ? 1.5 : -1.5);
   // carry the line point on to the aim point behind the line (straight path from the ball)
   if (yl !== null) { const k = Math.abs(gx - b.x) > 0.3 ? (tx - b.x) / (gx - b.x) : 1; ty = b.y + (yl - b.y) * k; }
-  let v = penalty ? 24 : 21 + 9 * p.a.sho;
+  let v = penalty ? 24 : header ? 16 + 6 * p.a.sho : 21 + 9 * p.a.sho; // V25: a header is slower than a shot
   const d = hyp(tx - b.x, ty - b.y) || 1;
   // height tz is reached at the goal line (for goal / off), at the aim point otherwise
   const dz = yl !== null ? Math.max(0.5, Math.min(d, d * Math.abs(gx - b.x) / (Math.abs(tx - b.x) || 1))) : d;
   // V23: lifted from right in front of goal the ball went up like a rocket (70 m high) to clear the bar: there it is a slower, steep shot
   if (tz > 0) v = Math.min(v, dz * 13 / tz);
-  b.vx = (tx - b.x) / d * v; b.vy = (ty - b.y) / d * v; b.z = 0.15;
+  b.vx = (tx - b.x) / d * v; b.vy = (ty - b.y) / d * v; b.z = header ? clamp(b.z, 1.5, 2.3) : 0.15;
   b.vz = tz > 0 ? (tz + GRAV * (dz / v) * (dz / v) / 2) / (dz / v) : 0.6;
+  // V25: a header leaves from the head (it started on the grass), up or down to the same point on the line
+  if (header) { const t = Math.max(0.15, dz / v); b.vz = Math.max(-6, (Math.max(tz, 0.2) - b.z + GRAV * t * (t + DT) / 2) / t); }
   b.own = -1; b.last = s; b.lastP = e.players.indexOf(p); e.touch = 'site5';
   e.flight = null;
+  { const lim = Math.max(offsideLine(e, s), fx(e, s, b.x)) + 0.002, c = [];
+    if (FOLLOW_N && !penalty) e.players.forEach((q, i) => { const f = fx(e, s, q.x); if (q.s === s && q !== p && !q.off && !q.inj && q.pos !== 'G' && q.pos !== 'D' && f > 0.72 && f <= lim && Math.abs(q.y - CY) < 22) c.push({ i, d: hyp(gx - q.x, CY - q.y) }); });
+    e.reb = { t: e.tick, p: c.sort((a, z) => a.d - z.d).slice(0, FOLLOW_N).map(o => o.i) }; }
   // distance along the path at which the outcome happens (block point, save point or goal line)
   const ux = (tx - b.x) / d, uy = (ty - b.y) / d;
   // never further than the aim point: a shot from on the goal line has ux≈0 and would otherwise wait forever
@@ -1765,6 +2002,8 @@ function shoot(e, p, penalty, freeKick) {
   p.cd = 6;
 }
 
+// V25: ticks a keeper is on the ground after a parry; share of saves held (plus his skill), parries and blocks that go behind
+const GK_DOWN = 9, HOLD_P = 0.4, PARRY_C = 0.7, BLOCK_C = 0.52;
 function resolveShot(e) {
   const sh = e.shot, b = e.ball, p = e.players[sh.shooter], s = sh.side, side = sideKey(s), gk = e.players[sh.keeper];
   const gx = goalX(e, s);
@@ -1781,15 +2020,15 @@ function resolveShot(e) {
     event(e, 'shot', sh.wall ? `Livre de ${p.nm} bate na barreira.` : `Remate de ${p.nm} bloqueado por ${bl.nm}.`, s, p, false, 'block');
     e.shot = null;
     const bx = b.x, by = b.y, bz = b.z;
-    if (rnd(e) < (sh.wall ? 0.25 : 0.58)) { cornerOff(e, s, gx, b.y); actOut(e, 'block', bl, fr, bx, by, bz, 'corner'); return true; }
+    if (rnd(e) < (sh.wall ? 0.25 : BLOCK_C)) { cornerOff(e, s, gx, b.y); actOut(e, 'block', bl, fr, bx, by, bz, 'corner'); return true; }
     const away = gx > W / 2 ? Math.PI : 0, ang = away + (rnd(e) - 0.5) * 2.6;
-    b.vx = Math.cos(ang) * 7; b.vy = Math.sin(ang) * 7; b.vz = 2; b.last = bl.s; b.lastP = sh.blocker; e.touch = 'site6';
+    b.vx = Math.cos(ang) * 7; b.vy = Math.sin(ang) * 7; b.vz = 2; b.last = bl.s; b.lastP = sh.blocker; e.touch = 'site6'; e.lock = e.tick + LOCK_T;
     act(e, 'block', bl, fr, bx, by, bx + b.vx * 0.6, by + b.vy * 0.6, apexOf(bz, 2), 7, 'loose');
     return true;
   }
   if (sh.outcome === 'saved' && (!gk || gk.off)) sh.outcome = 'goal';
   if (sh.outcome === 'saved') {
-    const hold = rnd(e) < 0.4 + 0.42 * gk.a.kee;
+    const hold = rnd(e) < HOLD_P + 0.42 * gk.a.kee;
     e.shot = null;
     if (sh.penalty) event(e, 'penalty-miss', `Penálti defendido por ${gk.nm}! ${p.nm} não marca.`, s, p, false, 'save');
     else event(e, 'shot', `Defesa de ${gk.nm} a remate de ${p.nm}.`, s, p, false, 'save');
@@ -1799,9 +2038,9 @@ function resolveShot(e) {
     gk.x = clamp(b.x, 0.3, W - 0.3); gk.y = b.y;
     if (hold) { act(e, 'save', gk, fr, bx, by, gk.x, gk.y, bz, 0, 'catch.' + how); b.last = gk.s; gainControl(e, gk); keeperHold(e, gk, Math.abs(lat) >= 0.9 || bz < 0.5 ? 20 : 0); e.lastPass = null; return true; }
     // parry: corner or loose ball
-    b.last = gk.s; b.lastP = sh.keeper; e.touch = 'site7';
-    if (rnd(e) < 0.6) { cornerOff(e, s, gx, b.y); actOut(e, 'save', gk, fr, bx, by, bz, 'parry.' + how); }
-    else { const d = dirOf(e, s); b.vx = -d * (4 + rnd(e) * 5); b.vy = (rnd(e) - 0.5) * 14; b.vz = 1.5; b.x = gx - d * 1.2; act(e, 'save', gk, fr, bx, by, b.x + b.vx * 0.6, b.y + b.vy * 0.6, bz, hyp(b.vx, b.vy), 'parry.' + how); }
+    b.last = gk.s; b.lastP = sh.keeper; e.touch = 'site7'; gk.down = e.tick + GK_DOWN;
+    if (rnd(e) < PARRY_C) { cornerOff(e, s, gx, b.y); actOut(e, 'save', gk, fr, bx, by, bz, 'parry.' + how); }
+    else { const d = dirOf(e, s); b.vx = -d * (4 + rnd(e) * 5); b.vy = (rnd(e) - 0.5) * 14; b.vz = 1.5; b.x = clamp(b.x, 1.2, W - 1.2); act(e, 'save', gk, fr, bx, by, b.x + b.vx * 0.6, b.y + b.vy * 0.6, bz, hyp(b.vx, b.vy), 'parry.' + how); }
     return true;
   }
   // goal / off target: the ball has reached the goal line
@@ -1828,7 +2067,7 @@ function scoreGoal(e, s, scorer, penalty, header, ownGoal) {
   startGhost(e);
   e.ball.vx *= 0.15; e.ball.vy *= 0.15; e.ball.vz = 0; e.ball.z = Math.min(e.ball.z, 1);
   e.celebrate = 25; refOf(e); e.stop[e.half - 1] += 45;
-  e.restart = { type: 'kickoff', side: other(s), x: W / 2, y: CY, taker: -1, wait: 60 };   // V23: time to celebrate and to walk back
+  e.restart = { type: 'kickoff', side: other(s), x: W / 2, y: CY, taker: -1, wait: KO_WAIT };   // V23: time to celebrate and to walk back
   e.lastPass = null;
 }
 
@@ -1913,7 +2152,7 @@ function setRestart(e, type, side, x, y, info) {
   if (type === 'penalty') { rx = goalX(e, side) - dirOf(e, side) * 11; ry = CY; }
   if (type === 'kickoff') { rx = W / 2; ry = CY; }
   b.x = rx; b.y = ry;
-  const wait = { throw: 9, goalkick: 14, corner: 16, freekick: 12, penalty: 22, kickoff: 18 }[type] || 10;
+  const wait = { throw: 9, goalkick: GK_WAIT, corner: 16, freekick: 12, penalty: 22, kickoff: 18 }[type] || 10;
   e.restart = { type, side, x: rx, y: ry, taker: -1, wait };
   // V22: a side protecting a lead late in the game is in no hurry to restart
   if (type !== 'corner' && type !== 'penalty' && e.gs && e.gs[side] < 0) e.restart.wait += Math.round(-e.gs[side] * 14);
@@ -2112,7 +2351,7 @@ function takeRestart(e, p) {
   }
   if (r.type === 'goalkick') {
     const t = e.tac[p.s];
-    const longProb = t.m === 'Defender' ? 0.75 : t.m === 'Atacar' ? 0.35 : 0.5;
+    const longProb = t.m === 'Defender' ? 0.75 : t.m === 'Atacar' ? 0.35 : GK_LONG;
     if (rnd(e) < longProb) {
       const fw = teamPlayers(e, p.s).filter(q => q.pos === 'A' || q.pos === 'M');
       const q = fw[Math.floor(rnd(e) * fw.length)];
@@ -2164,7 +2403,7 @@ function tackle(e, d, c) {
     else { b.own = -1; const ang = rnd(e) * Math.PI * 2; b.vx = Math.cos(ang) * 4 + d.vx; b.vy = Math.sin(ang) * 4 + d.vy; b.last = d.s; b.lastP = e.players.indexOf(d); e.touch = 'site8'; e.flight = null; act(e, 'tackle', d, 0, bx, by, bx + b.vx * 0.6, by + b.vy * 0.6, 0, hyp(b.vx, b.vy), 'won.loose'); }
     return;
   }
-  if (r < pSucc + (foulBase + 0.05) * (inOwnBox(e, d) ? 0.6 : 1)) { // V22: 0.6 (was 0.55): booked players foul less, penalties stay near 0.3 a match
+  if (r < pSucc + (foulBase + 0.05) * (inOwnBox(e, d) ? 0.36 : 1)) { // V25: 0.36 (was 0.6): more balls are fought for in the box; penalties stay near 0.3 a match
     const b = e.ball;
     if (advantage(e, d, c)) { c.tk = 8; act(e, 'tackle', d, 0, b.x, b.y, b.x, b.y, 0, 0, 'lost'); act(e, 'dribble', c, 0, b.x, b.y, b.x + c.vx * 0.6, b.y + c.vy * 0.6, 0, hyp(c.vx, c.vy), 'beat'); }
     else { act(e, 'tackle', d, 0, b.x, b.y, c.x, c.y, 0, 0, 'foul'); foul(e, d, c); }
@@ -2267,7 +2506,7 @@ function tick(e, m) {
       // is played (the 3D shows him at the flag / on the line instead of the ball already being in the box)
       const there = hyp(taker.x - sx, taker.y - sy) < 1.2;
       r.held = there ? (r.held || 0) + 1 : 0;
-      const HOLD = { throw: 22, corner: 20, freekick: r.wall ? 24 : 16, goalkick: 12 }[r.type] || 0;
+      const HOLD = { throw: 22, corner: 20, freekick: r.wall ? 24 : 16, goalkick: GK_LOOK }[r.type] || 0;
       // V21: the kick waits for the wall (up to ~6 s more), then for a still moment with everybody in place
       let ready = !r.wall || r.wait < -60 || (wallSet(e, r) ? (r.set = (r.set || 0) + 1) : (r.set = 0)) >= 10;
       // ...and for the opponents to be 9.15 m away (the referee does not wait for ever: ~4 s)
@@ -2305,7 +2544,7 @@ function tick(e, m) {
     for (const s of [0, 1]) {
       let best = -1, bt = 1e9;
       e.players.forEach((p, i) => {
-        if (p.s !== s || p.off) return;
+        if (p.s !== s || p.off || p.down > e.tick) return;
         if (p.pos === 'G' && !(Math.abs(px - ownGoalX(e, s)) < BOX_D && Math.abs(py - CY) < BOX_HALF)) return;
         const v = maxSpeed(p); let k = 0;
         while (k < path.length - 1 && (path[k].z > 2.2 || hyp(p.x - path[k].x, p.y - path[k].y) - 1 > v * path[k].t)) k++;
@@ -2322,12 +2561,14 @@ function tick(e, m) {
     let bt = 1e9;
     e.players.forEach((p, i) => {
       if (p.s !== ds || p.off) return;
-      if (p.pos === 'G' && !(Math.abs(f.tx - ownGoalX(e, ds)) < 7 && Math.abs(f.ty - CY) < 10)) return;
+      if (p.pos === 'G' && (f.kind === 'cross' || !(Math.abs(f.tx - ownGoalX(e, ds)) < 7 && Math.abs(f.ty - CY) < 10))) return;
       const tt = hyp(p.x - f.tx, p.y - f.ty) / maxSpeed(p);
       if (tt < bt) { bt = tt; interceptor = i; }
     });
     if (bt > 1.4) interceptor = -1;
   }
+  // V25: the forwards and the runners who were onside follow the shot in, and stay there for the rebound
+  const follow = e.reb && !e.restart && e.tick - e.reb.t < FOLLOW_T && (e.shot || !carrier) ? e.reb : null;
   // pressers against the carrier
   const pressers = new Set();
   if (carrier && !e.restart) {
@@ -2337,12 +2578,11 @@ function tick(e, m) {
     let n = t.i === 'Alta' ? (cf > 0.45 ? 3 : 2) : t.i === 'Baixa' ? (cf < 0.4 ? 2 : 1) : (cf < 0.45 ? 2 : 1);
     if (e.gs[ds] > 0.5 && n < 3) n++; // V22: chasing the game late, or a man up: one more man closes the ball down
     if (carrier.pos === 'G' && inOwnBox(e, carrier)) n = 0; // a keeper holding the ball is not challenged
-    const cand = e.players.map((p, i) => ({ p, i })).filter(o => o.p.s === ds && !o.p.off && o.p.pos !== 'G')
-      .sort((a, c) => hyp(a.p.x - carrier.x, a.p.y - carrier.y) - hyp(c.p.x - carrier.x, c.p.y - carrier.y));
+    const cand = [];
     // V17: hysteresis: a player already pressing keeps the job unless a team-mate is clearly (2 m)
     // closer, so the pressing player does not flip between two team-mates every tick (jitter).
-    const dC = o => hyp(o.p.x - carrier.x, o.p.y - carrier.y) - (e.pressPrev?.[ds]?.includes(o.i) ? 2 : 0);
-    cand.sort((a, c) => dC(a) - dC(c));
+    e.players.forEach((p, i) => { if (p.s === ds && !p.off && p.pos !== 'G') cand.push({ i, d: hyp(p.x - carrier.x, p.y - carrier.y) - (e.pressPrev?.[ds]?.includes(i) ? 2 : 0) }); });
+    cand.sort((a, c) => a.d - c.d);
     cand.slice(0, n).forEach(o => pressers.add(o.i));
     (e.pressPrev || (e.pressPrev = [[], []]))[ds] = cand.slice(0, n).map(o => o.i);
   }
@@ -2423,14 +2663,17 @@ function tick(e, m) {
       const sh = e.shot;
       if (sh.outcome === 'saved') moveTo(e, p, p.x, p.y, 1.6);
       else moveTo(e, p, p.x, clamp(p.y + (sh.ty > p.y ? 1.4 : -1.4), CY - GOAL_HALF - 0.5, CY + GOAL_HALF + 0.5), 1.6);
-    } else if (e.flight && e.flight.to === i) {
+    } else if (e.flight && (e.flight.to === i || e.flight.gk === i)) {
       moveTo(e, p, e.flight.tx, e.flight.ty, 1);
     } else if (interceptor === i) {
       moveTo(e, p, e.flight.tx, e.flight.ty, 1);
     } else if (chaser[p.s] === i) {
       moveTo(e, p, chase[p.s].x, chase[p.s].y, 1);
+    } else if (follow && follow.p.includes(i)) {
+      const n = follow.p.indexOf(i), gx = goalX(e, p.s), d = dirOf(e, p.s);
+      moveTo(e, p, gx - d * (6 + n * 3), CY + clamp((p.y - CY) * 0.7, -7, 7), 0.95);
     } else if (p.pos === 'G') {
-      keeperMove(e, p, 0.7);
+      if (p.down > e.tick) p.vx = p.vy = 0; else keeperMove(e, p, 0.7);
     } else if (pressers.has(i) && carrier) {
       const gx = ownGoalX(e, p.s), dx = gx - carrier.x, dy = CY - carrier.y, d = hyp(dx, dy) || 1;
       moveTo(e, p, carrier.x + dx / d * 0.7, carrier.y + dy / d * 0.7, 1);
@@ -2587,8 +2830,8 @@ function tick(e, m) {
   for (let i = 0; i < e.players.length; i++) {
     const p = e.players[i]; if (p.off) continue;
     for (let j = i + 1; j < e.players.length; j++) {
-      const q = e.players[j]; if (q.off) continue;
-      const dx = q.x - p.x, dy = q.y - p.y, d = hyp(dx, dy);
+      const q = e.players[j], dx = q.x - p.x; if (dx >= 0.9 || dx <= -0.9 || q.off) continue; // V25: most pairs are far apart
+      const dy = q.y - p.y, d = hyp(dx, dy);
       if (d >= 0.9) continue;
       if (wl && d >= 0.6 && wl.some(w => w.i === i) && wl.some(w => w.i === j)) continue;
       const nx = d > 0.001 ? dx / d : 1, ny = d > 0.001 ? dy / d : 0, push = (0.9 - d) / 2;
@@ -2629,7 +2872,7 @@ function tick(e, m) {
     }
     if (e.flight) e.flight.t++;
     if (e.flight && e.flight.bk != null && (e.flight.t + 0.5) * DT >= e.flight.bd) blockCross(e);
-    else if (e.flight && e.flight.kind === 'cross' && e.flight.t >= e.flight.T - 2) aerialDuel(e);
+    else if (e.flight && e.flight.kind === 'cross' && e.flight.t >= e.flight.T) aerialDuel(e);
     if (e.shot) resolveShot(e);
     // V17: the aerial duel may already have put the ball out (corner): then nobody plays it. V23: or given it to somebody (the
     // keeper claiming a cross): it was won again in the same tick, which wiped his hold, and the ball left his hands at once
@@ -2641,7 +2884,7 @@ function tick(e, m) {
       // V17: the same for a ball over a touchline — it is dead and nobody should be blamed for the restart
       const overLine = b.x < 0 || b.x > W || b.y < 0 || b.y > H;
       e.players.forEach((p, i) => {
-        if (overLine || p.off || (e.flight && e.flight.from === i && e.flight.t < 4)) return;
+        if (overLine || p.off || p.down > e.tick || (i === b.lastP && e.lock > e.tick) || (e.flight && e.flight.from === i && e.flight.t < 4)) return;
         const d = hyp(p.x - b.x, p.y - b.y), reach = p.pos === 'G' && inOwnBox(e, p) ? 1.6 : 1.05;
         const headH = b.z > 1.0 && b.z < 2.6;
         if (d > reach || b.z > (p.pos === 'G' && inOwnBox(e, p) ? 2.7 : 2.6)) return;
@@ -2663,7 +2906,7 @@ function tick(e, m) {
         const opp = !!(f && f.side !== p.s);
         if (defHeader && inOwnBox(e, p) && rnd(e) < 0.42) { b.x = p.x; b.y = p.y; cornerOff(e, other(p.s), ownGoalX(e, p.s), p.y); actOut(e, 'header', p, fr, cx, cy, cz, 'corner'); }
         else if (defHeader) { // defensive header / clearance
-          const d = dirOf(e, p.s); b.vx = d * (8 + rnd(e) * 8); b.vy = (rnd(e) - 0.5) * 12; b.vz = 4; b.last = p.s; b.lastP = best; e.touch = 'site9'; e.flight = null;
+          const d = dirOf(e, p.s); b.vx = d * (8 + rnd(e) * 8); b.vy = (rnd(e) - 0.5) * 12; b.vz = 4; b.last = p.s; b.lastP = best; e.touch = 'site9'; e.lock = e.tick + LOCK_T; e.flight = null;
           act(e, 'header', p, fr, cx, cy, cx + b.vx * 0.9, cy + b.vy * 0.9, apexOf(cz, 4), hyp(b.vx, b.vy), 'clear');
         } else if (opp && p.pos !== 'G' && fx(e, p.s, p.x) < 0.13 && pressureOn(e, p) > 0.3 && rnd(e) < 0.2) { b.last = p.s; b.lastP = best; cornerOff(e, other(p.s), ownGoalX(e, p.s), p.y); actOut(e, 'block', p, fr, cx, cy, cz, 'corner');   // V24: hurried in front of goal, he puts it behind
         } else if (header) { gainControl(e, p, 'header'); p.wasHeader = true; e._actF = fr; shoot(e, p, false); e._actF = undefined; }
@@ -3240,6 +3483,7 @@ const features = require('./features');
 const tactics = require('./tactics');
 const market = require('./market');
 const round = require('./round');
+const backup = require('./backup');   // V25: a career saved to a file and loaded back
 const { youth, club, social, honours, transfers } = round;
 const VERSION = require('../package.json').version;
 
@@ -3353,21 +3597,25 @@ function createSession(user, res, req) {
 // and keys that could reach an object's prototype (__proto__, constructor, prototype) are dropped at any depth.
 const MAX_BODY = 65536;
 const BAD_KEYS = new Set(['__proto__', 'constructor', 'prototype']);
-function readJSON(req) {
+/** The body of a request as text, `max` bytes at most (413 before reading when Content-Length says so). */
+function readText(req, max) {
   return new Promise((resolve, reject) => {
     const tooBig = () => Object.assign(new Error('Pedido demasiado grande.'), { code: 413 });
-    if (Number(req.headers['content-length'] || 0) > MAX_BODY) { reject(tooBig()); return; }
+    if (Number(req.headers['content-length'] || 0) > max) { reject(tooBig()); return; }
     const chunks = []; let size = 0, done = false;
-    req.on('data', x => { if (done) return; size += x.length; if (size > MAX_BODY) { done = true; reject(tooBig()); return; } chunks.push(x); });
+    req.on('data', x => { if (done) return; size += x.length; if (size > max) { done = true; reject(tooBig()); return; } chunks.push(x); });
     req.on('end', () => {
       if (done) return; done = true;
-      const text = chunks.every(c => typeof c === 'string') ? chunks.join('') : Buffer.concat(chunks.map(c => typeof c === 'string' ? Buffer.from(c) : c)).toString('utf8');
-      let v; try { v = JSON.parse(text || '{}', (k, val) => BAD_KEYS.has(k) ? undefined : val); } catch { return reject(Object.assign(new Error('JSON inválido.'), { code: 400 })); }
-      if (!v || typeof v !== 'object' || Array.isArray(v)) return reject(Object.assign(new Error('Pedido inválido.'), { code: 400 }));
-      resolve(v);
+      resolve(chunks.every(c => typeof c === 'string') ? chunks.join('') : Buffer.concat(chunks.map(c => typeof c === 'string' ? Buffer.from(c) : c)).toString('utf8'));
     });
     req.on('error', e => { if (!done) { done = true; reject(e); } });
   });
+}
+async function readJSON(req) {
+  const text = await readText(req, MAX_BODY);
+  let v; try { v = JSON.parse(text || '{}', (k, val) => BAD_KEYS.has(k) ? undefined : val); } catch { fail(400, 'JSON inválido.'); }
+  if (!v || typeof v !== 'object' || Array.isArray(v)) fail(400, 'Pedido inválido.');
+  return v;
 }
 function clientEvent(wid, revision) { const set = streams.get(wid); if (!set) return; for (const res of [...set]) { if (res.destroyed) { set.delete(res); continue; } res.write(`event: update\ndata: ${JSON.stringify({ revision, when: Date.now() })}\n\n`); } }
 function lobbyEvent() { for (const res of [...lobbyStreams]) { if (res.destroyed) { lobbyStreams.delete(res); continue; } res.write(`event: update\ndata: ${JSON.stringify({ when: Date.now() })}\n\n`); } }
@@ -3508,6 +3756,56 @@ const cleanName = (raw, min = 3, max = 24) => { const name = String(raw || '').n
 
 const WORLD_ROUTES = 'stream|revision|live-frames|live-frame|club|tactics|ready|staff|training|offers|respond|loan-buy|live-continue|live-sub|live-tactics|live-skip|captain|physio|listing|career|auction|clause|academy|youth|scout|stadium|sponsor|contract|chat|highlights|quick|options|coach-add|coach-remove|delete|free-agent|release|rename-club';
 
+// ---------------------------------------------------------------- V25: a copy of a career in a file
+// Only for one-player careers, and only in the browser build or for the local player on the PC where the game is
+// installed (nobody else may send bodies this big). The rules of what is accepted live in backup.js.
+//   GET  /api/backup/save?id=         the text of the copy
+//   POST /api/backup/check            what a copy holds; nothing is stored
+//   POST /api/backup/load?as=         new | replace | both; the answer comes only after the save is on the disk (or in IndexedDB)
+async function backupApi(req, res, url, account) {
+  if (!WEB_MODE && !(account.local && isLocalRequest(req))) fail(403, 'As cópias de carreiras só existem no modo um jogador, no PC onde o jogo está instalado.');
+  if (!hit('backup:' + account.id, 120, 3600000)) fail(429, 'Demasiadas cópias seguidas. Aguarda um pouco.');
+  const act = url.pathname.slice('/api/backup/'.length);
+  const explain = e => { if (e.why) console.warn('Cópia de carreira recusada:', e.why); throw e; };
+  if (act === 'save' && req.method === 'GET') {
+    const w = getWorld(account, String(url.searchParams.get('id') || ''));
+    if (w.hostId !== account.id) fail(403, 'Só quem criou a carreira pode guardar uma cópia.');
+    let text; try { text = backup.write(w, { game: VERSION }); } catch (e) { explain(e); }
+    return send(res, 200, { text, ...backup.summary(w, account) });
+  }
+  if (!['check', 'load'].includes(act)) fail(404, 'Rota não encontrada.');
+  if (req.method !== 'POST') fail(405, 'Método inválido.');
+  const text = await readText(req, backup.MAX_TEXT);
+  let copy; try { copy = backup.read(text, account); } catch (e) { explain(e); }
+  const w = copy.world, same = db.worlds.find(x => x.id === w.id), mine = same && same.type === 'local' && same.hostId === account.id ? same : null;
+  const here = mine && { name: mine.name, season: mine.season, round: mine.round, live: mine.stage === 'live' };
+  if (act === 'check') return send(res, 200, { ...backup.summary(w, account), savedAt: copy.savedAt, exists: here });
+  const as = url.searchParams.get('as') || 'new';
+  if (!['new', 'replace', 'both'].includes(as)) fail(400, 'Pedido inválido.');
+  if (as === 'new' && mine) fail(409, 'Já tens esta carreira. Escolhe se a queres substituir ou guardar as duas.');
+  if (as === 'replace' && !mine) fail(409, 'A carreira que ias substituir já não existe. Tenta carregar a cópia outra vez.');
+  if (as === 'replace' && mine.stage === 'live') fail(409, 'A jornada dessa carreira está a decorrer. Acaba-a primeiro ou escolhe guardar as duas.');
+  if (as !== 'replace') {
+    if (db.worlds.length >= 150) fail(409, 'Limite de mundos atingido nesta instalação.');
+    if (!account.local && db.worlds.filter(x => x.hostId === account.id).length >= 6) fail(409, 'Já tens 6 mundos criados. Apaga um antes de carregar outro.');
+    if (same) w.id = game.id();
+    if (as === 'both') w.name = backup.copyName(w.name, new Set(db.worlds.map(x => x.name)));
+  }
+  ensureAll(w);
+  const before = db.worlds;
+  db.worlds = as === 'replace' ? before.map(x => x === mine ? w : x) : [...before, w];
+  let stored = true;
+  try { commit(w); if (fs.persisted) stored = await fs.persisted(); }
+  catch (e) {
+    // it did not fit: take it out (or put the old one back), so that the careers that were here go on being saved
+    db.worlds = as === 'replace' ? db.worlds.map(x => x === w ? mine : x) : db.worlds.filter(x => x !== w);
+    console.error('Cópia não guardada:', e);
+    try { commit(); } catch { /* the disk is still full: what was saved before is untouched */ }
+    fail(507, `${e.name === 'QuotaExceededError' || e.code === 'ENOSPC' ? 'Não há espaço para guardar esta carreira' : 'Não foi possível guardar esta carreira'}. Nada mudou: as carreiras que já tinhas estão intactas.`);
+  }
+  return send(res, 200, { id: w.id, name: w.name, season: w.season, round: w.round, savedAt: copy.savedAt, stored });
+}
+
 async function api(req, res, url) {
   rateLimit(req);
   if (req.method !== 'GET' && req.method !== 'HEAD') {
@@ -3515,7 +3813,7 @@ async function api(req, res, url) {
     if (!jsonBody(req)) fail(415, 'Os pedidos têm de ser enviados em JSON.');
   }
   const p = url.pathname;
-  if (p === '/api/config' && req.method === 'GET') return send(res, 200, { version: VERSION, localGuest: isLocalRequest(req), web: WEB_MODE, speedRange: [0.5, 6] });
+  if (p === '/api/config' && req.method === 'GET') return send(res, 200, { version: VERSION, localGuest: isLocalRequest(req), web: WEB_MODE, backup: WEB_MODE || isLocalRequest(req), speedRange: [0.5, 6] });
   if (p === '/api/me' && req.method === 'GET') { let me = null; try { me = pubAccount(requireUser(req)); } catch { /* not signed in */ } return send(res, 200, { user: me }); }
   if (p === '/api/guest' && req.method === 'POST') {
     if (!isLocalRequest(req)) fail(403, 'O modo sem conta só funciona no PC onde o jogo está instalado. Cria uma conta para jogar online.');
@@ -3591,6 +3889,7 @@ async function api(req, res, url) {
     w.members.push({ userId: account.id, clubId: null, ready: false }); ensureAll(w);
     game.log(w, `${account.name} entrou no mundo.`); commit(w); return send(res, 200, { id: w.id });
   }
+  if (p.startsWith('/api/backup/')) return backupApi(req, res, url, account);
   const m = p.match(new RegExp(`^/api/worlds/([a-f0-9]+)(?:/(${WORLD_ROUTES}))?$`));
   if (!m) fail(404, 'Rota não encontrada.');
   const w = getWorld(account, m[1]), act = m[2] || '';
@@ -3915,6 +4214,7 @@ const features = require('./features');
 const tactics = require('./tactics');
 const social = require('./social');
 const ratings = require('./ratings');
+const summary = require('./summary');
 
 const id = () => core.id();
 const clamp = core.clamp;
@@ -4047,6 +4347,7 @@ function openRound(w) {
 function add(m, type, text, side, player) {
   const minute = m.eng && (m.phase === 'first' || m.phase === 'second' || m.phase === 'injury') ? engine.minuteLabel(m.eng) : m.minute;
   m.events.push({ minute, tick: m.eng?.tick, type, text, side, playerId: player?.id || null, res: type === 'injury' ? 'injury' : undefined });
+  summary.onEvent(m, m.events.at(-1));   // V25: changes and injuries for the end-of-match summary
   if (m.events.length > 80) m.events.shift();
 }
 
@@ -4081,12 +4382,12 @@ function runTick(w, m, now) {
   store(m.id).frames.push(fr);
   // V16: the ball actions of this tick (kick, touch, save, tackle…), kept next to the frames and keyed by tick
   const acts = engine.drainActions(e);
-  if (acts.length) { const sa = store(m.id).acts; for (const a of acts) sa.push(a); ratings.feed(m, acts, engine.roster(e)); }
+  if (acts.length) { const sa = store(m.id).acts; for (const a of acts) sa.push(a); const ros = engine.roster(e); ratings.feed(m, acts, ros); summary.feed(m, acts, ros); }
   social.feed(w, m, fr);
   for (let k = m.events.lastIndexOf(lastEv) + 1; k < m.events.length; k++) {
     const ev = m.events[k];
     if (ev.type === 'goal') social.capture(w, m, ev, store(m.id).frames, engine.roster(e));
-    ratings.onEvent(m, ev, engine.roster(e));
+    ratings.onEvent(m, ev, engine.roster(e)); summary.onEvent(m, ev);
     // V14.4: per-player goals and shots for the live player list (the commentary keeps only the last 80 lines)
     if (ev.playerId && (ev.type === 'goal' || ev.type === 'shot' || ev.type === 'penalty-miss')) {
       const ps = (m.pstats ||= {}), r = (ps[ev.playerId] ||= { g: 0, sh: 0 });
@@ -4760,7 +5061,7 @@ module.exports = { feed, onEvent, BASE };
 'use strict';
 // RetroFoot '98 V13.2 · Fim de jornada (liga ou taça) e vista do mundo para cada treinador.
 const game = require('./core'), live = require('./live'), features = require('./features'), tactics = require('./tactics'), market = require('./market');
-const transfers = require('./transfers');
+const transfers = require('./transfers'), summary = require('./summary');
 game.marketOpen = w => transfers.windowOpen(w);
 const youth = require('./youth'), club = require('./club'), social = require('./social'), honours = require('./honours');
 function ensureAll(w) { w.options ||= { speed: 'normal', windows: true }; features.ensureWorld(w); youth.ensureWorld(w); club.ensureWorld(w); transfers.ensureFreeAgents(w); }
@@ -4776,7 +5077,7 @@ function stateForWorld(w, u, account) {
   if (w.live && snap.live) Object.assign(snap.live, { cup: w.live.cup || null, cupName: w.live.cupName || null, cupStage: w.live.cupStage || null, quick: !!w.live.quick });
   let nextDerby = null;
   if (me && w.stage !== 'live') { const f = w.fixtures[me.div - 1]?.[w.round]?.find(g => g.home === me.id || g.away === me.id); if (f) nextDerby = social.derbyOf(w, game.club(w, f.home), game.club(w, f.away)); }
-  return { ...snap, quick: !!w.quick, ext: { ...features.view(w, u.id), auctions: market.view(w), clauses: clauseView(w, me), youth: youth.view(w, me), club: club.view(w, me), social: social.view(w, u.id), ...honours.view(w, u.id), tacticOptions: tactics.OPTIONS, market: transfers.view(w, me), nextDerby, isHost: w.hostId === u.id, kickoff: me && w.stage !== 'live' ? live.kickoffPlan(me).swaps : [] } };
+  return { ...snap, quick: !!w.quick, ext: { ...features.view(w, u.id), auctions: market.view(w), clauses: clauseView(w, me), youth: youth.view(w, me), club: club.view(w, me), social: social.view(w, u.id), ...honours.view(w, u.id), tacticOptions: tactics.OPTIONS, market: transfers.view(w, me), recaps: summary.view(w, u.id), lastRound: w.lastRound || null, nextDerby, isHost: w.hostId === u.id, kickoff: me && w.stage !== 'live' ? live.kickoffPlan(me).swaps : [] } };
 }
 /**
  * V21: after the matches. Injuries heal one round at a time (those picked up today start counting next round), a
@@ -4815,6 +5116,8 @@ function recover(w) {
 /** League round or cup round finished: standings, finances, careers, cups, auctions, youth, social, honours. */
 function completeRound(w) {
   const outcomes = live.results(w); w._events = []; honours.recordScorers(w);
+  // V25: end-of-match summaries (before anything moves: table, squads, season). A fault here must never hold the round
+  try { summary.collect(w); } catch (e) { console.error('Resumo do jogo:', e); }
   recover(w);
   const label = w.live.cup ? `${w.live.cupName} · ${w.live.cupStage}` : `Jornada ${w.round + 1}`;
   social.finishRound(w, label); live.clearFrames(w);
@@ -4940,6 +5243,308 @@ function view(w, uid) {
 }
 
 module.exports = { derbyOf, afterRound, chat, capture, feed, finishRound, highlights, view, CITY_GROUPS };
+
+},
+"server/summary.js": function (module, exports, require, __dirname, __filename) {
+'use strict';
+// V25: the end-of-match summary. While a match runs, `feed` and `onEvent` keep the few facts the engine does not
+// store (where the shots came from, every goal, card and injury with its minute, what each player did). When the round
+// closes, `collect` turns them into one small record per match with a coach in it, with two or three sentences that
+// only say what the numbers show, and adds each player's season tally (average rating, man of the match).
+const core = require('./core');
+const ratings = require('./ratings');
+
+const KEEP = 5;                                   // matches kept per coach (careers live in the browser)
+const W = 105, CY = 34, BOX_D = 16.5, BOX_HALF = 20.16;
+const PASSES = new Set(['pass', 'long', 'through', 'cross', 'throw']);
+const SHOT_OUT = new Set(['goal', 'saved', 'off', 'blocked']);
+const SIDES = ['home', 'away'];
+const other = side => side === 'home' ? 'away' : 'home';
+
+// ---------------------------------------------------------------- facts, tick by tick
+/** Lives inside m.eng: saved with a running match, never sent to the browser. */
+function facts(m) {
+  const e = m.eng; if (!e) return null;
+  if (!e.sum) {
+    // full = false: the match was already running when the game was updated, so shot counts by zone are not known
+    e.sum = { full: (e.tick || 0) < 100, far: [0, 0], half: [[0, 0], [0, 0]], goals: [], cards: [], hurt: [], subs: [], pl: {} };
+    if (!e.sum.full) for (const ev of m.events || []) if (ev.type !== 'sub') onEvent(m, ev);
+  }
+  return e.sum;
+}
+const add = (f, id, k) => { const p = (f.pl[id] ||= {}); p[k] = (p[k] || 0) + 1; };
+
+/** Ball actions of one tick (engine.ACT_FIELDS); roster = engine.roster(e). */
+function feed(m, acts, roster) {
+  const f = facts(m); if (!f) return;
+  for (const a of acts) {
+    const kind = a[2], r = roster[a[3]], s = a[4], out = String(a[12] || ''), rs = a[13]; if (!r) continue;
+    const shot = kind === 'pen' || ((kind === 'shot' || kind === 'volley' || kind === 'header') && SHOT_OUT.has(out));
+    if (shot) {
+      const right = (m.eng.half === 1) === (s === 0), x = a[5] / 10, y = a[6] / 10;      // the goal he attacks in this half
+      const inBox = (right ? W - x : x) <= BOX_D && Math.abs(y - CY) <= BOX_HALF;
+      if (!inBox) f.far[s]++;
+      f.half[m.eng.half === 2 ? 1 : 0][s]++;
+      if (f.lp && f.lp.s === s && f.lp.id !== r.id) add(f, f.lp.id, 'kp');
+      if (rs === 'fk') f.sp = { s, k: 'free', t: a[0] };
+      else if (f.sp?.k === 'free') f.sp = null;                  // scored on the rebound: not a direct free kick
+      f.lp = null; continue;
+    }
+    if (PASSES.has(kind)) {
+      f.lp = { s, id: r.id };
+      if (rs === 'corner' || rs === 'fk') f.sp = { s, k: rs === 'corner' ? 'corner' : 'fk', t: a[0] };
+      else if (f.sp && f.sp.s !== s) f.sp = null;
+      continue;
+    }
+    if (kind === 'save') { if (out.startsWith('claim')) f.sp = null; else add(f, r.id, 'sv'); }
+    else if (kind === 'int' && out !== 'gk') add(f, r.id, 'rec');
+    else if (kind === 'tackle' && out.startsWith('won')) add(f, r.id, 'rec');
+    else if (kind === 'block') add(f, r.id, 'bl');
+    else if (kind === 'dribble') add(f, r.id, 'dr');
+    // the other side has the ball: the pass and the set piece are over (a block or a parry leaves them alive)
+    if (kind === 'ctrl' || kind === 'int' || (kind === 'tackle' && out.startsWith('won'))) {
+      if (f.lp && f.lp.s !== s) f.lp = null;
+      if (f.sp && f.sp.s !== s) f.sp = null;
+    }
+  }
+}
+/** Average condition (%) of the outfield players a side has on the pitch. */
+function legs(m, s) {
+  const ps = (m.eng?.players || []).filter(p => p.s === s && !p.off && p.pos !== 'G');
+  return ps.length ? Math.round(ps.reduce((n, p) => n + (p.en ?? 1), 0) / ps.length * 100) : 100;
+}
+/** Goals, cards, injuries and changes. Kept here because m.events only holds the last 80 lines of the match. */
+function onEvent(m, ev) {
+  if (!['goal', 'card', 'red', 'penalty-miss', 'injury', 'sub'].includes(ev.type)) return;
+  const f = m.eng?.sum || facts(m); if (!f) return;
+  const min = Number(ev.minute) || 0, text = String(ev.text || '');
+  if (ev.type === 'goal') {
+    if (f.goals.some(g => g.t === ev.tick)) return;
+    const og = ev.scorerId === null, s = ev.side === 'away' ? 1 : 0;
+    const sp = f.sp && f.sp.s === s && (ev.tick || 0) - f.sp.t <= 90 ? f.sp.k : null;
+    const k = og ? 'og' : /^PENÁLTI/.test(text) ? 'pen' : sp === 'free' ? 'free' : /de cabeça/.test(text) ? 'head' : null;
+    f.goals.push({ m: min, t: ev.tick, s: ev.side, p: og ? null : ev.scorerId || ev.playerId, a: ev.assistId || null, n: og ? (text.match(/Autogolo de ([^!]+)!/) || [])[1] : undefined, k, c: k !== 'pen' && sp === 'corner' || undefined, en: [legs(m, 0), legs(m, 1)] });
+    f.sp = null;
+  } else if (ev.type === 'sub') {
+    if (!ev.playerId || f.subs.some(x => x.in === ev.playerId)) return;   // (no player: a starter replaced before kick-off)
+    f.subs.push({ m: min, in: ev.playerId, out: (m.subbedOut || []).at(-1) || null });
+  } else if (ev.type === 'injury') { if (!f.hurt.some(x => x.p === ev.playerId)) f.hurt.push({ m: min, s: ev.side, p: ev.playerId }); }
+  else f.cards.push({ m: min, t: ev.tick, s: ev.side, p: ev.playerId, k: ev.type === 'card' ? 'y' : ev.type === 'penalty-miss' ? 'pm' : /segundo amarelo/i.test(text) ? 'yy' : 'r' });
+}
+
+// ---------------------------------------------------------------- the sentences
+const dec = v => (Math.round(v * 10) / 10).toFixed(1).replace('.', ',');
+const NUM = ['zero', 'um', 'dois', 'três', 'quatro', 'cinco', 'seis', 'sete', 'oito', 'nove'];
+const nGoals = n => n === 1 ? 'um golo' : `${NUM[n] || n} golos`;
+const onT = n => n ? `${n} à baliza` : 'nenhum à baliza';
+const times = n => n === 1 ? '1 vez' : `${n} vezes`;
+const TIRED = 80;        // average condition (%) under which a side is called tired: where the condition bar turns yellow
+
+/**
+ * What the numbers say, for the coach of `side`. Each rule has a threshold and quotes its numbers; `topic` keeps two
+ * sentences from saying the same thing; the heaviest three are shown. Never a cause that was not measured.
+ */
+function rules(r, side) {
+  const o = other(side), i = side === 'home' ? 0 : 1, j = 1 - i, st = r.st, out = [];
+  const say = (key, topic, weight, text) => out.push({ key, topic, weight, text });
+  const gf = i ? r.ag : r.hg, ga = i ? r.hg : r.ag, won = gf > ga, lost = gf < ga;
+  const sh = st.sh[i], shO = st.sh[j], on = st.on[i], onO = st.on[j], xg = st.xg[i], xgO = st.xg[j];
+  const goals = [...(r.g || [])].sort((a, b) => (a.t || 0) - (b.t || 0)), mine = goals.filter(g => g.s === side), theirs = goals.filter(g => g.s === o);
+  const whole = goals.length === r.hg + r.ag;      // every goal is known with its minute
+
+  // --- a side with ten men
+  for (const [s, me] of [[side, true], [o, false]]) {
+    const c = (r.ev || []).find(x => x.s === s && (x.k === 'r' || x.k === 'yy')); if (!c || c.m > 80 || !whole) continue;
+    const after = goals.filter(g => g.t !== undefined && c.t !== undefined ? g.t > c.t : g.m > c.m), us = after.filter(g => g.s === side).length, them = after.length - us;
+    if (me) say('red-me', 'red', 10, them ? `Jogaste com menos um desde o minuto ${c.m} e sofreste ${nGoals(them)} depois disso.` : `Jogaste com menos um desde o minuto ${c.m} e não sofreste mais nenhum golo.`);
+    else if (us) say('red-them', 'red', 9, `Eles jogaram com menos um desde o minuto ${c.m} e marcaste ${nGoals(us)} depois disso.`);
+    else if (!won) say('red-them-wasted', 'red', 9, `Eles jogaram com menos um desde o minuto ${c.m}, mas não marcaste nenhum golo depois disso.`);
+    break;
+  }
+  // --- when the goals came
+  if (whole && ga && !won) {
+    const late = theirs.filter(g => g.m > 75);
+    if (late.length >= 2 || (late.length === 1 && ga - gf <= 1)) {
+      const tired = late.every(g => g.en && g.en[i] < TIRED);
+      const what = late.length === ga ? (ga === 1 ? 'Sofreste o golo' : ga === 2 ? 'Sofreste os dois golos' : `Sofreste os ${NUM[ga] || ga} golos`) : `Sofreste ${nGoals(late.length)}`;
+      say('late-conceded', 'when', 9, `${late.length === 1 && ga > 1 ? `Sofreste o último golo ao minuto ${late[0].m}` : `${what} depois do minuto 75`}${tired ? ', com a equipa cansada' : ''}.`);
+    }
+  }
+  if (whole) {
+    let a = 0, b = 0, best = 0, worst = 0, win = null, bestAt = '';
+    for (const g of goals) {
+      if (g.s === side) a++; else b++;
+      if (a - b > best) { best = a - b; bestAt = `${a}–${b}`; }
+      if (b - a > worst) worst = b - a;
+      if (g.s === side && a === ga + 1) win = g;
+    }
+    if (won && worst) say('comeback', 'when', 8, worst === 1 ? 'Deste a volta: estiveste a perder e ganhaste.' : `Deste a volta: estiveste a perder por ${NUM[worst] || worst} golos e ganhaste.`);
+    else if (won && gf - ga === 1 && win && win.m > 80 && mine.at(-1) === win) say('late-winner', 'when', 7, `O golo da vitória só chegou ao minuto ${win.m}.`);
+    if (!won && best) say('lost-lead', 'when', 8, `Estiveste a ganhar ${bestAt} e deixaste fugir a vantagem.`);
+    for (let k = 1; k < theirs.length; k++) if (!won && theirs[k].m - theirs[k - 1].m <= 6 && theirs[k].m <= 75) {
+      const d = theirs[k].m - theirs[k - 1].m;
+      say('quick-two', 'when', 7, `Sofreste dois golos ${d <= 1 ? 'quase seguidos' : `em ${d} minutos`}, aos ${theirs[k - 1].m} e aos ${theirs[k].m}.`); break;
+    }
+  }
+  // --- where and how the shots were taken
+  const far = r.full ? st.far[i] : null;
+  if (far !== null && sh >= 6 && far / sh >= 0.6 && !won) say('far', 'shots', sh > shO ? 8.5 : 6.5, sh > shO ? `Remataste mais (${sh} contra ${shO}), mas ${far} dos teus ${sh} remates foram de fora da área.` : `${far} dos teus ${sh} remates foram de fora da área.`);
+  if (sh >= shO + 5 && xg > xgO + 0.3 && won) say('better', 'shots', 5, `Foste melhor nos números: ${sh} remates contra ${shO} e mais perigo (${dec(xg)} golos esperados contra ${dec(xgO)}).`);
+  if (sh >= shO + 4 && on / sh <= 0.25 && !won) say('wayward', 'shots', 7, `Remataste mais (${sh} contra ${shO}), mas ${on ? `só ${on} ${on === 1 ? 'remate foi' : 'remates foram'} à baliza` : 'nenhum remate foi à baliza'}.`);
+  if (sh + 5 <= shO && won) say('fewer-won', 'shots', 6, `Ganhaste com menos remates do que eles: ${sh} contra ${shO}.`);
+  if (sh + 6 <= shO && !won) say('few-shots', 'shots', 7, `Atacaste pouco: ${sh === 1 ? '1 remate' : `${sh} remates`} contra ${shO}.`);
+  if (r.full && r.half && !won) {
+    const h1 = r.half[0][i], h2 = r.half[1][i];
+    if (h1 >= 5 && h2 <= 2) say('faded', 'shots', 6, h2 ? `Depois do intervalo só remataste ${times(h2)}; na primeira parte tinham sido ${h1}.` : `Depois do intervalo não remataste nenhuma vez; na primeira parte tinham sido ${h1}.`);
+  }
+  // --- chances turned into goals
+  const scored = mine.filter(g => g.k !== 'og').length;
+  if (!won && xg - gf >= 0.9) say('waste', 'finish', 8, `Criaste para marcar mais: as tuas oportunidades valiam cerca de ${dec(xg)} golos e ${gf ? `marcaste ${NUM[gf] || gf}` : 'não marcaste nenhum'}.`);
+  if (won && on && gf - xg >= 1 && whole && scored === gf) say('clinical', 'finish', 6.5, `Aproveitaste bem: ${nGoals(gf)} em ${on} ${on === 1 ? 'remate' : 'remates'} à baliza.`);
+  if (lost && ga >= 2 && onO <= ga + 1 && onO >= ga) say('punished', 'finish', 6, `Eles precisaram de pouco: ${nGoals(ga)} em ${onO} remates à baliza.`);
+  if (st.sv[j] >= 5 && !won) say('their-keeper', 'keeper', 7, `O guarda-redes deles fez ${st.sv[j]} defesas.`);
+  if (st.sv[i] >= 5 && !lost) say('my-keeper', 'keeper', 6.5, ga ? `O teu guarda-redes fez ${st.sv[i]} defesas.` : `O teu guarda-redes fez ${st.sv[i]} defesas e não sofreste golos.`);
+  // --- ball
+  if (st.pos[i] >= 57 && sh + 2 <= shO && !won) say('sterile', 'ball', 7, `Tiveste mais bola (${st.pos[i]}%), mas remataste menos do que eles (${sh} contra ${shO}).`);
+  if (st.pos[i] <= 43 && won) say('counter', 'ball', 5, `Ganhaste com menos bola do que eles (${st.pos[i]}% de posse).`);
+  // --- how the goals were scored
+  if (whole) {
+    const n = (list, fn) => list.filter(fn).length;
+    const cO = n(theirs, g => g.c), cM = n(mine, g => g.c), hO = n(theirs, g => g.k === 'head'), hM = n(mine, g => g.k === 'head'), pO = n(theirs, g => g.k === 'pen');
+    if (cO >= 2) say('corners-against', 'how', won ? 5.5 : 7.5, `Sofreste ${nGoals(cO)} na sequência de cantos.`);
+    else if (hO >= 2) say('heads-against', 'how', won ? 5.5 : 7.5, `Sofreste ${nGoals(hO)} de cabeça.`);
+    else if (pO && lost && ga - gf <= pO) say('pens-against', 'how', 7.5, pO === 1 ? 'Um dos golos deles foi de penálti, e a diferença no fim foi de um golo.' : `Sofreste ${nGoals(pO)} de penálti.`);
+    else if (cM >= 2) say('corners-for', 'how', 6, `Marcaste ${nGoals(cM)} na sequência de cantos.`);
+    else if (hM >= 2) say('heads-for', 'how', 6, `Marcaste ${nGoals(hM)} de cabeça.`);
+    const sub = mine.find(g => g.p && (r.pl?.[side] || []).some(p => p[0] === g.p && p[4]));
+    if (sub) say('sub-scored', 'sub', 5.5, `${(r.pl[side].find(p => p[0] === sub.p))[1]} saiu do banco e marcou.`);
+  }
+  const miss = (r.ev || []).find(x => x.s === side && x.k === 'pm');
+  if (miss && !won && ga - gf <= 1) say('pen-missed', 'pen', 8.5, `Falhaste um penálti ao minuto ${miss.m}.`);
+  if (r.pens) say('shootout', 'pens', 9.5, `Empate ao fim dos 90 minutos: ${r.pens[side] > r.pens[o] ? 'passaste' : 'ficaste de fora'} nos penáltis, por ${r.pens[side]}–${r.pens[o]}.`);
+  // --- nothing stood out: plain numbers, always true
+  if (Math.abs(sh - shO) <= 3 && Math.abs(xg - xgO) <= 0.4) say('even', 'shots', 2, `Jogo equilibrado: ${sh} remates teus contra ${shO} e oportunidades parecidas.`);
+  say('plain', 'shots', 1, `${sh ? `Remataste ${times(sh)}, ${onT(on)}` : 'Não remataste nenhuma vez'}; eles ${shO ? `${times(shO)}, ${onT(onO)}` : 'também não'}.`);
+  say('plain-xg', 'finish', 0.7, `As tuas oportunidades valiam cerca de ${dec(xg)} golos; as deles, ${dec(xgO)}.`);
+  say('plain-ball', 'ball', 0.5, `Tiveste ${st.pos[i]}% da bola e acertaste ${st.pa[i]} passes; eles ${st.pa[j]}.`);
+  return out;
+}
+/** The two or three that are shown: heaviest first, one per topic; plain numbers only fill up to two. */
+function sentences(r, side) {
+  const picked = [];
+  for (const x of rules(r, side).sort((a, b) => b.weight - a.weight)) {
+    if (picked.length >= 3 || picked.some(p => p.topic === x.topic) || (x.weight < 5 && picked.length >= 2)) continue;
+    if (x.key === 'plain' && picked.some(p => p.topic === 'finish' || p.key === 'sterile')) continue;      // those numbers were just given
+    picked.push(x);
+  }
+  return picked.map(x => x.text);
+}
+
+// ---------------------------------------------------------------- one record per match
+const count = (n, one, many) => n ? `${n} ${n === 1 ? one : many}` : '';
+/** Why he was the best, in a few words, from what he did. */
+function reason(p, x, conceded) {
+  const save = count(x.sv, 'defesa', 'defesas');
+  const list = [count(p[6], 'golo', 'golos'), count(p[7], 'assistência', 'assistências')];
+  if (p[2] === 'G') { list.push(save); if (!conceded) list.push('baliza a zero'); }
+  else {
+    if ((x.rec || 0) >= 3) list.push(count(x.rec, 'bola recuperada', 'bolas recuperadas'));
+    if ((x.kp || 0) >= 2) list.push(count(x.kp, 'passe para remate', 'passes para remate'));
+    if ((x.bl || 0) >= 2) list.push(count(x.bl, 'remate bloqueado', 'remates bloqueados'));
+    if ((x.dr || 0) >= 3) list.push(count(x.dr, 'finta', 'fintas'));
+  }
+  const two = list.filter(Boolean).slice(0, 2);
+  return two.length ? two.join(' e ') : 'a nota mais alta do jogo';
+}
+/** Everybody who played: [id, name, position, rating × 10, minute he came on (0 = starter), minute he went off, goals, assists]. */
+function lineOf(w, m, side, f) {
+  const t = core.club(w, m[side]), ids = [...new Set([...(m.lineups?.[side] || []), ...(m.subbedOut || [])])], order = { G: 0, D: 1, M: 2, A: 3 };
+  return ids.map(id => t?.players.find(p => p.id === id)).filter(Boolean).map(p => {
+    const on = f.subs.find(x => x.in === p.id), off = f.subs.find(x => x.out === p.id);
+    return [p.id, p.name, p.pos, m.rt?.[p.id] ?? ratings.BASE, on ? on.m || 1 : 0, off ? off.m || 1 : 0, f.goals.filter(g => g.p === p.id).length, f.goals.filter(g => g.a === p.id).length];
+  }).sort((a, b) => !!a[4] - !!b[4] || order[a[2]] - order[b[2]]);
+}
+/** The best rating of both teams; level: the side that won, then goals. Whoever was sent off is out of it. */
+function best(m, pl, f) {
+  const lead = m.pens ? Math.sign(m.pens.home - m.pens.away) : Math.sign(m.hg - m.ag), gone = new Set(f.cards.filter(c => c.k === 'r' || c.k === 'yy').map(c => c.p));
+  let top = null;
+  for (const side of SIDES) for (const p of pl[side]) {
+    if (gone.has(p[0]) || m.rt?.[p[0]] === undefined) continue;
+    const c = { side, p, key: [p[3], side === 'home' ? lead : -lead, p[6], p[7]] };
+    const d = top ? c.key.map((v, i) => v - top.key[i]).find(Boolean) || 0 : 1;
+    if (d > 0) top = c;
+  }
+  return top && { id: top.p[0], n: top.p[1], s: top.side, r: top.p[3], why: reason(top.p, f.pl[top.p[0]] || {}, top.side === 'home' ? m.ag : m.hg) };
+}
+function build(w, m) {
+  const f = facts(m) || { full: false, far: [0, 0], half: null, goals: [], cards: [], hurt: [], subs: [], pl: {} };
+  const pl = { home: lineOf(w, m, 'home', f), away: lineOf(w, m, 'away', f) }, two = k => SIDES.map(s => Number(m[k]?.[s]) || 0);
+  const saves = SIDES.map(s => pl[s].reduce((n, p) => n + (f.pl[p[0]]?.sv || 0), 0));
+  const rec = {
+    id: m.id, season: w.season, round: m.cup ? null : w.round + 1, div: m.division || null, cup: m.cup ? { name: m.cupName, stage: m.cupStage } : null,
+    home: m.home, away: m.away, hg: m.hg, ag: m.ag, pens: m.pens || null, full: f.full,
+    st: { pos: two('possession'), sh: two('shots'), on: two('shotsOnTarget'), far: f.far, xg: two('xg'), co: two('corners'), fo: two('fouls'), of: two('offsides'), pa: two('accuratePasses'), sv: saves },
+    g: f.goals.map(g => ({ ...g })),                 // p, a = player ids (names are in pl); n only for an own goal
+    ev: [...f.cards, ...f.hurt.map(x => ({ ...x, k: 'inj' }))].sort((a, b) => a.m - b.m),
+    pl, half: f.half, mom: best(m, pl, f)
+  };
+  return rec;
+}
+/** Table position before and after the matches of this league round (worked out here: the last round resets the table). */
+function positions(w, clubId) {
+  const me = core.club(w, clubId); if (!me || !w.standings?.[clubId]) return null;
+  const at = v => w.clubs.filter(c => c.div === me.div).sort(core.tableCmp(v)).findIndex(c => c.id === clubId) + 1;
+  const standings = Object.fromEntries(Object.entries(w.standings).map(([k, s]) => [k, { ...s }]));
+  for (const m of w.live.matches) {
+    const h = standings[m.home], a = standings[m.away]; if (!h || !a) continue;
+    h.gf += m.hg; h.ga += m.ag; a.gf += m.ag; a.ga += m.hg;
+    h.pts += m.hg > m.ag ? 3 : m.hg === m.ag ? 1 : 0; a.pts += m.ag > m.hg ? 3 : m.hg === m.ag ? 1 : 0;
+  }
+  return [w.standings[clubId].played ? at(w) : null, at({ ...w, standings })];     // null: first match, there was no table yet
+}
+
+/** Round over (called while w.live is still there): records for the coaches' matches, season tally for every player. */
+function collect(w) {
+  if (!w.live) return;
+  // which round this was: the screen asks whether the coach's newest record belongs to it (he may have had no match)
+  w.lastRound = { n: (w.lastRound?.n || 0) + 1, season: w.season, round: w.live.cup ? null : w.round + 1, cup: w.live.cup ? { name: w.live.cupName, stage: w.live.cupStage } : null };
+  for (const m of w.live?.matches || []) {
+    const coaches = SIDES.map(s => w.members.find(x => x.clubId === m[s])?.userId || null);
+    const rec = build(w, m); rec.n = w.lastRound.n;
+    tally(w, m, rec);
+    if (!coaches.some(Boolean)) continue;
+    rec.who = { home: coaches[0], away: coaches[1] };
+    rec.say = {}; rec.pos = {};
+    SIDES.forEach((s, i) => { if (!coaches[i]) return; rec.say[s] = sentences(rec, s); if (!m.cup) rec.pos[s] = positions(w, m[s]); });
+    // only needed to write the sentences
+    delete rec.half; delete rec.full; delete rec.st.far; delete rec.st.sv; for (const g of rec.g) { delete g.en; delete g.c; } for (const x of rec.ev) delete x.t;
+    (w.recaps ||= []).unshift(rec);
+  }
+  if (!w.recaps) return;
+  // the last KEEP matches of each coach who is still here
+  const here = new Set(w.members.map(x => x.userId)), seen = {};
+  w.recaps = w.recaps.filter(r => {
+    let keep = false;
+    for (const uid of new Set(Object.values(r.who || {}))) if (uid && here.has(uid) && (seen[uid] = (seen[uid] || 0) + 1) <= KEEP) keep = true;
+    return keep;
+  });
+}
+/** p.ms = { s: season, n: matches, r: sum of the ratings × 10, m: times man of the match }. */
+function tally(w, m, rec) {
+  for (const side of SIDES) {
+    const t = core.club(w, m[side]); if (!t) continue;
+    for (const row of rec.pl[side]) {
+      if (m.rt?.[row[0]] === undefined) continue;
+      const p = t.players.find(x => x.id === row[0]); if (!p) continue;
+      if (p.ms?.s !== w.season) p.ms = { s: w.season, n: 0, r: 0, m: 0 };
+      p.ms.n++; p.ms.r += row[3]; if (rec.mom?.id === p.id) p.ms.m++;
+    }
+  }
+}
+/** The coach's own last matches, newest first. */
+const view = (w, uid) => (w.recaps || []).filter(r => r.who?.home === uid || r.who?.away === uid).slice(0, KEEP);
+
+module.exports = { KEEP, TIRED, feed, onEvent, rules, sentences, build, positions, collect, view };
 
 },
 "server/tactics.js": function (module, exports, require, __dirname, __filename) {

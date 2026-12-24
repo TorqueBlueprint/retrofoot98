@@ -1,6 +1,7 @@
 /* Competições: classificações, resultados da jornada (com resumos dos golos), taças e quadro de honra. */
-import { S, api, esc, num, season, actions, emit, myClub, club, clubName, ownerOf, ext, crest, standingsOf, matchKits, modal, toast } from '../core.js?v=my0m553n';
-import { register, panel, head, tabs, empty } from './registry.js?v=my0m553n';
+import { S, api, esc, num, season, actions, emit, myClub, club, clubName, ownerOf, ext, crest, standingsOf, matchKits, modal, toast } from '../core.js?v=my0ufpe3';
+import { register, panel, head, tabs, empty } from './registry.js?v=my0ufpe3';
+import { recapsPanel } from '../summary.js?v=my0ufpe3';
 
 register('classificacao', {
   label: 'Classificações', title: 'Classificações',
@@ -17,16 +18,22 @@ register('classificacao', {
 });
 
 // ---------------------------------------------------------------- round results and highlights
-let hl = null, hlRound = -1;
+let hl = null, hlRound = null;
+// V25: a cup round has its own goals but the same number of rounds played, and every world has its own list
+const hlKey = () => `${S.world.id}:${S.world.roundsPlayed}:${ext().lastRound?.n || 0}`;
+const needClips = () => { const k = hlKey(); if (hlRound !== k) { hlRound = k; hl = null; setTimeout(loadHighlights, 0); } };
+/** V25: the replay of a goal, for the match summary (null when it was not kept). */
+export function clipOf(matchId, tick) { needClips(); for (const r of hl?.rounds || []) { const it = r.items.find(x => x.matchId === matchId && x.tick === tick); if (it) return it; } return null; }
 async function loadHighlights() {
-  try { hl = await api(`/worlds/${S.world.id}/highlights`); hlRound = S.world.roundsPlayed; emit('rerender'); } catch { /* optional */ }
+  const k = hlKey();
+  try { const r = await api(`/worlds/${S.world.id}/highlights`); if (!S.world || hlKey() !== k) return; hl = r; emit('rerender'); } catch { /* optional */ }
 }
 const scoreRow = (g, mine) => `<div class="sc ${mine ? 'mine' : ''}"><span>${esc(clubName(g.home))}</span><b>${g.hg} – ${g.ag}${g.pens ? ` <small>(${g.pens.home}-${g.pens.away} gp)</small>` : ''}</b><span>${esc(clubName(g.away))}</span><small></small></div>`;
 register('jornada', {
   label: 'Jornada e resultados', title: 'Resultados',
   render() {
     const w = S.world, me = myClub()?.id, e = ext();
-    if (hlRound !== w.roundsPlayed) { hlRound = w.roundsPlayed; setTimeout(loadHighlights, 0); }
+    needClips();
     const res = w.results || [];
     const byDiv = [1, 2, 3, 4].map(d => ({ d, games: res.filter(g => club(g.home)?.div === d || (club(g.home) && w.clubs.find(c => c.id === g.home)?.div === d)) }));
     const lc = e.lastCupResults;
@@ -34,7 +41,7 @@ register('jornada', {
     const highlights = items.length ? `<ul class="list">${items.map(it => `<li class="row between"><span><b class="amber">${it.minute}'</b> ${esc(it.text)} <small class="muted">${esc(it.homeName)} – ${esc(it.awayName)}</small></span><button class="btn small" data-act="hl-play" data-id="${it.id}">Ver golo</button></li>`).join('')}</ul>` : empty('Os golos da jornada aparecem aqui.', '<p>Depois de cada jornada podes rever os melhores golos em 3D.</p>');
     const next = w.fixtures.map((games, i) => `<h5>${i + 1}.ª Divisão</h5>${games.map(g => `<div class="sc ${[g.home, g.away].includes(me) ? 'mine' : ''}"><span>${esc(clubName(g.home))}</span><b>vs</b><span>${esc(clubName(g.away))}</span><small></small></div>`).join('')}`).join('');
     return head('Jornada e resultados', 'Resultados da última jornada, os golos para rever e o que vem a seguir.') +
-      `<div class="cols"><div>${panel(hl?.rounds?.[0]?.label ? `Golos · ${esc(hl.rounds[0].label)}` : 'Golos da jornada', highlights)}
+      `<div class="cols"><div>${recapsPanel()}${panel(hl?.rounds?.[0]?.label ? `Golos · ${esc(hl.rounds[0].label)}` : 'Golos da jornada', highlights)}
         ${lc ? panel(`${esc(lc.name)} · ${esc(lc.stage)}`, `<div class="scores">${lc.games.map(g => scoreRow(g, [g.home, g.away].includes(me))).join('')}</div>`) : ''}
         ${panel('Última jornada do campeonato', res.length ? `<div class="scores">${byDiv.map(x => x.games.length ? `<h5>${x.d}.ª Divisão</h5>${x.games.map(g => scoreRow(g, [g.home, g.away].includes(me))).join('')}` : '').join('')}</div>` : empty('Ainda não se jogou nenhuma jornada.'))}</div>
         <div>${panel(e.cupQueue?.length ? 'Próxima jornada (depois da taça)' : `Jornada ${Math.min(24, w.round + 1)}`, `<div class="scores">${next}</div>`)}</div></div>`;
@@ -52,7 +59,7 @@ actions['hl-play'] = async el => {
     const stage = box.querySelector('#hlStage');
     const kits = matchKits(home, away);
     const use3d = localStorage.getItem('rf14-view') !== '2d';
-    const m3 = use3d ? await import('../stadium3d.js?v=my0m553n') : null;
+    const m3 = use3d ? await import('../stadium3d.js?v=my0ufpe3') : null;
     if (seq !== replaySeq || !stage.isConnected) return;
     if (m3 && m3.webglAvailable()) {
       replay = m3.createStadium3D(stage, { colors: kits, names: [it.homeName, it.awayName], keep: 99999, camera: 'perto', night: true });

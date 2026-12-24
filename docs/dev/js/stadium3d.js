@@ -13,12 +13,12 @@ import { ShaderPass } from '../vendor/three/jsm/postprocessing/ShaderPass.js';
 import { UnrealBloomPass } from '../vendor/three/jsm/postprocessing/UnrealBloomPass.js';
 import { GTAOPass } from '../vendor/three/jsm/postprocessing/GTAOPass.js';
 import { OutputPass } from '../vendor/three/jsm/postprocessing/OutputPass.js';
-import { ROLE_ANIM } from './anim3d/index.js?v=my0m553n';
-import { trackFrames, setWindow, motion, freeMotion, initLegs, fadeLegs, steer, stepLegs, leanLegs, freeFeet, plantFeet, plantKeeper, isLegs, startOver, overTail, LEG_CLIPS, OVER_LEGS, OVER_CONTACT } from './anim3d/legs.js?v=my0m553n';
-import { turnStep, speedAt, gesture, gestureStep, finishSlide } from './anim3d/outfield.js?v=my0m553n';
-import { isCut, dribbleBall, afterKick, deadBall, ballInNet, spinBall, drawnHeight, BALL_R, leadEye } from './anim3d/ball.js?v=my0m553n';   // V23
-import { goalScene, sceneStep, stop as stopScene } from './anim3d/celebrate.js?v=my0m553n';
-import { STADIUMS, levelOf, standFrame, tiers, tierTop, tierZ, isAisle, standTop, standDepth, tvCamera, PITCH } from './stadiums.js?v=my0m553n';
+import { ROLE_ANIM } from './anim3d/index.js?v=my0ufpe3';
+import { trackFrames, setWindow, motion, freeMotion, initLegs, fadeLegs, steer, stepLegs, leanLegs, freeFeet, plantFeet, plantKeeper, isLegs, startOver, overTail, LEG_CLIPS, OVER_LEGS, OVER_CONTACT } from './anim3d/legs.js?v=my0ufpe3';
+import { turnStep, speedAt, gesture, gestureStep, finishSlide } from './anim3d/outfield.js?v=my0ufpe3';
+import { isCut, dribbleBall, afterKick, deadBall, ballInNet, spinBall, drawnHeight, BALL_R, leadEye } from './anim3d/ball.js?v=my0ufpe3';   // V23
+import { goalScene, sceneStep, stop as stopScene } from './anim3d/celebrate.js?v=my0ufpe3';
+import { STADIUMS, levelOf, standFrame, tiers, tierTop, tierZ, isAisle, standTop, standDepth, tvCamera, PITCH } from './stadiums.js?v=my0ufpe3';
 
 const W = 105, H = 68, IDX0 = 8;
 const GOAL_W = 7.32, GOAL_H = 2.44;

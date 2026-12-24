@@ -1,8 +1,9 @@
 /* RetroFoot '98 V14 · jogo ao vivo.
  * O servidor simula; aqui mostra-se o jogo em 3D (ou 2D), o relato sincronizado com a imagem, as estatísticas,
  * os comandos do treinador (tática, substituições, intervalo) e os resultados dos outros jogos. */
-import { S, esc, num, speedSlider, actions, changes, on, emit, myClub, club, clubName, crest, matchKits, shortName, run, post, toast, isLocal, standingsOf, ext, posChip, safeColor } from './core.js?v=my0m553n';
-import { register, panel, empty } from './screens/registry.js?v=my0m553n';
+import { S, esc, num, speedSlider, actions, changes, on, emit, myClub, club, clubName, crest, matchKits, shortName, run, post, toast, isLocal, standingsOf, ext, posChip, safeColor } from './core.js?v=my0ufpe3';
+import { register, panel, empty } from './screens/registry.js?v=my0ufpe3';
+import { sound } from './sound.js?v=my0ufpe3';   // V25
 
 const L = window.__rfLive = { view: null, kind: null, matchId: null, since: 0, timer: null, inflight: false, shownTick: 0, shownClock: 0, shownScore: null, struct: '', evKey: '', pick: null, seen: {}, lastFetch: 0 };
 const ICON = { goal: '⚽', penalty: '⚽', 'penalty-award': '🎯', 'penalty-miss': '✖', card: '🟨', red: '🟥', injury: '✚', sub: '⇄', subwait: '⏳', tactics: '♟', shot: '◎', whistle: '📣', offside: '⚑', play: '·', pass: '·' };
@@ -23,7 +24,7 @@ const skipBtn = () => canSkip() ? `<button class="btn small ${L.skipping ? 'ghos
 const prefView = () => (L.no3d ? '2d' : localStorage.getItem('rf14-view') || '3d');   // V23: no3d = the 3D gave up in this visit; the coach's own choice is kept
 
 function destroyView() { L.view?.destroy(); L.view = null; L.kind = null; }
-function stopLive() { clearInterval(L.timer); L.timer = null; destroyView(); L.matchId = null; }
+function stopLive() { clearInterval(L.timer); L.timer = null; destroyView(); sound.stop(); L.matchId = null; }
 on('leave', stopLive);
 on('world', ({ prev, next }) => { if (S.screen === 'jogo' && prev.actingAs !== next.actingAs) { L.pick = null; destroyView(); L.matchId = null; emit('rerender'); } });
 on('live', () => { if (S.screen === 'jogo') patch(); });
@@ -56,7 +57,7 @@ register('jogo', {
           <div class="replay-tag" id="replayTag" hidden><span>REPETIÇÃO</span><button class="btn small" data-act="skip-replay">Saltar ›</button></div>
           <div id="stageOverlay"></div>
         </div>
-        <div class="stage-tools">${speedSlider(true)}${prefView() === '3d' ? `<div class="seg" id="camSeg">${cams.map(([k, l]) => `<button class="${cam === k ? 'on' : ''}" data-act="cam" data-cam="${k}">${l}</button>`).join('')}</div>` : ''}${prefView() === '3d' ? `<button class="btn small ghost" data-act="radar" title="Mostrar ou esconder o radar">Radar</button><button class="btn small ghost ${replaysOn() ? 'on' : ''}" data-act="replays" title="Repetir os golos">Repetições ${replaysOn() ? 'sim' : 'não'}</button>` : ''}<div class="seg">${[['3d', '3D'], ['2d', '2D']].map(([k, l]) => `<button class="${prefView() === k ? 'on' : ''}" data-act="live-view" data-v="${k}">${l}</button>`).join('')}</div></div>
+        <div class="stage-tools">${speedSlider(true)}${prefView() === '3d' ? `<div class="seg" id="camSeg">${cams.map(([k, l]) => `<button class="${cam === k ? 'on' : ''}" data-act="cam" data-cam="${k}">${l}</button>`).join('')}</div>` : ''}${prefView() === '3d' ? `<button class="btn small ghost" data-act="radar" title="Mostrar ou esconder o radar">Radar</button><button class="btn small ghost ${replaysOn() ? 'on' : ''}" data-act="replays" title="Repetir os golos">Repetições ${replaysOn() ? 'sim' : 'não'}</button>` : ''}${soundBtn()}<div class="seg">${[['3d', '3D'], ['2d', '2D']].map(([k, l]) => `<button class="${prefView() === k ? 'on' : ''}" data-act="live-view" data-v="${k}">${l}</button>`).join('')}</div></div>
         <div class="squad-bar" id="squadBar">${squadBarHTML(m)}</div>
         <div class="ticker"><span class="dotlive"></span><span id="ticker">${esc(home.name)} – ${esc(away.name)} · ${m.cup ? esc(S.world.live.cupStage || 'Taça') : `${m.division}.ª Divisão`}${m.derby ? ' · dérbi' : ''}</span></div>
         ${liveTabsHTML(m)}
@@ -157,10 +158,10 @@ function patchScores(box, withWatch) {
     if (sc.flash) { r.classList.remove('flash'); void r.offsetWidth; r.classList.add('flash'); }
   }
 }
-function statsHTML(m) {
+export function statsHTML(m) {
   const row = (label, a, b, fmt = v => v) => { const t = (+a || 0) + (+b || 0), lp = t ? Math.max(4, Math.round(a / t * 100)) : 50; const k = matchKits(club(m.home), club(m.away)); return `<div class="statrow"><span>${fmt(a || 0)}</span><span class="lbl">${label}</span><span>${fmt(b || 0)}</span><div class="bars"><i style="width:${lp}%;background:${safeColor(k.home[0])}"></i><i style="width:${100 - lp}%;background:${safeColor(k.away[0])}"></i></div></div>`; };
   const p = m.possession || {};
-  return row('Posse de bola', p.home, p.away, v => v + '%') + row('Remates', m.shots?.home, m.shots?.away) + row('À baliza', m.shotsOnTarget?.home, m.shotsOnTarget?.away) + row('Golos esperados', m.xg?.home, m.xg?.away, v => Number(v).toFixed(2)) + row('Passes certos', m.accuratePasses?.home, m.accuratePasses?.away) + row('Cantos', m.corners?.home, m.corners?.away) + row('Faltas', m.fouls?.home, m.fouls?.away) + row('Foras de jogo', m.offsides?.home, m.offsides?.away);
+  return row('Posse de bola', p.home, p.away, v => v + '%') + row('Remates', m.shots?.home, m.shots?.away) + row('À baliza', m.shotsOnTarget?.home, m.shotsOnTarget?.away) + row('Golos esperados', m.xg?.home, m.xg?.away, v => Number(v).toFixed(2).replace('.', ',')) + row('Passes certos', m.accuratePasses?.home, m.accuratePasses?.away) + row('Cantos', m.corners?.home, m.corners?.away) + row('Faltas', m.fouls?.home, m.fouls?.away) + row('Foras de jogo', m.offsides?.home, m.offsides?.away);
 }
 // V14.4: under the pitch — tabs for live scores, match stats and both teams' players (fatigue, goals, shots, cards)
 // V16: one tab per team (your team's tab is where substitutions are made)
@@ -320,6 +321,12 @@ function controlsHTML(m, side) {
 }
 const structOf = (m, side) => [m.id, m.phase, m.substitutions?.[side], (m.pendingSubs || []).length, (m.lineups?.[side] || []).join(','), m.halfReady?.[side], (m.injured || []).join(','), (m.sentOff || []).join(','), L.subOut].join('|');
 
+// V25: sound of the match on or off (the volume is in Opções)
+const soundLabel = () => (sound.on ? 'Som sim' : 'Som não');
+const soundBtn = () => `<button class="btn small ghost snd ${sound.on ? 'on' : ''}" data-act="sound" aria-pressed="${sound.on}" title="Ligar ou desligar o som do jogo">${soundLabel()}</button>`;
+actions.sound = el => { sound.toggle(); const b = el?.closest?.('button'); if (b) { b.classList.toggle('on', sound.on); b.setAttribute('aria-pressed', sound.on); b.textContent = soundLabel(); } };
+sound.init(() => !!S.world);
+
 // ---------------------------------------------------------------- mount and patch
 let mountSeq = 0;
 // V23: the graphics card dropped the picture (or the players' model did not load). It used to switch to 2D for good; now
@@ -344,13 +351,14 @@ async function mount() {
   destroyView(); L.stage = stage;
   if (L.matchId !== m.id) { L.since = 0; L.shownScore = null; L.evKey = ''; L.shownTick = 0; }
   L.matchId = m.id; L.since = 0;
+  sound.start(m.id, { home: club(m.home), derby: m.derby });   // V25
   const home = club(m.home), away = club(m.away), kits = matchKits(home, away);
   const side = sideOf(m);
   L.struct = side ? structOf(m, side) : '';
   let made = false;
   if (want === '3d') {
     try {
-      const mod = await import('./stadium3d.js?v=my0m553n');
+      const mod = await import('./stadium3d.js?v=my0ufpe3');
       if (seq !== mountSeq || document.getElementById('stage') !== stage) return;
       if (mod.webglAvailable()) {
         // V15: the home club's stadium (its level) and a crowd that fits its size and the division
@@ -390,6 +398,7 @@ async function poll() {
     if (!r.ok) return;
     const d = await r.json();
     if (S.world?.id !== wid || L.matchId !== mid || d.matchId !== mid) return;
+    sound.push(d);   // V25: before the view, which starts showing it at once
     L.view?.push(d);
     if (d.frames?.length) L.since = d.frames[d.frames.length - 1][0];
     overlay(d.phase);
@@ -519,6 +528,7 @@ function contrastOn(hex) {
   return (r * 299 + g * 587 + b * 114) / 1000 > 150 ? '#111' : '#fff';
 }
 function onFrame(f) {
+  sound.frame(f, { replay: !!L.view?.replaying });   // V25: the sound follows the picture, repetitions too
   if (L.view?.replaying) { offsideCaption(); const lab = document.getElementById('ownerLabel'); if (lab) lab.hidden = true; const pm = document.getElementById('pMarks'); if (pm && pm.innerHTML) pm.innerHTML = ''; return; }   // a replay: score, clock, commentary and bar stay where the match is
   L.shownClock = f.clock; L.shownTick = f.playhead;
   const m = watched(); if (!m) return;
@@ -755,39 +765,6 @@ actions['live-sub'] = () => {
   L.subOut = null;
   run(() => post('live-sub', { outId, inId }), r => r?.result?.pending ? 'Substituição pronta: entra quando a bola sair.' : 'Substituição feita.');
 };
-
-// ---------------------------------------------------------------- round summary (after every game of the round has finished)
-const PRE_KEY = 'rf14-pre-round';
-on('stage', ({ to, next }) => {
-  if (to !== 'live' || !S.world) return;
-  const pos = {};
-  for (const d of [1, 2, 3, 4]) standingsOf(d).forEach((c, i) => { pos[c.id] = i; });
-  try { sessionStorage.setItem(PRE_KEY, JSON.stringify({ world: S.world.id, season: next.season, roundsPlayed: next.roundsPlayed, cup: !!next.live?.cup, cupName: next.live?.cupName || '', cupStage: next.live?.cupStage || '', pos })); } catch { /* ignore */ }
-});
-function preRound() { try { const p = JSON.parse(sessionStorage.getItem(PRE_KEY)); return p && p.world === S.world?.id ? p : null; } catch { return null; } }
-register('resumo', {
-  label: 'Resumo da jornada', title: 'Resumo da jornada', when: () => S.world?.stage !== 'live' && !!myClub(),
-  render() {
-    const w = S.world, t = myClub(), pre = preRound(), e = ext();
-    const cup = pre?.cup && e.lastCupResults;
-    const games = cup ? e.lastCupResults.games : (w.results || []).filter(g => club(g.home)?.div === t.div || club(g.away)?.div === t.div);
-    const own = games.find(g => g.home === t.id || g.away === t.id);
-    let headline = '<p class="muted">O teu clube não jogou nesta ronda.</p>';
-    if (own) {
-      const side = own.home === t.id ? 'home' : 'away', gf = side === 'home' ? own.hg : own.ag, ga = side === 'home' ? own.ag : own.hg;
-      const won = own.pens ? own.pens[side] > own.pens[side === 'home' ? 'away' : 'home'] : gf > ga;
-      const verdict = own.pens ? (won ? 'Passaste nos penáltis!' : 'Eliminado nos penáltis') : gf > ga ? 'Vitória!' : gf < ga ? 'Derrota' : 'Empate';
-      headline = `<div class="final-head"><small>${verdict}</small><div class="final-score"><span>${crest(club(own.home), 'l')}<b>${esc(clubName(own.home))}</b></span><strong>${own.hg} – ${own.ag}</strong><span>${crest(club(own.away), 'l')}<b>${esc(clubName(own.away))}</b></span></div>${own.pens ? `<p class="muted">Penáltis: ${own.pens.home} – ${own.pens.away}</p>` : ''}</div>`;
-    }
-    const sameSeason = pre && pre.season === w.season;
-    const rows = standingsOf(t.div).map((c, i) => ({ c, ...w.standings[c.id], move: sameSeason && !cup && pre.pos[c.id] !== undefined ? pre.pos[c.id] - i : 0 }));
-    const results = `<div class="scores">${games.map(g => `<div class="sc ${[g.home, g.away].includes(t.id) ? 'mine' : ''}"><span>${esc(clubName(g.home))}</span><b>${g.hg} – ${g.ag}${g.pens ? ` <small>(${g.pens.home}-${g.pens.away} gp)</small>` : ''}</b><span>${esc(clubName(g.away))}</span><small></small></div>`).join('')}</div>`;
-    const title = cup ? `${esc(e.lastCupResults.name)} · ${esc(e.lastCupResults.stage)}` : `Jornada ${w.roundsPlayed ? Math.min(24, w.round || 24) : 1} terminada`;
-    return `<div class="round-summary">${panel(title, headline + `<div class="row end" style="margin-top:12px"><button class="btn" data-act="go" data-screen="jornada">Todos os resultados e golos</button><button class="btn primary" data-act="go" data-screen="inicio">Continuar</button></div>`)}
-      <div class="cols">${panel(cup ? 'Resultados da eliminatória' : `Resultados · ${t.div}.ª Divisão`, results)}
-      ${panel(`Classificação · ${t.div}.ª Divisão`, tableHTML(rows, t.id, t.div) + (cup ? '<p class="muted">Jogo de taça: a classificação do campeonato não mexeu.</p>' : ''))}</div></div>`;
-  }
-});
 
 // full screen for the live match: the picture fills the phone, the controls sit on top of it
 const root = document.documentElement;
