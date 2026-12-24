@@ -102,7 +102,7 @@ const SECTORS = [['G', 'Baliza'], ['D', 'Defesa'], ['M', 'Meio-campo'], ['A', 'A
 // ---------------------------------------------------------------- suggestions
 // Only answers that the match engine was seen to reward against that kind of side: `node tools/scout-exp.js check` plays
 // each one against the AI styles of the same `kind`, and the ones that did not beat the plain tactic clearly are not here.
-// `gain` = expected goals per match won by the change (engine of c97b8bc, mean of the runs). Best first within each kind. After a change to
+// `gain` = expected goals per match won by the change (engine of V25, 252 matches each, error 0.08). Best first within each kind. After a change to
 // the engine run the tool again: take out the lines that stopped helping and reorder the rest.
 const is = (c, k, v) => c.style[k]?.v === v;
 const KINDS = {
@@ -111,14 +111,13 @@ const KINDS = {
 };
 const UP = { title: 'Sobe a linha defensiva', set: { line: 'Subida' } }, ATTACK = { title: 'Joga ao ataque', set: { m: 'Atacar' } };
 const TIPS = [
-  { kind: 'pressao', gain: 0.37, ...UP, why: 'Eles pressionam muito: com a linha subida a equipa fica mais junta e eles chegam menos vezes à tua baliza.' },
-  { kind: 'pressao', gain: 0.30, title: 'Joga com calma', set: { tempo: 'Lento' }, why: 'Não te deixes apressar pela pressão deles: com ritmo lento escolhes melhor o passe e perdes menos bolas.' },
-  { kind: 'ofensivos', gain: 0.45, ...UP, why: 'Eles atacam com muita gente: com a linha subida travas os ataques mais longe da tua baliza.' },
-  { kind: 'ofensivos', gain: 0.44, ...ATTACK, why: 'Quando eles sobem deixam espaço atrás: com mais gente na frente aproveitas esse espaço.' },
-  { kind: 'linha-baixa', gain: 0.35, ...ATTACK, why: 'Eles defendem recuados e deixam-te chegar perto da área: mete lá mais gente.' },
-  { kind: 'linha-baixa', gain: 0.20, ...UP, why: 'Eles ficam lá atrás: sobe a equipa toda e defende mais longe da tua baliza.' },
-  { kind: 'fechados', gain: 0.27, ...UP, why: 'Eles jogam à defesa e atacam com pouca gente: podes defender mais à frente.' },
-  { kind: 'normais', gain: 0.36, ...ATTACK, why: 'É uma equipa equilibrada, que não arrisca muito: toma tu a iniciativa.' }
+  { kind: 'pressao', gain: 0.24, ...UP, why: 'Eles pressionam muito: com a linha subida a equipa fica mais junta e eles chegam menos vezes à tua baliza.' },
+  { kind: 'ofensivos', gain: 0.24, ...UP, why: 'Eles atacam com muita gente: com a linha subida travas os ataques mais longe da tua baliza.' },
+  { kind: 'ofensivos', gain: 0.50, ...ATTACK, why: 'Quando eles sobem deixam espaço atrás: com mais gente na frente aproveitas esse espaço.' },
+  { kind: 'linha-baixa', gain: 0.54, ...ATTACK, why: 'Eles defendem recuados e deixam-te chegar perto da área: mete lá mais gente.' },
+  { kind: 'linha-baixa', gain: 0.18, ...UP, why: 'Eles ficam lá atrás: sobe a equipa toda e defende mais longe da tua baliza.' },
+  { kind: 'fechados', gain: 0.19, title: 'Joga com calma', set: { tempo: 'Lento' }, why: 'Eles fecham-se à defesa: com ritmo lento escolhes melhor o passe e perdes menos bolas.' },
+  { kind: 'normais', gain: 0.35, ...ATTACK, why: 'É uma equipa equilibrada, que não arrisca muito: toma tu a iniciativa.' }
 ];
 function suggest(c) {
   const used = new Set(), key = x => Object.keys(x.set)[0];

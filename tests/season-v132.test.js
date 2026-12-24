@@ -38,12 +38,12 @@ test('V13.2: época completa com tática fina, leilões, cláusulas, formação,
   const offers = club.view(w, A).sponsorOffers; assert.equal(offers.length, 3); club.chooseSponsor(w, A, 'objetivo');
 
   // auction between coaches: A sells, B bids high enough to beat the AI
-  const sale = [...A.players].sort((a, b) => a.skill - b.skill)[1];
+  const sale = A.players.filter(p => p.pos !== 'G').sort((a, b) => a.skill - b.skill)[1];
   const auc = market.createAuction(w, A, sale.id, 100, 1);
   B.budget += 60000; market.bid(w, B, auc.id, core.valuation(sale) * 2);
   // release clause: A takes a player from an AI club in its division
   const bot = w.clubs.find(c => c.div === 4 && c.id !== A.id && c.id !== B.id);
-  const victim = [...bot.players].sort((a, b) => a.skill - b.skill)[0];
+  const victim = bot.players.filter(p => p.pos !== 'G').sort((a, b) => a.skill - b.skill)[0];
   A.budget += 60000; market.payClause(w, A, victim.id);
   assert.ok(A.players.some(p => p.id === victim.id));
   assert.throws(() => market.payClause(w, A, bot.players[0].id), /uma cláusula por jornada/);
