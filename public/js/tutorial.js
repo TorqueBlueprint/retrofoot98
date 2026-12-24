@@ -128,7 +128,7 @@ export function helpHTML() {
   return `<div class="help"><p class="lead">És o treinador: preparas a equipa, vês o jogo e geres o clube, jornada a jornada.</p>${WEEK}
     <h4>Onde está cada coisa</h4>
     <dl class="help-map"><dt>Início</dt><dd>O próximo jogo e a lista do que falta ver antes de jogar.</dd>
-      <dt>Equipa</dt><dd>O onze e a tática, o plantel (lesões, contratos) e o treino.</dd>
+      <dt>Equipa</dt><dd>O onze e a tática, o relatório do adversário, o plantel (lesões, contratos) e o treino.</dd>
       <dt>Mercado</dt><dd>Procurar jogadores, negociar, agentes livres, leilões e vendas.</dd>
       <dt>Clube</dt><dd>Finanças e estádio, staff, formação e olheiros, e a tua carreira.</dd>
       <dt>Competições</dt><dd>Classificações, resultados, taças e o quadro de honra.</dd>

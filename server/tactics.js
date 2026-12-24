@@ -92,11 +92,45 @@ function checkPlanB(t, m, side) {
   return pb.set;
 }
 
-/** Bots get sensible defaults so that the AI also uses the new options. */
-function botTactics(t) {
-  if (t.tactics) return;
-  const r = Math.random();
-  t.tactics = { line: r < 0.25 ? 'Recuada' : r > 0.8 ? 'Subida' : 'Normal', trap: Math.random() < 0.15, tempo: 'Normal', width: 'Normal', pass: Math.random() < 0.3 ? 'Direto' : 'Misto', cornerCB: Math.random() < 0.5, setp: {} };
+// ---------------------------------------------------------------- V25: every AI club has a style of its own
+// Until V24 they all played 4-4-2, Normal, Normal, so there was nothing to scout. The style comes from the club's id: it is
+// the same all season (and in saves from before V25) and nothing has to be stored. Each one mixes settings that pull in
+// opposite directions, so that no style is worth more than another and the goals per match stay where they were
+// (measured with `node tools/scout-exp.js styles`). One line = one style in one formation; n = how many clubs get it.
+const STYLES = [
+  { k: 'equilibrio', n: 2, f: '4-4-2', set: {} },
+  { k: 'equilibrio', n: 2, f: '4-4-2', set: { pass: 'Direto' } },
+  { k: 'pressao', n: 2, f: '4-4-2', set: { i: 'Alta', line: 'Subida', trap: true } },
+  { k: 'pressao', n: 1, f: '4-2-4', set: { i: 'Alta', line: 'Subida', trap: true } },
+  { k: 'posse', n: 2, f: '4-3-3', set: { pass: 'Curto', tempo: 'Lento', line: 'Recuada' } },
+  { k: 'posse', n: 1, f: '3-5-2', set: { pass: 'Curto', tempo: 'Lento', line: 'Recuada' } },
+  { k: 'contra', n: 2, f: '4-4-2', set: { pass: 'Direto', tempo: 'Lento', line: 'Recuada' } },
+  { k: 'contra', n: 1, f: '5-3-2', set: { pass: 'Direto', tempo: 'Lento', line: 'Recuada' } },
+  { k: 'ferrolho', n: 1, f: '4-5-1', set: { m: 'Defender', tempo: 'Lento', pass: 'Direto' } },
+  { k: 'alas', n: 2, f: '4-3-3', set: { width: 'Largo', pass: 'Direto' } },
+  { k: 'alas', n: 1, f: '3-5-2', set: { width: 'Largo', pass: 'Direto' } },
+  { k: 'ataque', n: 2, f: '4-4-2', set: { m: 'Atacar', line: 'Recuada', pass: 'Direto' } },
+  { k: 'ataque', n: 1, f: '3-4-3', set: { m: 'Atacar', line: 'Recuada', pass: 'Direto' } }
+];
+const BAG = STYLES.flatMap(s => Array(s.n).fill(s));
+const fullStyle = s => ({ k: s.k, f: s.f, m: 'Normal', i: 'Normal', line: 'Normal', tempo: 'Normal', width: 'Normal', pass: 'Misto', trap: false, ...s.set });
+const styleHash = s => { let h = 2166136261; for (const c of String(s)) h = Math.imul(h ^ c.charCodeAt(0), 16777619); h ^= h >>> 15; h = Math.imul(h, 2246822507); return (h ^ (h >>> 13)) >>> 0; };
+/** How this club plays when no human coaches it. */
+function styleOf(t) {
+  const h = styleHash(t.id);
+  return { ...fullStyle(BAG[h % BAG.length]), cornerCB: (h >>> 16) % 2 === 0 };
+}
+/** The style's formation if there are enough players fit for it; otherwise the plain 4-4-2. */
+function fitFormation(t, f) {
+  const counts = require('./core').FORMATIONS[f], ok = p => !(p.injury > 0) && !(p.susp > 0);
+  return counts && ['G', 'D', 'M', 'A'].every((pos, i) => t.players.filter(p => p.pos === pos && ok(p)).length >= counts[i]) ? f : '4-4-2';
+}
+/** Puts the club's style on an AI club before a match (and clears what a coach who has left had prepared). */
+function applyStyle(t, formation) {
+  const s = styleOf(t);
+  t.formation = formation || fitFormation(t, s.f); t.mentality = s.m; t.intensity = s.i;
+  t.tactics = { line: s.line, trap: s.trap, tempo: s.tempo, width: s.width, pass: s.pass, cornerCB: s.cornerCB, setp: {} };
+  t.instructions = {}; t.planB = null;
 }
 
-module.exports = { OPTIONS, setAdvanced, setSlots, checkPlanB, botTactics };
+module.exports = { OPTIONS, STYLES, fullStyle, setAdvanced, setSlots, checkPlanB, styleOf, fitFormation, applyStyle };

@@ -50,6 +50,7 @@ Não precisa de instalar mais nada (o jogo não tem dependências externas; o mo
 
 ## Menus
 - **O clube**: Início, Carreira, Finanças (estádio, bilhetes, patrocínios, contratos, extrato), Staff, Formação e olheiros.
+- **Adversário**: relatório do próximo jogo (classificação, forma, casa e fora, onze provável, como costumam jogar, jogadores perigosos, setor a setor, ausências e jogos anteriores) com sugestões que se aplicam e se desfazem com um botão. Usa só o que já se viu em jogos passados; quanto melhor o analista tático e os olheiros, mais certo fica. Cada clube da IA tem agora um estilo próprio.
 - **A equipa**: Plantel e onze (quadro tático: tocas num titular e depois noutro jogador para trocar), Tática (instruções, bolas paradas, plano B), Treino.
 - **Mercado**: Procurar jogadores, Negociações, Agentes livres, Leilões e cláusulas, Vender jogadores.
 - **Competições**: Classificações, Jornada e resultados, Taças, Quadro de honra.

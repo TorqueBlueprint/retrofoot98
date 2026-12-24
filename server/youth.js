@@ -149,6 +149,7 @@ function maskClubs(w, viewerClub) {
     const mine = viewerClub && c.id === viewerClub.id;
     const out = { ...c };
     if (!mine) { delete out.tactics; delete out.instructions; delete out.planB; delete out.ledger; delete out.youth; delete out.scoutUsed; }
+    if (!mine) require('./scouting').maskRival(w, c, out);   // V25: a human rival's saved tactic and eleven stay on the server
     out.players = c.players.map(p => {
       ensurePotential(p);
       const k = knowledge(w, viewerClub, c, p.id);

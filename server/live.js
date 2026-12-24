@@ -9,6 +9,7 @@ const tactics = require('./tactics');
 const social = require('./social');
 const ratings = require('./ratings');
 const summary = require('./summary');
+const scouting = require('./scouting');
 
 const id = () => core.id();
 const clamp = core.clamp;
@@ -40,6 +41,7 @@ function lineupPlayers(t, ids) { return ids.map(pid => t.players.find(p => p.id 
 const unavailable = p => (p.injury || 0) > 0 || (p.susp || 0) > 0;
 function botLineup(t) {
   // AI clubs leave injured and suspended players out when possible.
+  tactics.applyStyle(t);   // V25: the club's own style, formation included
   const counts = core.FORMATIONS[t.formation] || core.FORMATIONS['4-4-2'];
   const out = [];
   ['G', 'D', 'M', 'A'].forEach((pos, i) => {
@@ -93,13 +95,14 @@ function fixLineup(w, t) {
 
 function newEngine(w, m) {
   const a = core.club(w, m.home), b = core.club(w, m.away);
-  const teams = [a, b].map((t, i) => { const ids = m.lineups[i ? 'away' : 'home']; if (!memberTeam(w, t.id)) tactics.botTactics(t); return { formation: t.formation, mentality: t.mentality, intensity: t.intensity, tactics: t.tactics, instructions: t.instructions, spirit: features.spirit(t, ids), players: lineupPlayers(t, ids) }; });
+  const teams = [a, b].map((t, i) => { const ids = m.lineups[i ? 'away' : 'home']; if (!t.tactics && !memberTeam(w, t.id)) tactics.applyStyle(t, t.formation); return { formation: t.formation, mentality: t.mentality, intensity: t.intensity, tactics: t.tactics, instructions: t.instructions, spirit: features.spirit(t, ids), players: lineupPlayers(t, ids) }; });
   m.derby = social.derbyOf(w, a, b);
   if (m.derby) teams[0].derby = teams[1].derby = true;
   const seed = (parseInt(String(m.id).slice(0, 8), 16) ^ (Date.now() & 0xffffffff)) >>> 0;
   const e = engine.create(teams, seed);
   e.teamNames = [a.name, b.name];
   e.wall = Date.now();
+  e.shown = scouting.shown(teams);   // V25: what both sides show at kick-off, for the opponent reports of the next rounds
   return e;
 }
 
@@ -499,7 +502,7 @@ function ownSide(m, tid) { return m.home === tid ? 'home' : m.away === tid ? 'aw
 /** Match object without the engine internals, plus each player's condition (%). */
 function publicMatch(m) {
   if (!m) return null;
-  const { eng, ...rest } = m;
+  const { eng, tacSnap, ...rest } = m;   // V25: tacSnap is a coach's saved tactic: it stays here
   if (eng) { rest.condition = engine.energies(eng); rest.sentOff = eng.players.filter(p => p.off).map(p => p.id); rest.cards = Object.fromEntries(eng.players.filter(p => p.yc).map(p => [p.id, p.yc])); }
   return rest;
 }

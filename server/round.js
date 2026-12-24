@@ -4,9 +4,12 @@ const game = require('./core'), live = require('./live'), features = require('./
 const transfers = require('./transfers'), summary = require('./summary');
 game.marketOpen = w => transfers.windowOpen(w);
 const youth = require('./youth'), club = require('./club'), social = require('./social'), honours = require('./honours');
+const scouting = require('./scouting');   // V25: the opponent report
 function ensureAll(w) { w.options ||= { speed: 'normal', windows: true }; features.ensureWorld(w); youth.ensureWorld(w); club.ensureWorld(w); transfers.ensureFreeAgents(w); }
 game.onSeasonEnd = w => { const pre = { season: w.season, div: Object.fromEntries(w.clubs.map(c => [c.id, c.div])) }; club.evaluateSponsors(w, pre, w.cups?.list); honours.closeSeason(w, pre); };
 function clauseView(w, me) { const out = {}; for (const c of w.clubs) for (const p of c.players) { const exact = market.clauseOf(w, c, p); const k = me ? youth.knowledge(w, me, c, p.id) : 1; out[p.id] = k >= 2 ? { v: exact } : { v: Math.round(exact / 5000) * 5000, approx: true }; } return out; }
+// V25: a report that fails must never keep a coach out of the game
+function opponentView(w, me) { try { return scouting.report(w, me); } catch (e) { console.error('Relatório do adversário:', e); return null; } }
 function stateForWorld(w, u, account) {
   const snap = game.snapshot(w, u.id, account);
   const mm = game.member(w, u.id), me = mm?.clubId ? game.club(w, mm.clubId) : null;
@@ -17,7 +20,7 @@ function stateForWorld(w, u, account) {
   if (w.live && snap.live) Object.assign(snap.live, { cup: w.live.cup || null, cupName: w.live.cupName || null, cupStage: w.live.cupStage || null, quick: !!w.live.quick });
   let nextDerby = null;
   if (me && w.stage !== 'live') { const f = w.fixtures[me.div - 1]?.[w.round]?.find(g => g.home === me.id || g.away === me.id); if (f) nextDerby = social.derbyOf(w, game.club(w, f.home), game.club(w, f.away)); }
-  return { ...snap, quick: !!w.quick, ext: { ...features.view(w, u.id), auctions: market.view(w), clauses: clauseView(w, me), youth: youth.view(w, me), club: club.view(w, me), social: social.view(w, u.id), ...honours.view(w, u.id), tacticOptions: tactics.OPTIONS, market: transfers.view(w, me), recaps: summary.view(w, u.id), lastRound: w.lastRound || null, nextDerby, isHost: w.hostId === u.id, kickoff: me && w.stage !== 'live' ? live.kickoffPlan(me).swaps : [] } };
+  return { ...snap, quick: !!w.quick, ext: { ...features.view(w, u.id), auctions: market.view(w), clauses: clauseView(w, me), youth: youth.view(w, me), club: club.view(w, me), social: social.view(w, u.id), ...honours.view(w, u.id), tacticOptions: tactics.OPTIONS, market: transfers.view(w, me), recaps: summary.view(w, u.id), lastRound: w.lastRound || null, nextDerby, isHost: w.hostId === u.id, kickoff: me && w.stage !== 'live' ? live.kickoffPlan(me).swaps : [], opponent: opponentView(w, me) } };
 }
 /**
  * V21: after the matches. Injuries heal one round at a time (those picked up today start counting next round), a
@@ -55,7 +58,7 @@ function recover(w) {
 }
 /** League round or cup round finished: standings, finances, careers, cups, auctions, youth, social, honours. */
 function completeRound(w) {
-  const outcomes = live.results(w); w._events = []; honours.recordScorers(w);
+  const outcomes = live.results(w); w._events = []; honours.recordScorers(w); scouting.record(w);
   // V25: end-of-match summaries (before anything moves: table, squads, season). A fault here must never hold the round
   try { summary.collect(w); } catch (e) { console.error('Resumo do jogo:', e); }
   recover(w);
@@ -77,4 +80,4 @@ function completeRound(w) {
   honours.afterRound(w, outcomes, w._events); delete w._events;
   return outcomes;
 }
-module.exports = { recover, transfers, ensureAll, stateForWorld, completeRound, youth, club, social, honours, market, tactics, features };
+module.exports = { recover, transfers, ensureAll, stateForWorld, completeRound, youth, club, social, honours, market, tactics, features, scouting };

@@ -689,7 +689,7 @@ function snapshot(w, uid, account) {
     readyTimeoutMinutes: w.readyTimeoutMinutes,
     hostId: w.hostId,
     stage: w.stage || "prepare",
-    live: w.live ? { startedAt: w.live.startedAt, matches: w.live.matches.map((m) => ({ ...m, roll: null, eng: undefined })) } : null,
+    live: w.live ? { startedAt: w.live.startedAt, matches: w.live.matches.map((m) => ({ ...m, roll: null, eng: undefined, tacSnap: undefined })) } : null,
     me: uid,
     members: w.members.map((m) => ({ ...m, offer: m.userId === uid ? m.offer : undefined, name: m.localName || account(m.userId)?.name || "Treinador" })),
     options: w.options || { speed: "normal", windows: true },

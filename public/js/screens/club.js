@@ -2,6 +2,7 @@
 import { S, emit, esc, num, money, season, POS, actions, forms, changes, me, myClub, club, clubName, ownerOf, ext, locked, isLocal, standingsOf, crest, posChip, portrait, stars, knowDots, skillText, valueOf, findPlayer, bar, timeAgo, modal, closeModal, run, post, toast, confirmBox, DIV_CAP } from '../core.js';
 import { copyNotice } from '../backup.js';
 import { register, panel, head, tabs, empty, SCREENS, seenThisRound } from './registry.js';
+import { opponentCard } from './opponent.js';
 
 // V22: a player who cannot play the next match (injured, or suspended after a red card) and the mark shown for it everywhere
 export const unavailable = p => (p.injury || 0) > 0 || (p.susp || 0) > 0;
@@ -104,23 +105,6 @@ function nextFixture(t) {
   }
   return { game: w.fixtures[t.div - 1]?.find(g => g.home === t.id || g.away === t.id) || null };
 }
-// V16: report on the next opponent — table position, last 5 results, usual shape and how strong his eleven is
-function oppReportHTML(t, g) {
-  if (!g) return '';
-  const opp = club(g.home === t.id ? g.away : g.home); if (!opp) return '';
-  const w = S.world, st = w.standings?.[opp.id], table = standingsOf(opp.div), pos = table.findIndex(c => c.id === opp.id) + 1;
-  const xiAvg = cl => { const ids = cl.lineup?.length ? cl.lineup : []; const ps = ids.map(id => cl.players.find(p => p.id === id)).filter(Boolean); const list = ps.length ? ps : [...cl.players].sort((a, b) => b.skill - a.skill).slice(0, 11); return list.reduce((a, p) => a + p.skill, 0) / Math.max(1, list.length); };
-  const oa = xiAvg(opp), ma = xiAvg(t), diff = oa - ma;
-  const form = (st?.form || '').split('').map(r => `<span class="fr fr-${r}" title="${r === 'V' ? 'Vitória' : r === 'E' ? 'Empate' : 'Derrota'}">${r}</span>`).join('') || '<span class="muted">sem jogos</span>';
-  const verdict = diff > 2 ? 'Mais forte do que nós' : diff < -2 ? 'Mais fraco do que nós' : 'Equipas parecidas';
-  const best = [...opp.players].sort((a, b) => b.skill - a.skill)[0];
-  return `<div class="opp-report"><div class="opp-grid">
-    <div><span>Posição</span><b>${pos && st?.played ? pos + '.º' : '—'}</b>${st ? `<small class="muted">${st.pts} pts</small>` : ''}</div>
-    <div><span>Forma</span><div class="forms">${form}</div></div>
-    <div><span>Formação</span><b>${esc(opp.formation || '—')}</b><small class="muted">${esc(opp.mentality || '')}</small></div>
-    <div><span>Força do onze</span><b>${oa.toFixed(1)}</b><small class="${diff > 2 ? 'red' : diff < -2 ? 'green' : 'muted'}">${verdict} (${ma.toFixed(1)})</small></div>
-  </div>${best ? `<p class="muted" style="margin:6px 0 0">Jogador a ter em conta: <b>${esc(best.name)}</b> (${esc(POS[best.pos])}, força ${best.skill}).</p>` : ''}</div>`;
-}
 // V21: what is worth a look before the match, each line with its state and the way there
 function prepList(t) {
   const w = S.world, e = ext();
@@ -159,7 +143,7 @@ register('inicio', {
       : `<p class="nm-note">${nf.cup ? `Esta jornada é da <b>${esc(nf.cup)}</b> e o teu clube não joga. Os resultados vão aparecendo ao vivo.` : 'Sem jogo marcado.'}</p>`;
     // the one obvious thing to do: the button is filled in by the shell with the same state as Continuar in the top bar
     const hero = `<section class="next-match" aria-label="Próximo jogo"><div><span class="nm-kicker">${nf.cup ? 'Próxima eliminatória' : 'Próximo jogo'} · ${kicker}</span>${teams}</div>
-      <div class="nm-cta"><button class="btn primary big" data-cta></button><button class="btn" data-act="go" data-screen="tatica">Preparar o onze e a tática</button></div></section>`;
+      <div class="nm-cta"><button class="btn primary big" data-cta></button><button class="btn" data-act="go" data-screen="tatica">Preparar o onze e a tática</button>${e.opponent ? '<button class="btn" data-act="go" data-screen="adversario">Conhecer o adversário</button>' : ''}</div></section>`;
     const list = prepList(t), left = list.filter(i => i.state !== 'ok').length;
     const alerts = [
       e.career?.offer ? `<div class="notice turf"><b>Proposta de emprego:</b> o ${esc(clubName(e.career.offer.clubId))} quer contratar-te. <button class="linkish" data-act="go" data-screen="carreira">Ver proposta</button></div>` : '',
@@ -175,7 +159,7 @@ register('inicio', {
     const several = w.members.filter(x => x.clubId).length > 1;
     return head(`Olá, ${esc(m.name)}`, `${esc(t.name)} · ${t.div}.ª Divisão · época ${season(w)}`, w.type === 'private' && w.inviteCode ? `<span class="muted">Código de convite</span><button class="btn small" data-act="copy-code" title="Copiar">${esc(w.inviteCode)}</button>` : '') + alerts + hero +
       `<div class="cols wide-left"><div>${panel('Antes do jogo', prepHTML(list), `<span class="tag ${left ? 'amber' : 'turf'}">${left ? `${left} por ver` : 'tudo pronto'}</span>`, true).replace('class="panel"', 'class="panel prep-panel"')}
-        ${g ? panel(`O adversário · ${esc(clubName(g.home === t.id ? g.away : g.home))}`, oppReportHTML(t, g)) : ''}
+        ${opponentCard()}
         ${panel('Notícias do mundo', news ? `<ul class="list news">${news}</ul>` : empty('Sem notícias.'), `<button class="btn ghost small" data-act="go" data-screen="noticias">Ver todas</button>`)}</div>
         <div><div class="figures compact"><div><small>Classificação</small><b>${pos}.º</b><small>${st.pts} pts · ${st.won} V ${st.drawn} E ${st.lost} D</small></div><div><small>Moral</small><b>${t.morale}</b><small>de 100</small></div><div><small>Golos</small><b>${st.gf}–${st.ga}</b><small>marcados e sofridos</small></div><div><small>Mercado</small><b>${mk?.open ? 'Aberto' : 'Fechado'}</b><small>${esc(mk?.open ? (mk.always ? 'sempre aberto' : 'até à jornada ' + mk.closesAfter) : 'abre na jornada ' + (mk?.opensAt || '—'))}</small></div></div>
         ${panel(`${t.div}.ª Divisão`, miniTable(t.div), `<button class="btn ghost small" data-act="go" data-screen="classificacao">Ver todas</button>`, true)}
@@ -255,7 +239,7 @@ register('staff', {
   render() {
     const t = myClub(); if (!t) return empty('Escolhe um clube primeiro.');
     const roles = S.world.staffRoles || {}, lock = locked();
-    const help = { coach: 'Treinos mais eficazes e jovens a crescer mais depressa.', doctor: 'Lesões mais curtas e fisioterapia mais barata.', fitness: 'Recuperação física entre jornadas.', assistant: 'Melhor leitura do jogo: pequena ajuda ao rendimento.', psych: 'Moral do plantel mais estável.', scout: 'Mais relatórios de olheiro por jornada e mais baratos.' };
+    const help = { coach: 'Treinos mais eficazes e jovens a crescer mais depressa.', doctor: 'Lesões mais curtas e fisioterapia mais barata.', fitness: 'Recuperação física entre jornadas.', assistant: 'Relatório do adversário com mais jogos vistos, mais pormenores e mais sugestões.', psych: 'Moral do plantel mais estável.', scout: 'Mais relatórios de olheiro por jornada e mais baratos.' };
     return head('Staff técnico', 'Cada nível custa uma contratação e um salário por jornada.') + `<div class="cols">${Object.entries(roles).map(([k, r]) => {
       const lv = t.staff?.[k] || 0, cost = Math.round(r.fee * (1 + lv * 0.55));
       return panel(esc(r.label), `<p class="muted">${help[k] || ''}</p><dl class="kv"><dt>Nível</dt><dd>${'●'.repeat(lv)}<span class="dim">${'●'.repeat(3 - lv)}</span></dd><dt>Salário</dt><dd>${money(lv * r.wage)} / jornada</dd><dt>Próximo nível</dt><dd>${lv < 3 ? money(cost) : 'máximo'}</dd></dl><div class="row" style="margin-top:10px"><button class="btn small primary" data-act="staff" data-role="${k}" data-kind="hire" ${lv >= 3 || lock ? 'disabled' : ''}>Contratar</button><button class="btn small ghost" data-act="staff" data-role="${k}" data-kind="fire" ${lv <= 0 || lock ? 'disabled' : ''}>Dispensar</button></div>`);

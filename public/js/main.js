@@ -5,6 +5,7 @@ import { loadWorlds, watchLobby, stopLobby, openWorld, closeWorld, refresh, setC
 import { SCREENS, NAV, markSeen } from './screens/registry.js';
 import './screens/club.js';
 import './screens/team.js';
+import './screens/opponent.js';
 import './screens/market.js';
 import './screens/comps.js';
 import './screens/world.js';
