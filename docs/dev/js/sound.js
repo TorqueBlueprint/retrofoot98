@@ -4,7 +4,7 @@
  *   sound     what the pages use: start / push / frame / stop, on-off and volume
  * Nothing is created before the first click (browsers forbid it) and nothing here may ever break the match: the page
  * calls are wrapped, a browser without Web Audio is simply silent. */
-import { makeBank } from './soundbank.js?v=my0ufpe3';
+import { makeBank } from './soundbank.js?v=my0vwz6e';
 
 const clamp = (x, a, b) => Math.max(a, Math.min(b, x));
 const lerp = (a, b, t) => a + (b - a) * t;

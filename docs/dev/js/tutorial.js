@@ -1,7 +1,7 @@
 /* V21 · Primeiro dia guiado: cinco passos curtos (o que é o jogo, como corre uma jornada, onde está o essencial),
  * que se podem saltar a qualquer momento e rever em "Como jogar". Mais as dicas de uma linha nos ecrãs complexos.
  * Nunca prende o jogador: um clique fora do cartão fecha o tutorial. */
-import { S, esc, actions, changes, emit, myClub, closeModal, toast } from './core.js?v=my0ufpe3';
+import { S, esc, actions, changes, emit, myClub, closeModal, toast } from './core.js?v=my0vwz6e';
 
 const KEY = 'rf14-tutorial';
 function load() { try { return JSON.parse(localStorage.getItem(KEY)) || {}; } catch { return {}; } }
@@ -128,7 +128,7 @@ export function helpHTML() {
   return `<div class="help"><p class="lead">És o treinador: preparas a equipa, vês o jogo e geres o clube, jornada a jornada.</p>${WEEK}
     <h4>Onde está cada coisa</h4>
     <dl class="help-map"><dt>Início</dt><dd>O próximo jogo e a lista do que falta ver antes de jogar.</dd>
-      <dt>Equipa</dt><dd>O onze e a tática, o plantel (lesões, contratos) e o treino.</dd>
+      <dt>Equipa</dt><dd>O onze e a tática, o relatório do adversário, o plantel (lesões, contratos) e o treino.</dd>
       <dt>Mercado</dt><dd>Procurar jogadores, negociar, agentes livres, leilões e vendas.</dd>
       <dt>Clube</dt><dd>Finanças e estádio, staff, formação e olheiros, e a tua carreira.</dd>
       <dt>Competições</dt><dd>Classificações, resultados, taças e o quadro de honra.</dd>

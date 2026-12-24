@@ -10,7 +10,7 @@
 //  · settled() / turnStep(): no stepping on the spot from decimetre jitter, no body that snaps round in one frame.
 // Test switch: window.__rfOutfieldOff = true turns reach() and look() off (to measure the difference).
 
-import { travelled } from './legs.js?v=my0ufpe3';
+import { travelled } from './legs.js?v=my0vwz6e';
 
 const actTime = a => a[0] - 1 + (a[1] || 0);
 const wrap = a => Math.atan2(Math.sin(a), Math.cos(a));

@@ -1,16 +1,17 @@
 /* RetroFoot '98 V14 · arranque, menu principal (um jogador / online), entrada no mundo e a moldura do jogo. */
-import { tutorialCheck, hintHTML, helpHTML } from './tutorial.js?v=my0ufpe3';
-import { S, api, on, emit, esc, num, money, season, COUNTRIES, FLAGS, toast, modal, closeModal, confirmBox, actions, forms, changes, me, myClub, crest, isLocal, timeAgo, run, post } from './core.js?v=my0ufpe3';
-import { loadWorlds, watchLobby, stopLobby, openWorld, closeWorld, refresh, setCoach } from './data.js?v=my0ufpe3';
-import { SCREENS, NAV, markSeen } from './screens/registry.js?v=my0ufpe3';
-import './screens/club.js?v=my0ufpe3';
-import './screens/team.js?v=my0ufpe3';
-import './screens/market.js?v=my0ufpe3';
-import './screens/comps.js?v=my0ufpe3';
-import './screens/world.js?v=my0ufpe3';
-import './live.js?v=my0ufpe3';
-import { copyButton, loadButton, loadLine } from './backup.js?v=my0ufpe3';
-import { recapWaiting } from './summary.js?v=my0ufpe3';
+import { tutorialCheck, hintHTML, helpHTML } from './tutorial.js?v=my0vwz6e';
+import { S, api, on, emit, esc, num, money, season, COUNTRIES, FLAGS, toast, modal, closeModal, confirmBox, actions, forms, changes, me, myClub, crest, isLocal, timeAgo, run, post } from './core.js?v=my0vwz6e';
+import { loadWorlds, watchLobby, stopLobby, openWorld, closeWorld, refresh, setCoach } from './data.js?v=my0vwz6e';
+import { SCREENS, NAV, markSeen } from './screens/registry.js?v=my0vwz6e';
+import './screens/club.js?v=my0vwz6e';
+import './screens/team.js?v=my0vwz6e';
+import './screens/opponent.js?v=my0vwz6e';
+import './screens/market.js?v=my0vwz6e';
+import './screens/comps.js?v=my0vwz6e';
+import './screens/world.js?v=my0vwz6e';
+import './live.js?v=my0vwz6e';
+import { copyButton, loadButton, loadLine } from './backup.js?v=my0vwz6e';
+import { recapWaiting } from './summary.js?v=my0vwz6e';
 
 const app = document.getElementById('app');
 let menuBg = null, menuPane = 'home';
@@ -39,7 +40,7 @@ async function startMenuBg() {
   const holder = document.getElementById('menuBg');
   if (!holder || menuBg) return;
   try {
-    const m = await import('./stadium3d.js?v=my0ufpe3');
+    const m = await import('./stadium3d.js?v=my0vwz6e');
     if (!m.webglAvailable() || localStorage.getItem('rf14-no3d') === '1') return;
     if (!document.getElementById('menuBg')) return;
     // phones get a small ground behind the menu (the national stadium is the heaviest scene in the game)

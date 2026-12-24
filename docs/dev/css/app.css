@@ -793,10 +793,34 @@ button.sb-p { font: inherit; color: inherit; border: 1px solid transparent; text
 .opp-report h4 { margin: 0 0 8px; font-size: 13px; }
 .opp-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(120px, 1fr)); gap: 8px; }
 .opp-grid > div { display: flex; flex-direction: column; gap: 2px; }
-.opp-grid span:first-child { font-size: 11px; color: var(--muted, #9fb0c8); text-transform: uppercase; letter-spacing: 0.03em; }
+.opp-grid > div > span:first-child { font-size: 11px; color: var(--muted, #9fb0c8); text-transform: uppercase; letter-spacing: 0.03em; }
 .opp-grid .red { color: #ff8f8f; } .opp-grid .green { color: #7ee2a8; }
 .forms { display: flex; gap: 3px; }
 .fr { width: 20px; height: 20px; display: inline-grid; place-items: center; font-size: 11px; font-weight: 800; border-radius: 3px; color: #fff; }
+/* V25: opponent report (page Adversário, card in Início, strip in Tática) */
+.opp-hint { margin: 12px 0 0; padding-top: 10px; border-top: 1px solid var(--line-soft); color: var(--muted); } .opp-hint b { color: var(--amber); }
+.opp-strip { display: flex; align-items: center; gap: 12px; margin-bottom: 10px; padding: 8px 12px; background: var(--panel); border: 1px solid var(--line-soft); border-radius: var(--radius); }
+.opp-strip > span:not(.crest) { flex: 1; min-width: 0; display: grid; } .opp-strip b { font-family: var(--head); font-size: var(--step-1); line-height: 1.15; } .opp-strip small { color: var(--muted); }
+.opp-fig .forms { margin: 5px 0 4px; } .opp-fig > div.now { box-shadow: inset 0 3px 0 var(--amber); }
+.opp-do { border-color: var(--turf-deep); }
+.opp-tips { list-style: none; margin: 0; padding: 0; display: grid; }
+.opp-tip { display: flex; align-items: center; gap: 16px; padding: 12px 0; border-top: 1px solid var(--line-soft); } .opp-tip:first-child { border-top: 0; padding-top: 0; } .opp-tip:last-child { padding-bottom: 0; }
+.opp-tip > div:first-child { flex: 1; min-width: 0; } .opp-tip p { margin: 2px 0 4px; }
+.ot-title { font-family: var(--head); font-size: var(--step-1); font-weight: 700; }
+.ot-what { color: var(--muted); display: flex; flex-wrap: wrap; gap: 2px 14px; } .ot-what b { color: var(--chalk); } .ot-what i { font-style: normal; }
+.ot-btn { display: flex; align-items: center; gap: 8px; flex: none; }
+.opp-cols { grid-template-columns: minmax(0, 1fr) minmax(0, 1.35fr); }
+.opp-pitch { max-width: 420px; margin: 0 auto; } .opp-pitch .dot.star i { background: var(--amber); } .opp-cap { margin: 10px 0 0; }
+.opp-style { margin: 0; display: grid; } .opp-style > div { display: grid; grid-template-columns: minmax(110px, 0.8fr) 1fr; align-items: center; padding: 6px 0; border-top: 1px solid var(--line-soft); } .opp-style > div:first-child { border-top: 0; padding-top: 0; }
+.opp-style dt { color: var(--muted); } .opp-style dd { margin: 0; display: flex; align-items: center; gap: 10px; } .opp-style small { color: var(--dim); }
+.os-bar { display: inline-flex; gap: 3px; } .os-bar i { width: 18px; height: 8px; border-radius: 2px; background: var(--line-soft); } .os-bar i.on { background: var(--amber); }
+.opp-list { list-style: none; margin: 0; padding: 0; display: grid; gap: 8px; } .opp-list li { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
+.opp-list.danger li { flex-wrap: nowrap; } .opp-list.danger li > span:not(.pos) { flex: 1; min-width: 0; display: grid; justify-items: start; } .opp-list.danger small { color: var(--muted); } .opp-list.danger li > b { font-family: var(--head); font-size: var(--step-1); font-variant-numeric: tabular-nums; white-space: nowrap; }
+.opp-sec { display: grid; } .opp-sec > div { display: grid; grid-template-columns: 1.2fr 0.8fr 0.6fr 1.3fr; gap: 8px; padding: 6px 0; border-top: 1px solid var(--line-soft); font-variant-numeric: tabular-nums; } .opp-sec .oh { border-top: 0; padding-top: 0; color: var(--dim); font-size: var(--step--1); }
+.opp-sec .red { color: #ff9a87; } .opp-sec .green { color: #7ee2a8; } .opp-sec .muted { color: var(--muted); }
+.opp-two { display: grid; grid-template-columns: repeat(auto-fit, minmax(190px, 1fr)); gap: 0 16px; } .opp-basis { margin: 0 0 16px; }
+@media (max-width: 860px) { .opp-cols { grid-template-columns: minmax(0, 1fr); } }
+@media (max-width: 560px) { .opp-tip { flex-direction: column; align-items: stretch; gap: 8px; } .ot-btn { justify-content: space-between; } .opp-fig { grid-template-columns: 1fr 1fr; } .opp-strip { flex-wrap: wrap; } .opp-strip .btn { width: 100%; } }
 .fr-V { background: #2f7d3a; } .fr-E { background: #8a7a2a; } .fr-D { background: #9a3b2e; }
 
 /* V16: tactic grid slots */

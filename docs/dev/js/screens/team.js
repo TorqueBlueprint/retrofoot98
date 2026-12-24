@@ -1,7 +1,8 @@
 /* Ecrãs da equipa: plantel e onze (quadro tático), tática fina e treino. */
-import { S, esc, num, money, POS, actions, forms, changes, emit, myClub, ext, locked, posChip, valueOf, run, post, toast, modal, closeModal } from '../core.js?v=my0ufpe3';
-import { register, panel, head, tabs, empty } from './registry.js?v=my0ufpe3';
-import { playerCell, unavailable, availTag, kickoffNotice } from './club.js?v=my0ufpe3';
+import { S, esc, num, money, POS, actions, forms, changes, emit, myClub, ext, locked, posChip, valueOf, run, post, toast, modal, closeModal } from '../core.js?v=my0vwz6e';
+import { register, panel, head, tabs, empty } from './registry.js?v=my0vwz6e';
+import { playerCell, unavailable, availTag, kickoffNotice } from './club.js?v=my0vwz6e';
+import { opponentStrip } from './opponent.js?v=my0vwz6e';
 
 const ORDER = 'GDMA';
 const sortSquad = list => [...list].sort((a, b) => ORDER.indexOf(a.pos) - ORDER.indexOf(b.pos) || b.skill - a.skill);
@@ -569,7 +570,7 @@ register('tatica', {
     }
     return head('Tática', 'O onze, as instruções, as bolas paradas e o plano B, tudo num sítio. Só conta depois de carregar em Guardar.') +
       (lock ? '<div class="notice">Estás pronto para a jornada. Para mudar a equipa, carrega no botão em cima e volta a preparar.</div>' : '') +
-      kickoffNotice() + slotsHTML(t, sq, lock) + bar + metersHTML(tacMeters(t, sq, d)) + (issue ? `<div class="notice red">${esc(issue)}</div>` : '') + adviceHTML(adviceList(t, sq, d)) + tabs('tatica', TAC_TABS, tab) + body;
+      kickoffNotice() + opponentStrip() + slotsHTML(t, sq, lock) + bar + metersHTML(tacMeters(t, sq, d)) + (issue ? `<div class="notice red">${esc(issue)}</div>` : '') + adviceHTML(adviceList(t, sq, d)) + tabs('tatica', TAC_TABS, tab) + body;
   }
 });
 actions['tac-undo'] = () => { S.drafts.squad = null; S.drafts.tac = null; S.drafts.slot = null; emit('rerender'); toast('Voltaste à tática guardada.'); };

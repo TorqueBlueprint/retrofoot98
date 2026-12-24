@@ -1,8 +1,8 @@
 /* RetroFoot '98 V25 · guardar uma carreira num ficheiro e voltar a carregá-la (menu "Um jogador", Opções e o lembrete no Início).
  * The file format is in backup-file.js; what is accepted from a file is decided by the game server (server/backup.js). */
-import { S, api, on, emit, esc, season, actions, toast, modal, closeModal, isLocal } from './core.js?v=my0ufpe3';
-import { loadWorlds } from './data.js?v=my0ufpe3';
-import { packFile, unpackFile, fileName, MAX_FILE, MSG } from './backup-file.js?v=my0ufpe3';
+import { S, api, on, emit, esc, season, actions, toast, modal, closeModal, isLocal } from './core.js?v=my0vwz6e';
+import { loadWorlds } from './data.js?v=my0vwz6e';
+import { packFile, unpackFile, fileName, MAX_FILE, MSG } from './backup-file.js?v=my0vwz6e';
 
 const EVERY = 10;   // rounds without a copy before the reminder
 export const canCopy = () => !!S.config.backup && (!!S.config.web || !S.user || !!S.user.local);

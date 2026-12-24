@@ -1,9 +1,9 @@
 /* Mundo: notícias, conversa e rivalidades (online), opções do mundo e dos treinadores no mesmo PC. */
-import { S, api, esc, season, speedSlider, actions, forms, changes, emit, isLocal, ext, timeAgo, run, post, toast, confirmBox, clubName } from '../core.js?v=my0ufpe3';
-import { hintsOn } from '../tutorial.js?v=my0ufpe3';
-import { copyOptions } from '../backup.js?v=my0ufpe3';
-import { register, panel, head, empty } from './registry.js?v=my0ufpe3';
-import { sound } from '../sound.js?v=my0ufpe3';
+import { S, api, esc, season, speedSlider, actions, forms, changes, emit, isLocal, ext, timeAgo, run, post, toast, confirmBox, clubName } from '../core.js?v=my0vwz6e';
+import { hintsOn } from '../tutorial.js?v=my0vwz6e';
+import { copyOptions } from '../backup.js?v=my0vwz6e';
+import { register, panel, head, empty } from './registry.js?v=my0vwz6e';
+import { sound } from '../sound.js?v=my0vwz6e';
 
 register('noticias', {
   label: 'Notícias', title: 'Notícias',

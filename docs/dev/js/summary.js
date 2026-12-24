@@ -1,9 +1,9 @@
 /* V25 · resumo do jogo: o que aconteceu no jogo do treinador e porquê, no fim da jornada e mais tarde em
  * "Jornada e resultados". Os números e as frases vêm feitos do servidor (server/summary.js). */
-import { S, esc, on, emit, actions, me, myClub, club, clubName, ext, crest, standingsOf, posChip, portrait, findPlayer } from './core.js?v=my0ufpe3';
-import { register, panel } from './screens/registry.js?v=my0ufpe3';
-import { tableHTML, statsHTML } from './live.js?v=my0ufpe3';
-import { clipOf } from './screens/comps.js?v=my0ufpe3';
+import { S, esc, on, emit, actions, me, myClub, club, clubName, ext, crest, standingsOf, posChip, portrait, findPlayer } from './core.js?v=my0vwz6e';
+import { register, panel } from './screens/registry.js?v=my0vwz6e';
+import { tableHTML, statsHTML } from './live.js?v=my0vwz6e';
+import { clipOf } from './screens/comps.js?v=my0vwz6e';
 
 const other = side => side === 'home' ? 'away' : 'home';
 const ord = n => `${n}.º`;
